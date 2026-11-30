@@ -53,7 +53,7 @@ DEFAULT_CFG = {"hidden": (128, 64, 32), "lr": 1e-3, "batch": TF_BATCH,
 def pick_cfg_for_n(n_train):
     """Адаптивная архитектура, если auto_search=off. Меньше сеть — меньше переобучение."""
     if n_train < 500:
-        return {"hidden": (512,256,128,128,64,64),     "lr": 1e-3, "batch": 256,
+        return {"hidden": (128, 64, 32),     "lr": 1e-3, "batch": 128,
                 "dropout": 0.20, "l2": 1e-4}
     if n_train < 1500:
         return {"hidden": (128, 64),    "lr": 1e-3, "batch": 128,
@@ -130,7 +130,7 @@ def fit_tf(Xtr, ytr, Xval, yval, cfg,
         validation_data=(sx.transform(Xval), sy.transform(yval.reshape(-1, 1)).ravel()),
         epochs=epochs, batch_size=cfg["batch"], verbose=0, callbacks=cbs,
     )
-    return {"model": m, "scaler_x": sx, "scaler_y": sy, "backend": "tensorflow"}
+    return {"model": m, "scaler_x": sx, "scaler_y": sy, "backend": "tensorflow_simple"}
 
 
 def predict(b, X):
@@ -271,7 +271,7 @@ def main():
         spec = train_group(df, feats, OUT_DIR, "global", setup["auto_search"])
         if spec:
             index["models"]["*"] = spec
-            row = make_metrics_row(spec, "*", scope, df, setup["fmax"], "tensorflow")
+            row = make_metrics_row(spec, "*", scope, df, setup["fmax"], "tensorflow_simple")
             all_rows.append(row)
             save_model_metrics(engine, [row])              # инкрементально
             save_index(os.path.join(OUT_DIR, "index.json"), index)
@@ -288,7 +288,7 @@ def main():
             if spec is None:
                 skipped.append((spc, n)); continue
             index["models"][spc] = spec
-            row = make_metrics_row(spec, spc, scope, sub, setup["fmax"], "tensorflow")
+            row = make_metrics_row(spec, spc, scope, sub, setup["fmax"], "tensorflow_simple")
             all_rows.append(row)
             save_model_metrics(engine, [row])              # инкрементально
             save_index(os.path.join(OUT_DIR, "index.json"), index)

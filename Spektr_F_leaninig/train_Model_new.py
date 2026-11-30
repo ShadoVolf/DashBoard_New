@@ -28,7 +28,7 @@ from training_common import (
 )
 
 OUT_DIR   = "models_sklearn"
-BACKEND   = "sklearn"
+BACKEND   = "sklearn_stop"
 CV_FOLDS  = 5           # K-fold для сравнения моделей на train
 CV_ENABLE = True        # можно выключить для скорости
 
@@ -47,7 +47,7 @@ def _size(n_train):
 
 def make_mlp(n_train, verbose=False, **kw):
     sz = _size(n_train)
-    hidden = {"xs": (32, 16), "sm": (64, 32),
+    hidden = {"xs": (32, 16), "sm": (64, 32, 16),
               "md": (128, 64, 32), "lg": (128, 64, 32)}[sz]
     alpha  = {"xs": 1e-2, "sm": 1e-3, "md": 1e-3, "lg": 1e-3}[sz]
     early  = sz in ("xs", "sm")     # для малых n — обязательный early stop
