@@ -23,6 +23,9 @@ from .Protocol_Common import (
     _build_display_cols, _render_data_table,
 )
 from .Protocol_Data import update_psidata_make_dates
+from .Protocol_MarkerDates import (
+    load_marker_ranges, update_psidata_make_date_from_marker,
+)
 from .Protocol_Print import print_custom_protocol
 
 
@@ -391,11 +394,12 @@ def _open_create_dates_dialog():
         dpg.delete_item(_C.PM_CREATE_DATES_DLG)
 
     sw, sh = _layout.screen_size()
+    W, H = 520, 380
     with dpg.window(label="Установить даты для отмеченных номеров",
                     tag=_C.PM_CREATE_DATES_DLG, modal=True,
-                    width=520, height=250,
-                    pos=(max(20, (sw - 520) // 2),
-                         max(20, (sh - 250) // 2))):
+                    width=W, height=H,
+                    pos=(max(20, (sw - W) // 2),
+                         max(20, (sh - H) // 2))):
         dpg.add_text(f"Будет обновлено замеров: {len(by_mid)}, "
                      f"номеров: {sum(len(v) for v in by_mid.values())}",
                      color=(180, 220, 255))
@@ -412,6 +416,39 @@ def _open_create_dates_dialog():
             dpg.add_button(
                 label="Отмена", width=150,
                 callback=lambda: dpg.delete_item(_C.PM_CREATE_DATES_DLG))
+        dpg.add_separator()
+        dpg.add_text(
+            "Дата изготовления по маркировке (таблица marker): для каждого "
+            "номера отдельно ищется МСК с диапазоном Begin..End, в который "
+            "попадает номер; дата = Месяц.Год (ММ.ГГГГ, например 11.2026) "
+            "-> psidata.MakeDate. MakeDate1 не изменяется.",
+            color=(180, 220, 255), wrap=490)
+        with dpg.group(horizontal=True):
+            dpg.add_button(
+                label="MakeDate по маркировке", width=220,
+                callback=lambda: _apply_create_make_dates_from_marker(by_mid))
+            dpg.add_progress_bar(default_value=0.0, width=-1,
+                                 tag='pm_cr_dates_progress',
+                                 overlay="0 %")
+        dpg.add_text("", tag='pm_cr_dates_progress_text',
+                     color=(100, 255, 100))
+
+
+def _set_create_dates_progress(done: int, total: int):
+    """Обновляет индикатор выполнения на форме установки дат."""
+    if not dpg.does_item_exist('pm_cr_dates_progress'):
+        return
+    frac = (done / total) if total > 0 else 1.0
+    dpg.set_value('pm_cr_dates_progress', frac)
+    dpg.configure_item('pm_cr_dates_progress',
+                       overlay=f"{int(round(frac * 100))} %")
+    if dpg.does_item_exist('pm_cr_dates_progress_text'):
+        dpg.set_value('pm_cr_dates_progress_text',
+                      f"Обработано замеров: {done} из {total}")
+    try:
+        dpg.split_frame()
+    except Exception:
+        pass
 
 
 def _save_create_dates(by_mid: dict):
@@ -421,6 +458,9 @@ def _save_create_dates(by_mid: dict):
         _show_warning("Даты", "Не введена ни одна дата")
         return
     total = 0
+    done = 0
+    total_mids = len(by_mid)
+    _set_create_dates_progress(0, total_mids)
     for mid, nums in by_mid.items():
         try:
             total += update_psidata_make_dates(
@@ -430,9 +470,65 @@ def _save_create_dates(by_mid: dict):
         except Exception as e:
             _show_warning("Ошибка БД", f"Measure_ID={mid}:\n{e}")
             return
+        done += 1
+        _set_create_dates_progress(done, total_mids)
     _pm_status(f"Даты обновлены для {total} номеров")
     dpg.delete_item(_C.PM_CREATE_DATES_DLG)
     _show_info("Даты", f"Обновлено записей psidata: {total}")
+
+
+def _apply_create_make_dates_from_marker(by_mid: dict):
+    """MakeDate по маркировке (только MakeDate, MakeDate1 не трогаем).
+
+    Для каждого отмеченного номера отдельно ищется строка marker,
+    у которой Begin <= номер <= End, дата формируется как
+    Месяц.Год (ММ.ГГГГ) и записывается в psidata.MakeDate.
+    """
+    total_nums = sum(len(v) for v in by_mid.values())
+    total_mids = len(by_mid)
+    _set_create_dates_progress(0, total_mids)
+    _pm_status("MakeDate по маркировке: загрузка таблицы marker...")
+    try:
+        dpg.split_frame()
+    except Exception:
+        pass
+
+    try:
+        ranges = load_marker_ranges()
+    except Exception as e:
+        _show_warning("Ошибка БД", f"Не удалось загрузить таблицу marker:\n{e}")
+        return
+    if not ranges:
+        _show_warning("Маркировка",
+                      "В таблице marker нет подходящих записей "
+                      "(Begin/End/Month/Year)")
+        return
+
+    done = 0
+    updated_total = 0
+    missing_all: list[str] = []
+    for mid, nums in by_mid.items():
+        try:
+            upd, missing = update_psidata_make_date_from_marker(
+                int(mid), nums, ranges=ranges)
+            updated_total += upd
+            missing_all.extend(missing)
+        except Exception as e:
+            _show_warning("Ошибка БД", f"Measure_ID={mid}:\n{e}")
+            return
+        done += 1
+        _set_create_dates_progress(done, total_mids)
+
+    msg = (f"MakeDate по маркировке: обновлено записей psidata: "
+           f"{updated_total} из {total_nums}")
+    if missing_all:
+        sample = ', '.join(missing_all[:10])
+        if len(missing_all) > 10:
+            sample += '...'
+        msg += (f"\nНе найдены в marker (Begin..End): {len(missing_all)}\n"
+                f"{sample}")
+    _pm_status(msg)
+    _show_info("Дата изготовления по маркировке", msg)
 
 
 # ============================================================================
@@ -529,27 +625,24 @@ def _build_create_tab():
                 _build_pm_info_panel()
 
     with dpg.group(horizontal=True):
-        dpg.add_button(label="Печать ПСИ", width=150, height=42,
+        dpg.add_button(label="Печать ПСИ", width=170, height=42,
                        callback=lambda: _on_print_click("ПСИ"))
         dpg.add_button(label="Печать Предъявительский (ОТК)",
-                       width=230, height=42,
+                       width=250, height=42,
                        callback=lambda: _on_print_click("ОТК"))
-        dpg.add_button(label="Печать простой ОТК",
-                       width=180, height=42,
-                       callback=lambda: _on_print_click("ОТКп"))
         dpg.add_button(
             label="Печать паспорта",
-            width=180,
+            width=250,
             height=42,
             callback=lambda: _on_print_passport_click("ПСИ")  # для паспорта всегда ПСИ
         )
-        dpg.add_spacer(width=12)
-        dpg.add_button(label="Выбрать все", width=120, height=42,
+        dpg.add_spacer(width=20)
+        dpg.add_button(label="Выбрать все", width=140, height=42,
                        callback=_pm_select_all)
-        dpg.add_button(label="Снять все", width=120, height=42,
+        dpg.add_button(label="Снять все", width=140, height=42,
                        callback=_pm_clear_selection)
         dpg.add_button(label="Установить даты (выбранные)",
-                       width=220, height=42,
+                       width=240, height=42,
                        callback=_open_create_dates_dialog)
 
 

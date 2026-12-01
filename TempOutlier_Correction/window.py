@@ -60,6 +60,7 @@ EDIT_CONTAINER = "toc_edit_container"
 EDIT_TABLE = "toc_edit_table"
 EXPORT_CHECK = "toc_export_check"
 SAVE_DEBUG_CHECK = "toc_save_debug_check"
+ONLY_CORR_CHECK = "toc_only_corr_check"
 
 _suppress_cascade = False
 
@@ -76,6 +77,7 @@ _state: Dict[str, Any] = {
     "numbers": [],
     "current_number": "",
     "param": "F",
+    "only_corrected": False,
     "summary": pd.DataFrame(),
     "base_mid": None,
 }
@@ -106,20 +108,47 @@ def _set_combo(tag: str, items: list, value: str = "") -> None:
         _log(f"combo {tag}: {e}")
 
 
-def _mid_label(r: dict) -> str:
-    """ASCII-safe label: MID | MSK | Date | Nx"""
+def _mid_label(r: dict, is_base: bool = False) -> str:
+    """ASCII-safe label: [BASE] MID | MSK | Date | Nx"""
     mid = r.get("Measure_ID", "")
     msk = r.get("MSK") or ""
     date = r.get("Date") or ""
     n = r.get("n_count") or "?"
-    return f"{mid} | {msk} | {date} | N x {n}"
+    prefix = "[BASE] " if is_base else ""
+    return f"{prefix}{mid} | {msk} | {date} | N x {n}"
 
 
 def _mid_from_label(label: str) -> Optional[int]:
     try:
-        return int(str(label).split("|")[0].strip())
+        s = str(label).strip()
+        for pfx in ("[BASE]", "[OCH]", "[OSN]", "[ОСН]"):
+            if s.startswith(pfx):
+                s = s[len(pfx) :].strip()
+                break
+        return int(s.split("|")[0].strip())
     except (TypeError, ValueError):
         return None
+
+
+def _resolve_spec_params() -> Dict[str, Any]:
+    """Parametry specifikacii dlya metrik: Tnakl/Tnastr/polinom/TCH_Temp_A/B."""
+    spc = ""
+    if dpg.does_item_exist(SPC_COMBO):
+        spc = (dpg.get_value(SPC_COMBO) or "").strip()
+    if not spc:
+        psi = _state.get("psi_df")
+        if psi is not None and not psi.empty and "Spc" in psi.columns:
+            vals = psi["Spc"].dropna().astype(str).str.strip()
+            if not vals.empty:
+                spc = str(vals.iloc[0])
+    params = toc_data.get_spec_params(spc if spc else None)
+    _state["spec_params"] = params
+    tn = params.get("t_nakl") or params.get("t_nastr")
+    _log(
+        f"Spec: Tnakl={tn}, polinom={params.get('degree')}, "
+        f"T=[{params.get('ta')}; {params.get('tb')}]"
+    )
+    return params
 
 
 # ---------------------------------------------------------------------------
@@ -156,6 +185,7 @@ def _on_spc_changed(sender=None, app_data=None, user_data=None):
     if _suppress_cascade:
         return
     spc = dpg.get_value(SPC_COMBO) if dpg.does_item_exist(SPC_COMBO) else ""
+    _state["spec_params"] = None  # perechitat pri sleduyushchem pereschete
     msks = toc_data.get_msk_list(spc if spc else None)
     _set_combo(MSK_COMBO, msks, msks[0] if msks else "")
     _on_msk_changed()
@@ -168,6 +198,9 @@ def _on_msk_changed(sender=None, app_data=None, user_data=None):
     spc = dpg.get_value(SPC_COMBO) if dpg.does_item_exist(SPC_COMBO) else ""
     _state["msk"] = (msk or "").strip()
     dates = toc_data.get_dates_list(msk if msk else None, spc if spc else None)
+    # Если по связке MSK+Spec дат нет (часто после поиска по части МСК) — без Spec
+    if not dates and msk and spc:
+        dates = toc_data.get_dates_list(msk, None)
     _set_combo(DATE_COMBO, dates, dates[0] if dates else "")
     _on_date_changed()
 
@@ -183,6 +216,10 @@ def _on_date_changed(sender=None, app_data=None, user_data=None):
         spc if spc else None,
         date if date else None,
     )
+    if not files and msk and (spc or date):
+        files = toc_data.get_files_list(msk, None, date if date else None)
+        if not files:
+            files = toc_data.get_files_list(msk, None, None)
     _set_combo(FILE_COMBO, files, files[0] if files else "")
     _refresh_available_mids()
 
@@ -198,6 +235,11 @@ def _refresh_available_mids():
         date=date or None,
         file=file or None,
     )
+    # Fallback: если каскад Spec/Date/File отсёк всё — только по МСК
+    if not mids and msk:
+        mids = toc_data.list_measure_ids(msk=msk or None)
+        if mids:
+            _log(f"Fallback: MID po MSK bez Spec/Date/File ({len(mids)})")
     _state["available_mids"] = mids
     labels = [_mid_label(r) for r in mids]
     if dpg.does_item_exist(MID_LIST):
@@ -210,13 +252,90 @@ def _refresh_available_mids():
 # ---------------------------------------------------------------------------
 
 def _on_msk_search(sender=None, app_data=None, user_data=None):
+    """Поиск МСК по части. Подтягиваем Spec/Type каскада под найденную МСК,
+    иначе list_measure_ids фильтрует по старому Spec → пустой список («замер не найден»)."""
+    global _suppress_cascade
     q = dpg.get_value(MSK_INPUT) if dpg.does_item_exist(MSK_INPUT) else ""
     found = toc_data.search_msk(q)
-    _set_combo(MSK_COMBO, found, found[0] if found else "")
-    if found:
-        _state["msk"] = found[0]
-        _on_msk_changed()
-    _log(f"MSK naydeno: {len(found)}")
+    if not found:
+        _set_combo(MSK_COMBO, [], "")
+        _log("MSK ne naydeny")
+        return
+
+    chosen = found[0]
+    _state["msk"] = chosen
+
+    # Спецификация и тип, реально связанные с этой МСК
+    spc_for_msk = toc_data.get_spc_for_msk(chosen)
+    rtype = toc_data.get_type_for_spc(spc_for_msk) if spc_for_msk else None
+
+    _suppress_cascade = True
+    try:
+        if rtype and dpg.does_item_exist(TYPE_COMBO):
+            types = list(dpg.get_item_configuration(TYPE_COMBO).get("items") or [])
+            if rtype not in types:
+                types = [rtype] + [t for t in types if t != rtype]
+            _set_combo(TYPE_COMBO, types, rtype)
+            specs = toc_data.get_specs_by_type(rtype)
+            if spc_for_msk and spc_for_msk not in specs:
+                specs = [spc_for_msk] + [s for s in specs if s != spc_for_msk]
+            _set_combo(SPC_COMBO, specs, spc_for_msk or (specs[0] if specs else ""))
+        elif spc_for_msk and dpg.does_item_exist(SPC_COMBO):
+            specs = list(dpg.get_item_configuration(SPC_COMBO).get("items") or [])
+            if spc_for_msk not in specs:
+                specs = [spc_for_msk] + [s for s in specs if s != spc_for_msk]
+            _set_combo(SPC_COMBO, specs, spc_for_msk)
+
+        # В комбо МСК — найденные + текущие (чтобы не потерять список поиска)
+        current_msks = list(dpg.get_item_configuration(MSK_COMBO).get("items") or []) if dpg.does_item_exist(MSK_COMBO) else []
+        merged = list(dict.fromkeys(found + current_msks))
+        _set_combo(MSK_COMBO, merged, chosen)
+    finally:
+        _suppress_cascade = False
+
+    # Даты/файлы/MID без жёсткого фильтра по Spec, если Spec не совпал
+    _refresh_after_msk_search(chosen, spc_for_msk)
+    _log(f"MSK найдено: {len(found)}, выбрано: {chosen}")
+
+
+def _refresh_after_msk_search(msk: str, spc: Optional[str] = None):
+    """Обновить Date/File/available_mids для МСК из поиска.
+    Сначала с Spec (если есть), при пустом результате — без Spec."""
+    if _suppress_cascade:
+        return
+    msk = (msk or "").strip()
+    _state["msk"] = msk
+
+    dates = toc_data.get_dates_list(msk if msk else None, spc if spc else None)
+    if not dates and spc:
+        dates = toc_data.get_dates_list(msk if msk else None, None)
+        spc = None  # дальше без Spec
+    _set_combo(DATE_COMBO, dates, dates[0] if dates else "")
+
+    date = dates[0] if dates else ""
+    files = toc_data.get_files_list(
+        msk if msk else None,
+        spc if spc else None,
+        date if date else None,
+    )
+    if not files and (spc or date):
+        files = toc_data.get_files_list(msk if msk else None, None, None)
+    _set_combo(FILE_COMBO, files, files[0] if files else "")
+
+    mids = toc_data.list_measure_ids(
+        msk=msk or None,
+        spc=spc or None,
+        date=date or None,
+        file=(files[0] if files else None),
+    )
+    # Если с фильтрами пусто — все MID этой МСК
+    if not mids and msk:
+        mids = toc_data.list_measure_ids(msk=msk)
+    _state["available_mids"] = mids
+    labels = [_mid_label(r) for r in mids]
+    if dpg.does_item_exist(MID_LIST):
+        dpg.configure_item(MID_LIST, items=labels)
+    _log(f"Доступно Measure_ID: {len(mids)} (MSK={msk})")
 
 
 def _on_mid_search(sender=None, app_data=None, user_data=None):
@@ -290,17 +409,47 @@ def _on_clear_selected(sender=None, app_data=None, user_data=None):
 
 def _refresh_selected_list():
     labels = []
+    base = _state.get("base_mid")
+    # если base не в списке — сбрасываем
+    if base is not None and base not in _state["selected_mids"]:
+        base = None
+        _state["base_mid"] = None
+    # если base не задан, а список не пуст — первый выбранный
+    if base is None and _state["selected_mids"]:
+        base = _state["selected_mids"][0]
+        _state["base_mid"] = base
     for mid in _state["selected_mids"]:
         r = _state["selected_meta"].get(mid) or {"Measure_ID": mid}
-        labels.append(_mid_label(r))
+        labels.append(_mid_label(r, is_base=(mid == base)))
     if dpg.does_item_exist(SELECTED_LIST):
         dpg.configure_item(SELECTED_LIST, items=labels)
-    # primary MSK for save = first selected meta
+    # primary MSK for save = meta of base (or first)
     if _state["selected_mids"]:
-        first = _state["selected_meta"].get(_state["selected_mids"][0], {})
+        src_mid = base if base is not None else _state["selected_mids"][0]
+        first = _state["selected_meta"].get(src_mid, {})
         if first.get("MSK"):
             _state["msk"] = str(first["MSK"])
-    _log(f"Vybrano zamеров: {len(_state['selected_mids'])}")
+    base_txt = f", osnovnoj MID={base}" if base is not None else ""
+    _log(f"Vybrano zamеров: {len(_state['selected_mids'])}{base_txt}")
+
+
+def _on_set_base_mid(sender=None, app_data=None, user_data=None):
+    """Otmetit vybrannyj v spiske Vybrannye zamer kak osnovnoj (base)."""
+    if not dpg.does_item_exist(SELECTED_LIST):
+        return
+    selected = dpg.get_value(SELECTED_LIST) or []
+    if isinstance(selected, str):
+        selected = [selected]
+    if not selected:
+        _log("Vyberite zamer v spiske Vybrannye")
+        return
+    mid = _mid_from_label(selected[0])
+    if mid is None or mid not in _state["selected_mids"]:
+        _log("Ne udalos opredelit Measure_ID")
+        return
+    _state["base_mid"] = mid
+    _refresh_selected_list()
+    _log(f"Base measure: MID={mid}")
 
 
 # ---------------------------------------------------------------------------
@@ -445,7 +594,12 @@ def _on_load(sender=None, app_data=None, user_data=None):
         nums = toc_data.unique_numbers(psi)
         _state["numbers"] = nums
         _state["current_number"] = nums[0] if nums else ""
-        _state["base_mid"] = mids[0]
+        # сохраняем выбранный пользователем основной замер, если он ещё в списке
+        base = _state.get("base_mid")
+        if base is None or base not in mids:
+            base = mids[0]
+            _state["base_mid"] = base
+        _resolve_spec_params()
         _state["corrected_temps"] = pd.DataFrame()
         _state["corrections"] = []
         _state["report"] = {}
@@ -453,12 +607,14 @@ def _on_load(sender=None, app_data=None, user_data=None):
         _log(f"Oshibka zagruzki: {e}")
         traceback.print_exc()
         return
+    _refresh_selected_list()
     _set_combo(NUMBER_COMBO, _state["numbers"], _state["current_number"])
     _refresh_plot()
     _refresh_summary(_state["base_mid"])
     _log(
         f"Zagruzheno: psi={len(_state['psi_df'])}, "
-        f"temp={len(_state['temps_df'])}, N={len(_state['numbers'])}"
+        f"temp={len(_state['temps_df'])}, N={len(_state['numbers'])}, "
+        f"base MID={_state['base_mid']}"
     )
 
 
@@ -490,6 +646,13 @@ def _on_analyze(sender=None, app_data=None, user_data=None):
             def _prog(pct, msg):
                 _update_progress(pct, msg)
 
+            spc_name = ""
+            try:
+                if dpg.does_item_exist(SPC_COMBO):
+                    spc_name = (dpg.get_value(SPC_COMBO) or "").strip()
+            except Exception:
+                pass
+            limits = toc_data.load_spc_param_limits(spc_name) if spc_name else {}
             corrected, corrections, report = toc_logic.build_corrected_temps(
                 temps_df,
                 mids,
@@ -497,6 +660,7 @@ def _on_analyze(sender=None, app_data=None, user_data=None):
                 prefer_mid=prefer,
                 progress=_prog,
                 nn_options=nn_opts,
+                spec_limits=limits,
             )
             _state["_worker_result"] = (corrected, corrections, report, mids)
             _progress_q.put(("result", 100.0, ""))
@@ -520,9 +684,16 @@ def _finish_analyze_ui():
     _state["corrections"] = corrections
     _state["report"] = report
     prefer = _state.get("base_mid")
-    _state["base_mid"] = report.get("base_mid", prefer)
+    # если пользователь явно выбрал основной — не перезаписываем голосованием логики
+    if prefer is not None and prefer in (mids or []):
+        _state["base_mid"] = prefer
+        report["base_mid"] = prefer
+        report["base_mid_user_forced"] = True
+    else:
+        _state["base_mid"] = report.get("base_mid", prefer)
 
     base_mid = _state["base_mid"]
+    _resolve_spec_params()
     if not corrected.empty:
         corr_for_sum = corrected.copy()
         if "Measure_ID" not in corr_for_sum.columns:
@@ -719,6 +890,7 @@ def _refresh_big_if_open():
         param,
         n,
         edit_builder=_build_edit_table,
+        only_corrected=bool(_state.get("only_corrected")),
     )
 
 
@@ -821,7 +993,7 @@ def _on_retrain(sender=None, app_data=None, user_data=None):
 def _on_recalc_metrics(sender=None, app_data=None, user_data=None):
     base = _state.get("base_mid")
     if not base:
-        _log("Net bazovogo Measure_ID")
+        _log("нет базового Measure_ID")
         return
     temps = _state.get("_temps_for_summary")
     if temps is None or (isinstance(temps, pd.DataFrame) and temps.empty):
@@ -830,10 +1002,11 @@ def _on_recalc_metrics(sender=None, app_data=None, user_data=None):
             if not _state["corrected_temps"].empty
             else _state["temps_df"]
         )
+    spec = _resolve_spec_params()
     _show_progress("Пересчёт метрик")
     _apply_progress_ui(30, "Считаем...")
     try:
-        _refresh_summary(base, temps_override=temps)
+        _refresh_summary(base, temps_override=temps, spec=spec)
         _apply_progress_ui(100, "Готово")
     finally:
         _force_hide_progress()
@@ -864,6 +1037,31 @@ def _curves_for_current() -> Dict[str, pd.DataFrame]:
     return curves
 
 
+def _apply_only_corrected(val: bool) -> None:
+    """Rezhim 'Только corrected': skryt' vse krivye, krome skorrektirovannoj."""
+    _state["only_corrected"] = bool(val)
+    # sinhroniziruem obochezekboksy (osnovnoe okno + okno uvelicheniya)
+    big_tag = getattr(toc_graph, "ONLY_CORR_CHECK_BIG", "toc_only_corr_check_big")
+    for tag in (ONLY_CORR_CHECK, big_tag):
+        if dpg.does_item_exist(tag):
+            try:
+                dpg.set_value(tag, bool(val))
+            except Exception:
+                pass
+    _refresh_plot()
+    _refresh_big_if_open()
+
+
+def _on_only_corr_change(sender=None, app_data=None, user_data=None):
+    _apply_only_corrected(bool(dpg.get_value(ONLY_CORR_CHECK)))
+
+
+def _on_only_corr_change_big(sender=None, app_data=None, user_data=None):
+    big_tag = getattr(toc_graph, "ONLY_CORR_CHECK_BIG", "toc_only_corr_check_big")
+    val = bool(dpg.get_value(big_tag)) if dpg.does_item_exist(big_tag) else False
+    _apply_only_corrected(val)
+
+
 def _refresh_plot():
     param = dpg.get_value(PARAM_COMBO) if dpg.does_item_exist(PARAM_COMBO) else "F"
     _state["param"] = param or "F"
@@ -876,6 +1074,7 @@ def _refresh_plot():
         param=_state["param"],
         height=400,
         title=f"N {_state.get('current_number') or ''}",
+        only_corrected=bool(_state.get("only_corrected")),
     )
 
 
@@ -943,13 +1142,21 @@ def _on_enlarge(sender=None, app_data=None, user_data=None):
         on_prev=lambda: _shift_number(-1),
         on_next=lambda: _shift_number(1),
         edit_builder=_build_edit_table,
+        only_corrected=bool(_state.get("only_corrected")),
+        on_only_corrected=_on_only_corr_change_big,
     )
 
 
-def _refresh_summary(measure_id: int, temps_override: Optional[pd.DataFrame] = None):
+def _refresh_summary(
+    measure_id: int,
+    temps_override: Optional[pd.DataFrame] = None,
+    spec: Optional[Dict[str, Any]] = None,
+):
     temps = temps_override if temps_override is not None else _state["temps_df"]
     psi = _state["psi_df"]
-    summary = toc_metrics.build_summary_table(psi, temps, measure_id)
+    if spec is None:
+        spec = _state.get("spec_params") or None
+    summary = toc_metrics.build_summary_table(psi, temps, measure_id, spec=spec)
     _state["summary"] = summary
 
     if not dpg.does_item_exist(SUMMARY_CONTAINER):
@@ -995,24 +1202,62 @@ def _on_save(sender=None, app_data=None, user_data=None):
     base = _state.get("base_mid")
     corr_temps = _state.get("corrected_temps")
     if not base:
-        _log("Net base MID")
+        _log("Нет основного MID")
         return
     if not msk:
         meta = _state["selected_meta"].get(base, {})
         msk = str(meta.get("MSK") or "TOC")
     if corr_temps is None or corr_temps.empty:
-        _log("Net skorrektirovannyh temperatur - snachala Analiz")
+        _log("Нет скорректированных температур - сначала Анализ")
         return
 
     psi = _state["psi_df"]
     psi_base = psi[psi["Measure_ID"] == base].copy()
     if psi_base.empty:
-        _log("Net strok psidata dlya base MID")
+        _log("нет строк  psidata для base MID")
         return
 
+    # Spc name dlya norm F,R,Q,C0,Cq,L (kak Archive)
+    spc_name = ""
+    if dpg.does_item_exist(SPC_COMBO):
+        spc_name = (dpg.get_value(SPC_COMBO) or "").strip()
+    if not spc_name and "Spc" in psi_base.columns:
+        vals = psi_base["Spc"].dropna().astype(str).str.strip()
+        if not vals.empty:
+            spc_name = str(vals.iloc[0])
+
+    # Metriki krivoj (Fmax/Rmax/...) po corrected temps
     temps_for_metrics = corr_temps.copy()
     temps_for_metrics["Measure_ID"] = base
-    psi_upd = toc_metrics.apply_metrics_to_psidata(psi_base, temps_for_metrics, base)
+    psi_upd = toc_metrics.apply_metrics_to_psidata(
+        psi_base, temps_for_metrics, base, spec=_state.get("spec_params") or None
+    )
+
+    # F,R,Q,C0,Cq(C1),L - dlya kazhdogo parametra otdelno:
+    # znachenie s lyubogo zamera gde v norme Spc; inache s base.
+    # temps_df - vse ishodnye krivye (dlya Q/C0 esli net v psidata)
+    temps_all = _state.get("temps_df")
+    if temps_all is None or (hasattr(temps_all, "empty") and temps_all.empty):
+        temps_all = corr_temps
+    psi_upd = toc_data.apply_in_spec_params_to_psi(
+        psi_upd,
+        psi,
+        _state["selected_mids"],
+        int(base),
+        spc_name or None,
+        temps_df=temps_all,
+    )
+
+    # File osnovnogo zamera -> "<File> (TOC)"
+    base_file = ""
+    meta = _state.get("selected_meta", {}).get(base) or {}
+    if meta.get("File"):
+        base_file = str(meta.get("File") or "").strip()
+    if not base_file and "File" in psi_base.columns:
+        vals = psi_base["File"].dropna().astype(str).str.strip()
+        vals = vals[vals != ""]
+        if not vals.empty:
+            base_file = str(vals.iloc[0])
 
     try:
         new_mid = toc_data.save_corrected_measure(
@@ -1021,8 +1266,10 @@ def _on_save(sender=None, app_data=None, user_data=None):
             msk=msk,
             source_mids=_state["selected_mids"],
             login="toc",
+            base_file=base_file or None,
         )
-        _log(f"Sohraneno kak Measure_ID={new_mid}")
+        file_shown = toc_data._make_toc_filename(base_file, _state["selected_mids"])
+        _log(f"Sohraneno Measure_ID={new_mid}, File={file_shown}")
     except Exception as e:
         _log(f"Oshibka sohraneniya: {e}")
         traceback.print_exc()
@@ -1101,14 +1348,26 @@ def create_temp_outlier_window():
                 dpg.add_combo([], tag=FILE_COMBO, width=-1, callback=_refresh_available_mids)
 
                 dpg.add_separator()
-                dpg.add_text("Поиск МСК по части (любое имя)")
+                dpg.add_text("Поиск по части МСК")
                 with dpg.group(horizontal=True):
-                    dpg.add_input_text(tag=MSK_INPUT, width=200, hint="часть номера")
+                    dpg.add_input_text(
+                        tag=MSK_INPUT,
+                        width=200,
+                        hint="Часть номера",
+                        on_enter=True,
+                        callback=_on_msk_search,
+                    )
                     dpg.add_button(label="Найти", callback=_on_msk_search, width=70)
 
-                dpg.add_text("Поиск Measure_ID / МСК / File")
+                dpg.add_text("Поиск Measure_ID / MSK / File")
                 with dpg.group(horizontal=True):
-                    dpg.add_input_text(tag=MID_SEARCH, width=200, hint="ID или часть")
+                    dpg.add_input_text(
+                        tag=MID_SEARCH,
+                        width=200,
+                        hint="ID или часть",
+                        on_enter=True,
+                        callback=_on_mid_search,
+                    )
                     dpg.add_button(label="Найти", callback=_on_mid_search, width=70)
 
                 dpg.add_separator()
@@ -1117,10 +1376,19 @@ def create_temp_outlier_window():
                 with dpg.group(horizontal=True):
                     dpg.add_button(label="Добавить", callback=_on_add_selected, width=100)
                     dpg.add_button(label="Все", callback=_on_add_all, width=60)
-                dpg.add_text("Выбранные (разные МСК допустимы)")
+                dpg.add_text("Выбранные данные")
+                dpg.add_text(
+                    "[BASE] = основной замер",
+                    color=(140, 180, 220),
+                )
                 dpg.add_listbox([], tag=SELECTED_LIST, num_items=6, width=-1)
                 with dpg.group(horizontal=True):
-                    dpg.add_button(label="Убрать", callback=_on_remove_selected, width=100)
+                    dpg.add_button(
+                        label="Сделать основным",
+                        callback=_on_set_base_mid,
+                        width=140,
+                    )
+                    dpg.add_button(label="Удалить", callback=_on_remove_selected, width=70)
                     dpg.add_button(label="Очистить", callback=_on_clear_selected, width=80)
 
                 dpg.add_separator()
@@ -1158,10 +1426,16 @@ def create_temp_outlier_window():
                     dpg.add_button(label="<", callback=lambda: _shift_number(-1), width=28)
                     dpg.add_button(label=">", callback=lambda: _shift_number(1), width=28)
                     dpg.add_button(label="Увеличить график", callback=_on_enlarge, width=140)
+                    dpg.add_checkbox(
+                        label="Только corrected",
+                        tag=ONLY_CORR_CHECK,
+                        default_value=False,
+                        callback=_on_only_corr_change,
+                    )
 
                 dpg.add_text(
-                    "Колесо мыши - смена номера. Желтая кривая - corrected. "
-                    "Правки точек - в окне «Увеличить график».",
+                    "Колесо мышки - смена номера. Желтая кривая - Скоректированная. "
+                    "Правка точек - в окне Увеличить график.",
                     color=(140, 180, 220),
                 )
                 with dpg.group(horizontal=True):
@@ -1200,4 +1474,4 @@ def create_temp_outlier_window():
 
     _register_for_window_manager()
     _cascade_bootstrap()
-    _log("Okno gotovo. Vyberite zamery (v t.ch. s raznymi MSK).")
+    _log("Окно готово. Выберите замеры ")

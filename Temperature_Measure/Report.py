@@ -16,6 +16,7 @@ import datetime
 from datetime import datetime
 
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+import re
 import sys
 
 from tabulate import tabulate
@@ -168,10 +169,14 @@ def format_header_content(view_data):
     elif view_data['PMI'] == 2:
         spc_name = 'SMD ' + spc_name
     corr_type_str = ''
-    if view_data['F_correction']:
+    if view_data.get('F_correction'):
         corr_type_str = corr_type_str + ' Точность настройки'
-    if view_data['TCH_correction']:
+    if view_data.get('TCH_correction'):
         corr_type_str = corr_type_str + '  ТЧХ'
+    if view_data.get('R_correction'):
+        corr_type_str = corr_type_str + '  R'
+    if view_data.get('Q_correction'):
+        corr_type_str = corr_type_str + '  Q'
     if corr_type_str == '':
         corr_type_str = 'Нет'
     data = [
@@ -366,16 +371,75 @@ def apply_table_styles(table, data_df, status_df, spc_dict):
     highlight_styles = get_highlight_styles(data_df, status_df)
     table.setStyle(TableStyle(base_styles + highlight_styles))
 
+def _status_is_bad(value):
+    """
+    Интерпретирует значение статуса как признак брака.
+
+    Понимает bool, 0/1, 'Годен'/'Брак', 'Good'/'Bad', 'True'/'False',
+    '1'/'0', 'Да'/'Нет'. None/NaN/пустая строка/неизвестное значение
+    возвращают None (статус неизвестен — строка не подсвечивается).
+    """
+    if value is None:
+        return None
+    if isinstance(value, float) and pd.isna(value):
+        return None
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, (int, float)):
+        return value == 0
+    s = str(value).strip().casefold()
+    if s in ('', 'nan', 'none'):
+        return None
+    if s in ('годен', 'good', 'true', '1', 'да', 'ok'):
+        return False
+    if s in ('брак', 'bad', 'false', '0', 'нет', 'fail', 'failed'):
+        return True
+    return None
+
+
+def _key_normalize(value):
+    """
+    Нормализует ключ сопоставления: '5' / 5 / 5.0 / '05' / ' 5 ' -> '5'.
+    Для нечисловых значений — строка с обрезанными пробелами, casefold.
+    None/NaN/пустая строка -> None.
+    """
+    if value is None:
+        return None
+    if isinstance(value, float) and pd.isna(value):
+        return None
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, (int, float)):
+        f = float(value)
+        return str(int(f)) if f.is_integer() else repr(f)
+    s = str(value).strip()
+    if not s:
+        return None
+    t = s.replace(',', '.')
+    if t.replace('.', '', 1).isdigit():
+        f = float(t)
+        return str(int(f)) if f.is_integer() else repr(f)
+    return s.casefold()
+
+
 def get_highlight_styles(data_df, status_df, data_offset=9):
     """
-    Цветовая разметка брака:
+    Цветовая разметка брака в печатном протоколе.
 
-      * Фон всей строки брака       — светло-жёлтый  (#FFFACD);
-      * Позиции / Номер / Статус    — тёмный оранжевый (#FF9933);
-      * Забракованный параметр      — тёмный оранжевый (#FF9933).
+      * строка со статусом 'Брак'          — светло-жёлтая (#FFFACD) целиком;
+      * ячейки Позиция / Номер / Статус    — оранжевые (#FF9933);
+      * отбракованные параметры            — оранжевые (#FF9933);
+      * строки 'Годен' и статусы-заглушки  — без заливки.
 
-    Тёмный оранжевый «перекрывает» жёлтый только в конкретных
-    ячейках, остальная строка остаётся жёлтой.
+    В отличие от прежней версии статус сопоставляется по паре
+    (Позиция, Номер), а при отсутствии номера или пары — по позиции.
+    Ранее сравнение шло только по позиции, и при повторяющихся позициях
+    (несколько настроек, история, ВСЕ МСК в архиве) бракованная строка
+    могла получить статус чужой строки и остаться без заливки.
+
+    Приоритет статуса: собственное значение data_df['Status'] печатаемой
+    строки ('Брак'/'Годен'), затем — any-bad по подобранным строкам
+    status_df (общий статус = AND статусов параметров).
     """
     styles = []
     try:
@@ -391,35 +455,75 @@ def get_highlight_styles(data_df, status_df, data_offset=9):
 
     last_col_idx = len(data_df.columns) - 1
 
-    for row_idx, position in enumerate(data_df['Positions']):
-        status_row = status_df[status_df['Positions'] == position]
-        if status_row.empty:
+    if status_df is None or len(status_df) == 0:
+        return styles
+    status_df = status_df.reset_index(drop=True)
+
+    # Индексы поиска в status_df: по позиции и по паре (позиция, номер).
+    pos_rows = {}
+    pair_rows = {}
+    has_numbers = 'Numbers' in status_df.columns
+    for i, row in status_df.iterrows():
+        pk = _key_normalize(row.get('Positions'))
+        if pk is None:
+            continue
+        pos_rows.setdefault(pk, []).append(i)
+        if has_numbers:
+            nk = _key_normalize(row.get('Numbers'))
+            if nk is not None:
+                pair_rows.setdefault((pk, nk), []).append(i)
+
+    for row_idx in range(len(data_df)):
+        data_row = data_df.iloc[row_idx]
+        pk = _key_normalize(data_row['Positions'])
+        if pk is None:
+            continue
+        cand = []
+        if has_numbers:
+            nk = _key_normalize(data_row['Numbers'])
+            if nk is not None:
+                cand = pair_rows.get((pk, nk), [])
+        if not cand:
+            cand = pos_rows.get(pk, [])
+        if not cand:
             continue
 
-        row_is_bad = not bool(status_row['Status'].values[0])
+        # Приоритет — собственный статус печатаемой строки.
+        row_is_bad = _status_is_bad(data_row['Status'])
+        if row_is_bad is None:
+            any_bad = False
+            for i in cand:
+                sb = _status_is_bad(status_df.at[i, 'Status'])
+                if sb is None:
+                    continue
+                any_bad = any_bad or sb
+            row_is_bad = any_bad
+        if row_is_bad is not True:
+            continue
+
         y = row_idx + data_offset
 
-        if row_is_bad:
-            # 1. Вся строка — светло-жёлтая
+        # 1. Вся строка — светло-жёлтая
+        styles.append(
+            ('BACKGROUND', (0, y), (last_col_idx, y), ROW_BAD))
+        # 2. Служебные ячейки — тёмный оранжевый
+        for idx in (position_col_idx, number_col_idx, status_col_idx):
             styles.append(
-                ('BACKGROUND', (0, y), (last_col_idx, y), ROW_BAD))
-            # 2. Служебные — тёмный оранжевый
-            for idx in (position_col_idx, number_col_idx, status_col_idx):
-                styles.append(
-                    ('BACKGROUND', (idx, y), (idx, y), SERVICE_BAD))
+                ('BACKGROUND', (idx, y), (idx, y), SERVICE_BAD))
 
         # 3. Забракованные параметры — тёмный оранжевый
-        for param in data_df.columns:
-            if param in ('Positions', 'Numbers', 'Status', 'Status2'):
-                continue
-            status_key = f'{param}_status'
-            if status_key not in status_row.columns:
-                continue
-            if not bool(status_row[status_key].values[0]):
-                param_idx = data_df.columns.get_loc(param)
-                styles.append(
-                    ('BACKGROUND', (param_idx, y),
-                     (param_idx, y), PARAM_BAD))
+        for i in cand:
+            for param in data_df.columns:
+                if param in ('Positions', 'Numbers', 'Status', 'Status2'):
+                    continue
+                status_key = f'{param}_status'
+                if status_key not in status_df.columns:
+                    continue
+                if _status_is_bad(status_df.at[i, status_key]) is True:
+                    param_idx = data_df.columns.get_loc(param)
+                    styles.append(
+                        ('BACKGROUND', (param_idx, y),
+                         (param_idx, y), PARAM_BAD))
     return styles
 
 
@@ -757,45 +861,11 @@ def create_test_protocol(data_df, status_df, headers, spc_map,
 
 
 def get_highlight_styles_test(data_df, status_df):
-    """Generate styles for status-based highlighting"""
-    styles = []
-    try:
-        status_col_idx = data_df.columns.get_loc('Status')
-        number_col_idx = data_df.columns.get_loc('Numbers')
-        position_col_idx = data_df.columns.get_loc('Positions')
-    except KeyError as e:
-        raise ValueError(f"Missing required column: {e}")
-
-    for row_idx, position in enumerate(data_df['Positions']):
-        status_row = status_df[status_df['Positions'] == position]
-        if status_row.empty:
-            continue
-
-        # Highlight main columns if failed
-        if not status_row['Status'].values[0]:
-            for col_idx in [status_col_idx, number_col_idx, position_col_idx]:
-                styles.append((
-                    'BACKGROUND',
-                    (col_idx, row_idx + 9),
-                    (col_idx, row_idx + 9),
-                    colors.orange
-                ))
-
-        # Highlight parameter columns
-        for param in data_df.columns:
-            if param in ['Positions', 'Numbers', 'Status', 'Status2']:
-                continue
-
-            if not status_row[f"{param}_status"].values[0]:
-                param_idx = data_df.columns.get_loc(param)
-                styles.append((
-                    'BACKGROUND',
-                    (param_idx, row_idx + 9),
-                    (param_idx, row_idx + 9),
-                    colors.orange
-                ))
-    return styles
-
+    """
+    Устаревшая обёртка: вся логика живёт в get_highlight_styles.
+    Смещение 9 соответствует старому поведению (row_idx + 9).
+    """
+    return get_highlight_styles(data_df, status_df, data_offset=9)
 
 
 def get_protocol_title_style():

@@ -24,9 +24,40 @@ from .Archive_Data import (
 
 from Temperature_Measure.Report import open_pdf
 
-from reportlab.lib.pagesizes import A4
 
+import re
 
+_WIN_FORBIDDEN = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_WIN_RESERVED = {
+    'CON', 'PRN', 'AUX', 'NUL',
+    'COM1','COM2','COM3','COM4','COM5','COM6','COM7','COM8','COM9',
+    'LPT1','LPT2','LPT3','LPT4','LPT5','LPT6','LPT7','LPT8','LPT9',
+}
+
+def sanitize_filename(name: str, replacement: str = '_') -> str:
+    """Заменяет недопустимые в Windows символы в имени файла."""
+    if not name:
+        return 'file'
+    s = str(name)
+    # запрещённые символы -> replacement
+    s = _WIN_FORBIDDEN.sub(replacement, s)
+    # Windows не любит имена, оканчивающиеся на точку или пробел
+    s = s.rstrip(' .')
+    # зарезервированные имена
+    base = s.split('.')[0].upper()
+    if base in _WIN_RESERVED:
+        s = '_' + s
+    # пустое имя после чистки
+    if not s:
+        s = 'file'
+    # ограничение длины (260 символов для всего пути, оставим запас)
+    if len(s) > 150:
+        root, dot, ext = s.rpartition('.')
+        if dot and len(ext) <= 8:
+            s = root[:150 - len(ext) - 1] + '.' + ext
+        else:
+            s = s[:150]
+    return s
 # ---- подмена форматирования статистики (round_map из spec) ----
 _orig_format_stat = _Report.format_parameter_stat
 _round_map_ctx = {'round_map': None}
@@ -752,8 +783,7 @@ def print_archive_msk_label():
         time_val = str(row.get('Time', ''))
         mid = str(row.get('Measure_ID', ''))
         file_val = str(row.get('File', ''))
-
-        filename = f"label_{msk}_{datetime.now():%Y%m%d_%H%M%S}.pdf"
+        filename = f"label_{sanitize_filename(msk)}_{datetime.now():%Y%m%d_%H%M%S}.pdf"
         filepath = os.path.join(Options.get_measure_protokol_path(), filename)
 
         # Размер A4 (595.27 x 841.89 points)

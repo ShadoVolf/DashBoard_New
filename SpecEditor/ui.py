@@ -311,6 +311,15 @@ def _param_table(section_key):
             (section_key, g[0]) in TEMP_INTERVALS for g in block_groups
         )
 
+        # Заголовок T-колонки: если у всех групп блока метка одинаковая —
+        # берём её (например, "Отстройка" для фазовых шумов),
+        # иначе — стандартное "Температура".
+        t_labels = {
+            (g[5] if len(g) > 5 and g[5] else "Температура")
+            for g in block_groups
+        }
+        t_header = t_labels.pop() if len(t_labels) == 1 else "Температура"
+
         with _section(block_name):
             with dpg.table(header_row=True, resizable=False,
                            borders_innerH=True, borders_innerV=False,
@@ -324,7 +333,7 @@ def _param_table(section_key):
                                      init_width_or_weight=0.17 if has_interval else 0.22)
                 dpg.add_table_column(label="Максимум",
                                      init_width_or_weight=0.17 if has_interval else 0.22)
-                dpg.add_table_column(label="Температура",
+                dpg.add_table_column(label=t_header,
                                      init_width_or_weight=0.14 if has_interval else 0.17)
                 if has_interval:
                     dpg.add_table_column(label="T нач.",
@@ -463,6 +472,8 @@ def _tab_corrections():
             _row_kv("Коррекция C1 (физ.)",    "physical_C1_correction")
             _row_kv("Коррекция точности",     "F_correction")
             _row_kv("Коррекция ТЧХ",          "TCH_correction")
+            _row_kv("Коррекция R (по RK)",    "R_correction")
+            _row_kv("Коррекция Q (по RK)",    "Q_correction")
             _row_kv("FL расчётное",           "FL_Num")
             _row_kv("FL расчётное (вирт.)",   "FL_Num_Virt")
 

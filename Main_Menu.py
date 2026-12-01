@@ -21,6 +21,26 @@ except ImportError as _e:
     print(f"[TempOutlier_Correction] module not available: {_e}")
     create_temp_outlier_window = None
 
+try:
+    from Knowledge import create_knowledge_window
+except ImportError as _e:
+    print(f"[Knowledge] module not available: {_e}")
+    create_knowledge_window = None
+
+
+
+def _open_settings(sender=None, app_data=None, user_data=None):
+    """Открыть окно настроек (Файл → Настройки)."""
+    try:
+        import dearpygui.dearpygui as dpg_mod
+        dpg_ctx = user_data if user_data is not None else dpg_mod
+        from Options import create_settings_window
+        create_settings_window(dpg_ctx)
+    except Exception as e:
+        print(f'[Settings] open error: {e}')
+
+
+
 # Создание главного меню
 def create_main_menu(dpg):
     # Защита от повторного создания
@@ -29,6 +49,12 @@ def create_main_menu(dpg):
 
     with dpg.viewport_menu_bar(tag='MenuBar'):
         with dpg.menu(label="Файл"):
+            dpg.add_menu_item(
+                label="Настройки",
+                callback=_open_settings,
+                tag='App_Settings_Menu',
+                user_data=dpg,
+            )
             dpg.add_separator()
             dpg.add_menu_item(label="Выход", callback=dpg.stop_dearpygui)
 
@@ -92,6 +118,12 @@ def create_main_menu(dpg):
                     label="Виртуальный замер",
                     callback=show_virtual_measure,
                     tag='VirtualMeasure_Menu'
+                )
+            if create_knowledge_window is not None:
+                dpg.add_menu_item(
+                    label="Точность настройки Спектр",
+                    callback=lambda: create_knowledge_window(),
+                    tag="Knowledge_Menu",
                 )
             with dpg.menu(label="Утилиты", tag='Measure_Utils_Menu'):
                 dpg.add_menu_item(label="Добавление АЧХ",

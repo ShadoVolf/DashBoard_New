@@ -28,6 +28,9 @@ from .Protocol_Data import (
     get_lot_numbers, get_lot_spc_list, get_lot_dates_list, get_lot_details,
 )
 from .Protocol_Print import print_archived_protocol
+from .Protocol_MarkerDates import (
+    load_marker_ranges, update_psidata_make_date_from_marker,
+)
 
 from .Protocol_Passport import print_passport_for_protocol
 # ============================================================================
@@ -587,11 +590,12 @@ def _open_arch_dates_dialog():
     if dpg.does_item_exist(_C.PM_DATES_DIALOG):
         dpg.delete_item(_C.PM_DATES_DIALOG)
     sw, sh = _layout.screen_size()
+    W, H = 520, 400
     with dpg.window(label="Даты изготовления и перепроверки",
                     tag=_C.PM_DATES_DIALOG, modal=True,
-                    width=520, height=270,
-                    pos=(max(20, (sw - 520) // 2),
-                         max(20, (sh - 270) // 2))):
+                    width=W, height=H,
+                    pos=(max(20, (sw - W) // 2),
+                         max(20, (sh - H) // 2))):
         dpg.add_text(f"Протокол ID = {_C._active_archive_id} "
                      f"(Measure_ID = {_C._active_archive_mid})",
                      color=(180, 220, 255))
@@ -608,6 +612,38 @@ def _open_arch_dates_dialog():
                            callback=_save_arch_dates_dialog)
             dpg.add_button(label="Отмена", width=150,
                            callback=lambda: dpg.delete_item(_C.PM_DATES_DIALOG))
+        dpg.add_separator()
+        dpg.add_text(
+            "Дата изготовления по маркировке (таблица marker): для каждого "
+            "номера протокола отдельно ищется МСК с диапазоном Begin..End, "
+            "в который попадает номер; дата = Месяц.Год (ММ.ГГГГ, "
+            "например 11.2026) -> psidata.MakeDate.",
+            color=(180, 220, 255), wrap=490)
+        with dpg.group(horizontal=True):
+            dpg.add_button(label="MakeDate по маркировке", width=220,
+                           callback=_apply_arch_make_dates_from_marker)
+            dpg.add_progress_bar(default_value=0.0, width=-1,
+                                 tag='pm_arch_dates_progress',
+                                 overlay="0 %")
+        dpg.add_text("", tag='pm_arch_dates_progress_text',
+                     color=(100, 255, 100))
+
+
+def _set_arch_dates_progress(done: int, total: int):
+    """Обновляет индикатор выполнения на форме установки дат."""
+    if not dpg.does_item_exist('pm_arch_dates_progress'):
+        return
+    frac = (done / total) if total > 0 else 1.0
+    dpg.set_value('pm_arch_dates_progress', frac)
+    dpg.configure_item('pm_arch_dates_progress',
+                       overlay=f"{int(round(frac * 100))} %")
+    if dpg.does_item_exist('pm_arch_dates_progress_text'):
+        dpg.set_value('pm_arch_dates_progress_text',
+                      f"Обработано номеров: {done} из {total}")
+    try:
+        dpg.split_frame()
+    except Exception:
+        pass
 
 
 def _save_arch_dates_dialog():
@@ -627,6 +663,7 @@ def _save_arch_dates_dialog():
         df = get_archive_protocol_data(_C._active_archive_id)
         if df is not None and not df.empty:
             nums = [str(x) for x in df['N'].dropna().tolist()]
+            _set_arch_dates_progress(0, len(nums))
             try:
                 cnt = update_psidata_make_dates(
                     _C._active_archive_mid, nums,
@@ -635,6 +672,7 @@ def _save_arch_dates_dialog():
                 _show_warning("Ошибка БД",
                               f"Не удалось обновить psidata:\n{e}")
                 return
+            _set_arch_dates_progress(len(nums), len(nums))
 
     try:
         save_make_dates(_C._active_archive_id, md or None, md1 or None)
@@ -662,6 +700,85 @@ def _save_arch_dates_dialog():
             f"или Measure_ID не определён).")
     else:
         _show_info("Даты", f"Обновлено записей psidata: {cnt}")
+
+
+def _apply_arch_make_dates_from_marker():
+    """MakeDate по маркировке для всех номеров выбранного протокола.
+
+    Только MakeDate (MakeDate1 не трогаем): для каждого номера отдельно
+    ищется строка marker (Begin <= номер <= End), дата формируется
+    как Месяц.Год (ММ.ГГГГ) и записывается в psidata.MakeDate.
+    """
+    if not _C._active_archive_id:
+        return
+    if not _C._active_archive_mid:
+        _show_warning("Маркировка",
+                      "У протокола не определён Measure_ID — "
+                      "обновление psidata невозможно")
+        return
+    df = get_archive_protocol_data(_C._active_archive_id)
+    nums = ([str(x) for x in df['N'].dropna().tolist()]
+            if df is not None and not df.empty and 'N' in df.columns
+            else [])
+    if not nums:
+        _show_warning("Маркировка", "В протоколе нет ни одного номера")
+        return
+
+    _set_arch_dates_progress(0, len(nums))
+    _pm_arch_status("MakeDate по маркировке: загрузка таблицы marker...")
+    try:
+        dpg.split_frame()
+    except Exception:
+        pass
+
+    try:
+        ranges = load_marker_ranges()
+    except Exception as e:
+        _show_warning("Ошибка БД", f"Не удалось загрузить таблицу marker:\n{e}")
+        return
+    if not ranges:
+        _show_warning("Маркировка",
+                      "В таблице marker нет подходящих записей "
+                      "(Begin/End/Month/Year)")
+        return
+
+    updated_total = 0
+    missing_all: list[str] = []
+    done = 0
+    chunk = 100
+    for i in range(0, len(nums), chunk):
+        part = nums[i:i + chunk]
+        try:
+            upd, missing = update_psidata_make_date_from_marker(
+                int(_C._active_archive_mid), part, ranges=ranges)
+            updated_total += upd
+            missing_all.extend(missing)
+        except Exception as e:
+            _show_warning("Ошибка БД", f"Не удалось обновить psidata:\n{e}")
+            return
+        done += len(part)
+        _set_arch_dates_progress(done, len(nums))
+
+    msg = (f"MakeDate по маркировке: обновлено записей psidata: "
+           f"{updated_total} из {len(nums)}")
+    if missing_all:
+        sample = ', '.join(missing_all[:10])
+        if len(missing_all) > 10:
+            sample += '...'
+        msg += (f"\nНе найдены в marker (Begin..End): {len(missing_all)}\n"
+                f"{sample}")
+
+    try:
+        log_action("SET_DATES_MARKER", _C._active_archive_id,
+                   _C._active_archive_mid or 0,
+                   f"MakeDate по маркировке; обновлено={updated_total}; "
+                   f"всего={len(nums)}; без даты={len(missing_all)}",
+                   "Admin")
+    except Exception:
+        pass
+
+    _pm_arch_status(msg)
+    _show_info("Дата изготовления по маркировке", msg)
 
 
 # ============================================================================
@@ -912,7 +1029,7 @@ def _on_archive_select(sender, app_data, user_data):
         _C._active_archive_mid = None
 
     psi_type = header.get('psi_type') or 'ОТК'
-    if str(psi_type) not in ('ПСИ', 'ОТК', 'Паспорт', 'ОТКп', 'ОТК_простой', 'ОТК-простой'):
+    if str(psi_type) not in ('ПСИ', 'ОТК', 'Паспорт'):
         psi_type = 'ОТК'
     _C._active_archive_psi_type = str(psi_type)
 
