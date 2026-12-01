@@ -24,7 +24,9 @@ from .Protocol_Common import (
 )
 from .Protocol_Data import update_psidata_make_dates
 from .Protocol_MarkerDates import (
-    load_marker_ranges, update_psidata_make_date_from_marker,
+    load_marker_ranges, load_msk_launch_dates,
+    clear_marker_dates_cache, resolve_make_dates_preview,
+    apply_marker_make_dates_detailed,
 )
 from .Protocol_Print import print_custom_protocol
 
@@ -379,6 +381,60 @@ def _on_print_click(psi_type: str):
 # ============================================================================
 # Установка дат для выбранных номеров
 # ============================================================================
+_CR_DATE_HINT_MARKER = (
+    "Режим marker: для каждого номера ищется МСК по диапазону Begin..End "
+    "(с учётом префикса серии), дата = Month.Year (ММ.ГГГГ)."
+)
+_CR_DATE_HINT_LAUNCH = (
+    "Режим msk_rk: сначала по таблице marker (Begin..End) определяется МСК, "
+    "затем дата берётся из колонки «дата запуска» таблицы msk_rk (ДД.ММ.ГГГГ)."
+)
+
+
+def _on_cr_launch_mode_toggle(sender, app_data):
+    if dpg.does_item_exist('pm_cr_dates_mode_hint'):
+        dpg.set_value(
+            'pm_cr_dates_mode_hint',
+            _CR_DATE_HINT_LAUNCH if app_data else _CR_DATE_HINT_MARKER,
+        )
+
+
+def _render_cr_dates_preview_table(rows: list):
+    if not dpg.does_item_exist('pm_cr_dates_preview_table'):
+        return
+    children = dpg.get_item_children('pm_cr_dates_preview_table', 1) or []
+    for ch in children:
+        dpg.delete_item(ch)
+
+    if not rows:
+        with dpg.table_row(parent='pm_cr_dates_preview_table'):
+            dpg.add_text("—")
+            dpg.add_text("—")
+            dpg.add_text("—")
+            dpg.add_text("—")
+            dpg.add_text("Нет номеров для отображения", color=(180, 180, 180))
+        return
+
+    status_map = {
+        'matched':        ("OK", (120, 235, 140)),
+        'ambiguous':      ("Пересечение МСК", (255, 200, 90)),
+        'not_found':      ("Не найден в marker", (255, 115, 115)),
+        'no_date':        ("Нет Month/Year", (255, 165, 90)),
+        'no_launch_date': ("Нет даты запуска", (255, 165, 90)),
+        'invalid_number': ("Некорректный номер", (255, 115, 115)),
+    }
+    for mid, d in rows:
+        label, color = status_map.get(d.status, (d.status, (220, 220, 220)))
+        status_text = f"{label}: {d.note}" if d.note else label
+        with dpg.table_row(parent='pm_cr_dates_preview_table'):
+            dpg.add_text(str(mid))
+            dpg.add_text(d.number or "—")
+            dpg.add_text(d.msk or "—")
+            dpg.add_text(d.date_str or "—",
+                         color=(140, 235, 160) if d.date_str else (255, 120, 120))
+            dpg.add_text(status_text, color=color)
+
+
 def _open_create_dates_dialog():
     by_mid = defaultdict(list)
     for pos_idx, (mid, n) in _C._selected_numbers.items():
@@ -393,62 +449,150 @@ def _open_create_dates_dialog():
     if dpg.does_item_exist(_C.PM_CREATE_DATES_DLG):
         dpg.delete_item(_C.PM_CREATE_DATES_DLG)
 
+    total_nums = sum(len(v) for v in by_mid.values())
     sw, sh = _layout.screen_size()
-    W, H = 520, 380
-    with dpg.window(label="Установить даты для отмеченных номеров",
+    W = min(760, max(580, sw - 80))
+    H = min(640, max(500, sh - 80))
+    with dpg.window(label="Установка дат для отмеченных номеров",
                     tag=_C.PM_CREATE_DATES_DLG, modal=True,
                     width=W, height=H,
                     pos=(max(20, (sw - W) // 2),
                          max(20, (sh - H) // 2))):
-        dpg.add_text(f"Будет обновлено замеров: {len(by_mid)}, "
-                     f"номеров: {sum(len(v) for v in by_mid.values())}",
-                     color=(180, 220, 255))
+        dpg.add_text(
+            f"Выбрано замеров: {len(by_mid)}   |   Отмечено номеров: {total_nums}",
+            color=(180, 220, 255),
+        )
         dpg.add_separator()
-        dpg.add_text("Дата изготовления (MakeDate), YYYY-MM-DD:")
-        dpg.add_input_text(tag='pm_cr_mk_date_input', width=-1)
-        dpg.add_text("Дата перепроверки (MakeDate1), YYYY-MM-DD:")
-        dpg.add_input_text(tag='pm_cr_mk_date1_input', width=-1)
-        dpg.add_spacer(height=8)
+        dpg.add_spacer(height=4)
+
+        dpg.add_text("1. Ручная установка дат (единая дата для выбранных номеров)",
+                     color=(220, 235, 255))
+        dpg.add_spacer(height=4)
+        with dpg.group(horizontal=True):
+            dpg.add_text("Дата изготовления (MakeDate):",
+                         color=(200, 200, 200))
+            dpg.add_spacer(width=8)
+            dpg.add_input_text(
+                tag='pm_cr_mk_date_input', width=-1,
+                hint="ММ.ГГГГ или ДД.ММ.ГГГГ",
+            )
+        with dpg.group(horizontal=True):
+            dpg.add_text("Дата перепроверки (MakeDate1):",
+                         color=(200, 200, 200))
+            dpg.add_spacer(width=4)
+            dpg.add_input_text(
+                tag='pm_cr_mk_date1_input', width=-1,
+                hint="ДД.ММ.ГГГГ",
+            )
+        dpg.add_spacer(height=6)
         with dpg.group(horizontal=True):
             dpg.add_button(
-                label="Применить", width=150,
+                label="Применить вручную", width=180,
                 callback=lambda: _save_create_dates(by_mid))
             dpg.add_button(
-                label="Отмена", width=150,
+                label="Закрыть", width=120,
                 callback=lambda: dpg.delete_item(_C.PM_CREATE_DATES_DLG))
+
+        dpg.add_spacer(height=6)
         dpg.add_separator()
+        dpg.add_spacer(height=4)
+
+        dpg.add_text("2. Автоматический подбор MakeDate (по маркировке)",
+                     color=(220, 235, 255))
+        dpg.add_spacer(height=4)
+        dpg.add_checkbox(
+            label="По дате запуска (из таблицы msk_rk)",
+            tag='pm_cr_use_launch_date',
+            default_value=False,
+            callback=_on_cr_launch_mode_toggle,
+        )
         dpg.add_text(
-            "Дата изготовления по маркировке (таблица marker): для каждого "
-            "номера отдельно ищется МСК с диапазоном Begin..End, в который "
-            "попадает номер; дата = Месяц.Год (ММ.ГГГГ, например 11.2026) "
-            "-> psidata.MakeDate. MakeDate1 не изменяется.",
-            color=(180, 220, 255), wrap=490)
+            _CR_DATE_HINT_MARKER,
+            tag='pm_cr_dates_mode_hint',
+            color=(170, 205, 235),
+            wrap=W - 40,
+        )
+        dpg.add_spacer(height=6)
         with dpg.group(horizontal=True):
             dpg.add_button(
-                label="MakeDate по маркировке", width=220,
+                label="Проверить подбор", width=170,
+                callback=lambda: _preview_create_make_dates_from_marker(by_mid))
+            dpg.add_button(
+                label="Заполнить MakeDate", width=180,
                 callback=lambda: _apply_create_make_dates_from_marker(by_mid))
-            dpg.add_progress_bar(default_value=0.0, width=-1,
-                                 tag='pm_cr_dates_progress',
-                                 overlay="0 %")
-        dpg.add_text("", tag='pm_cr_dates_progress_text',
-                     color=(100, 255, 100))
+            dpg.add_button(
+                label="Обновить справочники", width=180,
+                callback=_reload_create_marker_cache)
+
+        dpg.add_spacer(height=6)
+        dpg.add_progress_bar(default_value=0.0, width=-1,
+                             tag='pm_cr_dates_progress',
+                             overlay="0 %")
+        dpg.add_text(
+            "Нажмите «Проверить подбор» для предпросмотра или «Заполнить MakeDate» для записи в БД.",
+            tag='pm_cr_dates_progress_text',
+            color=(170, 190, 210),
+        )
+        dpg.add_spacer(height=4)
+
+        with dpg.table(
+            tag='pm_cr_dates_preview_table',
+            header_row=True,
+            row_background=True,
+            borders_innerH=True,
+            borders_outerH=True,
+            borders_innerV=True,
+            borders_outerV=True,
+            scrollY=True,
+            height=-1,
+        ):
+            dpg.add_table_column(label="ID замера", width_fixed=True, init_width_or_weight=85)
+            dpg.add_table_column(label="Номер", width_fixed=True, init_width_or_weight=110)
+            dpg.add_table_column(label="МСК", width_fixed=True, init_width_or_weight=145)
+            dpg.add_table_column(label="MakeDate", width_fixed=True, init_width_or_weight=105)
+            dpg.add_table_column(label="Статус / Примечание", width_stretch=True)
+
+        with dpg.table_row(parent='pm_cr_dates_preview_table'):
+            dpg.add_text("—")
+            dpg.add_text("—")
+            dpg.add_text("—")
+            dpg.add_text("—")
+            dpg.add_text("Предпросмотр ещё не запускался", color=(160, 165, 175))
 
 
-def _set_create_dates_progress(done: int, total: int):
+def _set_create_dates_progress(done: int, total: int,
+                               text_msg: str | None = None,
+                               color=(120, 235, 140)):
     """Обновляет индикатор выполнения на форме установки дат."""
-    if not dpg.does_item_exist('pm_cr_dates_progress'):
-        return
-    frac = (done / total) if total > 0 else 1.0
-    dpg.set_value('pm_cr_dates_progress', frac)
-    dpg.configure_item('pm_cr_dates_progress',
-                       overlay=f"{int(round(frac * 100))} %")
+    if dpg.does_item_exist('pm_cr_dates_progress'):
+        frac = (done / total) if total > 0 else 1.0
+        dpg.set_value('pm_cr_dates_progress', frac)
+        dpg.configure_item('pm_cr_dates_progress',
+                           overlay=f"{int(round(frac * 100))} %")
     if dpg.does_item_exist('pm_cr_dates_progress_text'):
-        dpg.set_value('pm_cr_dates_progress_text',
-                      f"Обработано замеров: {done} из {total}")
+        msg = text_msg if text_msg is not None else f"Обработано замеров: {done} из {total}"
+        dpg.set_value('pm_cr_dates_progress_text', msg)
+        dpg.configure_item('pm_cr_dates_progress_text', color=color)
     try:
         dpg.split_frame()
     except Exception:
         pass
+
+
+def _reload_create_marker_cache():
+    clear_marker_dates_cache()
+    _set_create_dates_progress(0, 1, "Обновление справочников marker и msk_rk...", (180, 220, 255))
+    try:
+        ranges = load_marker_ranges(force_reload=True)
+        launch = load_msk_launch_dates(force_reload=True)
+        _set_create_dates_progress(
+            1, 1,
+            f"Справочники обновлены: marker={len(ranges)} диап., msk_rk={len(launch)} ключей.",
+            (120, 235, 140),
+        )
+    except Exception as e:
+        _set_create_dates_progress(0, 1, f"Ошибка загрузки справочников: {e}", (255, 115, 115))
+        _show_warning("Ошибка БД", f"Не удалось обновить справочники:\n{e}")
 
 
 def _save_create_dates(by_mid: dict):
@@ -460,7 +604,7 @@ def _save_create_dates(by_mid: dict):
     total = 0
     done = 0
     total_mids = len(by_mid)
-    _set_create_dates_progress(0, total_mids)
+    _set_create_dates_progress(0, total_mids, "Запись дат в psidata...", (180, 220, 255))
     for mid, nums in by_mid.items():
         try:
             total += update_psidata_make_dates(
@@ -477,58 +621,117 @@ def _save_create_dates(by_mid: dict):
     _show_info("Даты", f"Обновлено записей psidata: {total}")
 
 
-def _apply_create_make_dates_from_marker(by_mid: dict):
-    """MakeDate по маркировке (только MakeDate, MakeDate1 не трогаем).
+def _preview_create_make_dates_from_marker(by_mid: dict):
+    use_launch = bool(
+        dpg.does_item_exist('pm_cr_use_launch_date')
+        and dpg.get_value('pm_cr_use_launch_date')
+    )
+    total_mids = len(by_mid)
+    _set_create_dates_progress(0, total_mids, "Проверка соответствий в БД...", (180, 220, 255))
+    try:
+        ranges = load_marker_ranges()
+        launch_dates = load_msk_launch_dates() if use_launch else None
+    except Exception as e:
+        _set_create_dates_progress(0, total_mids, f"Ошибка чтения БД: {e}", (255, 115, 115))
+        _show_warning("Ошибка БД", f"Не удалось загрузить справочники:\n{e}")
+        return
 
-    Для каждого отмеченного номера отдельно ищется строка marker,
-    у которой Begin <= номер <= End, дата формируется как
-    Месяц.Год (ММ.ГГГГ) и записывается в psidata.MakeDate.
-    """
+    preview_rows = []
+    done = 0
+    for mid, nums in by_mid.items():
+        details = resolve_make_dates_preview(
+            nums,
+            ranges=ranges,
+            use_launch_date=use_launch,
+            launch_dates=launch_dates,
+        )
+        for d in details:
+            preview_rows.append((mid, d))
+        done += 1
+        _set_create_dates_progress(done, total_mids)
+
+    _render_cr_dates_preview_table(preview_rows)
+    total_nums = len(preview_rows)
+    found = sum(1 for _, d in preview_rows if d.date_str)
+    ambiguous = sum(1 for _, d in preview_rows if d.status == 'ambiguous')
+    missing = total_nums - found
+    color = (120, 235, 140) if missing == 0 and ambiguous == 0 else (255, 200, 90)
+    mode_lbl = "по дате запуска (msk_rk)" if use_launch else "по маркировке (marker)"
+    _set_create_dates_progress(
+        total_mids, total_mids,
+        f"Предпросмотр ({mode_lbl}): найдено {found} из {total_nums}, "
+        f"без даты {missing}, пересечений МСК {ambiguous}.",
+        color,
+    )
+
+
+def _apply_create_make_dates_from_marker(by_mid: dict):
+    """MakeDate по маркировке / дате запуска для отмеченных номеров."""
+    use_launch = bool(
+        dpg.does_item_exist('pm_cr_use_launch_date')
+        and dpg.get_value('pm_cr_use_launch_date')
+    )
+    mode_lbl = "по дате запуска (msk_rk)" if use_launch else "по маркировке (marker)"
     total_nums = sum(len(v) for v in by_mid.values())
     total_mids = len(by_mid)
-    _set_create_dates_progress(0, total_mids)
-    _pm_status("MakeDate по маркировке: загрузка таблицы marker...")
-    try:
-        dpg.split_frame()
-    except Exception:
-        pass
+    _set_create_dates_progress(0, total_mids, f"Загрузка справочников ({mode_lbl})...", (180, 220, 255))
+    _pm_status(f"MakeDate {mode_lbl}: загрузка таблиц...")
 
     try:
         ranges = load_marker_ranges()
+        launch_dates = load_msk_launch_dates() if use_launch else None
     except Exception as e:
-        _show_warning("Ошибка БД", f"Не удалось загрузить таблицу marker:\n{e}")
+        _show_warning("Ошибка БД", f"Не удалось загрузить справочники:\n{e}")
         return
     if not ranges:
         _show_warning("Маркировка",
-                      "В таблице marker нет подходящих записей "
-                      "(Begin/End/Month/Year)")
+                      "В таблице marker нет подходящих записей (MSK/Begin/End)")
         return
 
     done = 0
     updated_total = 0
     missing_all: list[str] = []
+    preview_rows = []
     for mid, nums in by_mid.items():
         try:
-            upd, missing = update_psidata_make_date_from_marker(
-                int(mid), nums, ranges=ranges)
+            upd, missing, details = apply_marker_make_dates_detailed(
+                int(mid),
+                nums,
+                ranges=ranges,
+                use_launch_date=use_launch,
+                launch_dates=launch_dates,
+            )
             updated_total += upd
             missing_all.extend(missing)
+            for d in details:
+                preview_rows.append((mid, d))
         except Exception as e:
             _show_warning("Ошибка БД", f"Measure_ID={mid}:\n{e}")
             return
         done += 1
         _set_create_dates_progress(done, total_mids)
 
-    msg = (f"MakeDate по маркировке: обновлено записей psidata: "
+    _render_cr_dates_preview_table(preview_rows)
+    ambiguous = sum(1 for _, d in preview_rows if d.status == 'ambiguous')
+    status_color = (120, 235, 140) if not missing_all and ambiguous == 0 else (255, 200, 90)
+    _set_create_dates_progress(
+        total_mids, total_mids,
+        f"Готово ({mode_lbl}): обновлено {updated_total} из {total_nums}, "
+        f"без даты {len(missing_all)}, пересечений МСК {ambiguous}.",
+        status_color,
+    )
+
+    msg = (f"MakeDate ({mode_lbl}): обновлено записей psidata: "
            f"{updated_total} из {total_nums}")
+    if ambiguous:
+        msg += f"\nПересечений диапазонов МСК: {ambiguous} (выбран самый узкий диапазон)"
     if missing_all:
         sample = ', '.join(missing_all[:10])
         if len(missing_all) > 10:
             sample += '...'
-        msg += (f"\nНе найдены в marker (Begin..End): {len(missing_all)}\n"
-                f"{sample}")
+        msg += f"\nБез даты: {len(missing_all)} ({sample})"
     _pm_status(msg)
-    _show_info("Дата изготовления по маркировке", msg)
+    _show_info("Автоподбор MakeDate", msg)
 
 
 # ============================================================================
