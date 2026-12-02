@@ -131,6 +131,12 @@ class SpektrModuleController:
         self.search_idx: int = -1
         self.selected_msk_idx: int = -1
 
+        # Пагинация списка МСК: тысячи строк виджетов DPG замедляют весь интерфейс,
+        # поэтому в таблице держим одну страницу, данные — целиком в msk_items
+        self._msk_page: int = 0
+        self._msk_page_size: int = 300
+        self._last_highlight_idx: int = -1
+
         # Сессионная блокировка уже собранных резонаторов: {(Measure_ID_or_MSK, N)}
         self.reserved_keys: set[tuple[str, str]] = set()
         self._is_matching: bool = False
@@ -713,6 +719,16 @@ class SpektrModuleController:
                 )
                 return
 
+            total = len(self.msk_items)
+            page_size = self._msk_page_size
+            page_count = max(1, (total + page_size - 1) // page_size)
+            if self._msk_page >= page_count:
+                self._msk_page = page_count - 1
+            if self._msk_page < 0:
+                self._msk_page = 0
+            start = self._msk_page * page_size
+            end = min(total, start + page_size)
+
             table_id = dpg.add_table(
                 parent=host,
                 tag="sp_msk_table",
@@ -730,7 +746,8 @@ class SpektrModuleController:
             dpg.add_table_column(label="Код", parent=table_id, init_width_or_weight=0.16)
             dpg.add_table_column(label="Ост.", parent=table_id, init_width_or_weight=0.22)
 
-            for idx, item in enumerate(self.msk_items):
+            for idx in range(start, end):
+                item = self.msk_items[idx]
                 msk_str = _clean_text(item.get("msk") or "")
                 nom_str = _clean_text(item.get("nominal_str") or "")
                 nom_code = _clean_text(item.get("nom_code") or "")
@@ -771,6 +788,23 @@ class SpektrModuleController:
                         dpg.highlight_table_row(table_id, idx, COLOR_PAIR_WARN)
                     except Exception:
                         pass
+
+            if page_count > 1:
+                with dpg.group(horizontal=True, parent=host):
+                    dpg.add_button(
+                        label="◄",
+                        enabled=self._msk_page > 0,
+                        callback=self._on_msk_prev_page,
+                    )
+                    dpg.add_text(
+                        f"Стр. {self._msk_page + 1} из {page_count} (показано {end - start} из {total})"
+                    )
+                    dpg.add_button(
+                        label="►",
+                        enabled=self._msk_page + 1 < page_count,
+                        callback=self._on_msk_next_page,
+                    )
+            self._last_highlight_idx = self.selected_msk_idx
         except Exception:
             traceback.print_exc()
             # После сбоя стека — пытаемся очистить host
@@ -805,6 +839,9 @@ class SpektrModuleController:
                     self.selected_msk_idx = -1
                 counts = res.get("counts") or {}
                 self._pending_msk_counts = counts
+                elapsed_ms = res.get("elapsed_ms")
+                # Фоновая перестройка справочника Spektr_MSK_Ref — ускоряет следующие загрузки
+                self.repo.schedule_msk_ref_refresh()
 
                 def _apply_ui() -> None:
                     try:
@@ -814,7 +851,14 @@ class SpektrModuleController:
                             dpg.set_value("sp_cnt_nom", f"| Ном.: {counts.get('Nominal', 0)}")
                     except Exception:
                         pass
+                    self._msk_page = 0
+                    self._last_highlight_idx = -1
                     self._render_msk_table()
+                    if elapsed_ms is not None:
+                        self.append_log(
+                            f"Список МСК: {counts.get('MSK', 0)} поз. за {elapsed_ms} ms",
+                            "INFO",
+                        )
 
                 self._run_on_ui(_apply_ui)
             except Exception as exc:
@@ -839,6 +883,7 @@ class SpektrModuleController:
         if not (0 <= idx < len(self.msk_items)):
             return
         self.selected_msk_idx = idx
+        self._ensure_msk_row_visible(idx)
         item = self.msk_items[idx]
         if "*" in str(item.get("nom_code") or ""):
             def _load_code(msk_name: str = item["msk"]) -> None:
@@ -857,14 +902,42 @@ class SpektrModuleController:
 
     def _update_selection_highlight(self) -> None:
         """Обновляет подсветку выбранной строки без пересоздания таблицы:
-        delete/rebuild внутри click-callback ломал контекстное меню и двойной щелчок."""
-        for idx in range(len(self.msk_items)):
+        delete/rebuild внутри click-callback ломал контекстное меню и двойной щелчок.
+        Меняется состояние только прежней и новой строки — O(1) вместо прохода по всем."""
+        new_idx = self.selected_msk_idx
+        old_idx = self._last_highlight_idx
+        if old_idx == new_idx:
+            return
+        for idx in (old_idx, new_idx):
+            if not (0 <= idx < len(self.msk_items)):
+                continue
             tag = f"sp_msk_row_{idx}"
             if dpg.does_item_exist(tag):
                 try:
-                    dpg.set_value(tag, idx == self.selected_msk_idx)
+                    dpg.set_value(tag, idx == new_idx)
                 except Exception:
                     pass
+        self._last_highlight_idx = new_idx
+
+    def _ensure_msk_row_visible(self, idx: int) -> None:
+        """Переключает страницу списка так, чтобы строка idx стала видимой."""
+        if not (0 <= idx < len(self.msk_items)):
+            return
+        page = idx // self._msk_page_size
+        if page != self._msk_page:
+            self._msk_page = page
+            self._render_msk_table()
+
+    def _on_msk_prev_page(self, sender=None, app_data=None, user_data=None) -> None:
+        if self._msk_page > 0:
+            self._msk_page -= 1
+            self._schedule_msk_table_render()
+
+    def _on_msk_next_page(self, sender=None, app_data=None, user_data=None) -> None:
+        page_count = max(1, (len(self.msk_items) + self._msk_page_size - 1) // self._msk_page_size)
+        if self._msk_page + 1 < page_count:
+            self._msk_page += 1
+            self._schedule_msk_table_render()
 
     def _on_msk_row_clicked(self, sender=None, app_data=None, user_data=None) -> None:
         if user_data is None:

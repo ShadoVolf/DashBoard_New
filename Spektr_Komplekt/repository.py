@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 from datetime import datetime
@@ -25,6 +26,7 @@ from sqlalchemy import (
     or_,
     select as sa_select,
     table,
+    text as sa_text,
     update as sa_update,
 )
 from sqlalchemy.sql import quoted_name
@@ -105,6 +107,14 @@ T_SPEC = table(
     column("Spc"),
 )
 
+# Справочник-ускоритель: скруглённый номинал -> МСК (индекс по NominalR вместо
+# полноэкранного сканирования Spektr_MSK с ROUND() в WHERE)
+T_MSK_REF = table(
+    "Spektr_MSK_Ref",
+    column("MSK"),
+    column("NominalR"),
+)
+
 
 def build_group_f_case_expr(ff_col: Any, borders: SpektrBorders) -> Any:
     """SQLAlchemy CASE-выражение классификации группы точности (I-IV/Брак)."""
@@ -177,6 +187,16 @@ class SpektrRepository:
         self.res_count: int = 0
         self.nom_count: int = 0
         self.nom_list: list[str] = []
+
+        # Справочник Spektr_MSK_Ref: состояние DDL/перестройки
+        self._msk_ref_ready: bool = False
+        self._msk_ref_failed: bool = False
+        self._msk_ref_populated: bool = False
+        self._msk_ref_lock = threading.Lock()
+
+        # TTL-кэши справочных данных, меняющихся редко
+        self._blocks_pos_cache: tuple[float, dict[str, list[str]]] | None = None
+        self._freq_list_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
     # ------------------------------------------------------------------
     # Настройки границ (Opr.Spektr.Options)
@@ -303,17 +323,23 @@ class SpektrRepository:
         return types
 
     def get_freq_list(self, filter_type: str | int | None) -> list[dict[str, Any]]:
-        if filter_type is not None and str(filter_type) != "Все":
+        cache_key = "Все" if filter_type is None or str(filter_type) == "Все" else str(filter_type)
+        now = time.monotonic()
+        cached = self._freq_list_cache.get(cache_key)
+        if cached is not None and now - cached[0] < 60.0:
+            return list(cached[1])
+        if cache_key != "Все":
             rows = fetch_all(
                 "mysql",
                 "SELECT Freq, Position FROM Spektr_Blocks WHERE Type = :ftype ORDER BY CAST(Position AS SIGNED)",
-                {"ftype": str(filter_type)},
+                {"ftype": cache_key},
             )
         else:
             rows = fetch_all(
                 "mysql",
                 "SELECT Freq, Position FROM Spektr_Blocks ORDER BY Type, CAST(Position AS SIGNED)",
             )
+        self._freq_list_cache[cache_key] = (now, list(rows))
         return rows
 
     def get_freq_available_counts(self) -> dict[float, int]:
@@ -338,6 +364,96 @@ class SpektrRepository:
 
     def load_cn_data(self) -> list[dict[str, Any]]:
         return fetch_all("mysql", "SELECT F, Cn FROM Spektr_Cn ORDER BY F")
+
+    # ------------------------------------------------------------------
+    # Справочник Spektr_MSK_Ref (ускорение фильтрации по номиналу)
+    # ------------------------------------------------------------------
+
+    def _ensure_msk_ref_table(self) -> bool:
+        """Создаёт справочник Spektr_MSK_Ref при первом обращении.
+        При отсутствии прав на DDL — один раз фиксирует отказ и уходит в fallback."""
+        if self._msk_ref_ready:
+            return True
+        if self._msk_ref_failed:
+            return False
+        try:
+            execute_stmt(
+                "mysql",
+                sa_text(
+                    "CREATE TABLE IF NOT EXISTS Spektr_MSK_Ref ("
+                    "MSK VARCHAR(128) NOT NULL PRIMARY KEY, "
+                    "NominalR DOUBLE NULL, "
+                    "INDEX idx_spektr_msk_ref_nominal (NominalR)"
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+                ),
+            )
+            self._msk_ref_ready = True
+        except Exception as exc:
+            self._msk_ref_failed = True
+            print(f"[SpektrRepository._ensure_msk_ref_table] warning: {exc}")
+        return self._msk_ref_ready
+
+    def refresh_msk_ref(self) -> None:
+        """Полная серверная перестройка справочника (без выкачки строк в Python)."""
+        if not self._ensure_msk_ref_table():
+            return
+        try:
+            with mysql_tx() as conn:
+                conn.execute(sa_text("DELETE FROM Spektr_MSK_Ref"))
+                conn.execute(
+                    sa_text(
+                        "INSERT INTO Spektr_MSK_Ref (MSK, NominalR) "
+                        "SELECT MSK, ROUND(Nominal + 0e0, 3) FROM Spektr_MSK "
+                        "WHERE MSK IS NOT NULL"
+                    )
+                )
+            self._msk_ref_populated = True
+        except Exception as exc:
+            self._msk_ref_failed = True
+            self._msk_ref_populated = False
+            print(f"[SpektrRepository.refresh_msk_ref] warning: {exc}")
+
+    def schedule_msk_ref_refresh(self) -> None:
+        """Фоновая перестройка справочника (single-flight): вызывается после
+        загрузки списка и после операций, меняющих Spektr_MSK."""
+        if not self._msk_ref_lock.acquire(blocking=False):
+            return
+
+        def _run() -> None:
+            try:
+                self.refresh_msk_ref()
+            finally:
+                self._msk_ref_lock.release()
+
+        threading.Thread(target=_run, daemon=True, name="spektr-msk-ref-refresh").start()
+
+    def _get_msks_for_nominals(self, nominals: list[float]) -> list[str] | None:
+        """Список MSK для заданных номиналов по индексу справочника.
+        None — справочник недоступен/ещё не построен (нужен fallback-путь)."""
+        if not nominals or not self._msk_ref_populated:
+            return None
+        try:
+            msks: list[str] = []
+            for chunk in chunked(nominals, 500):
+                rows = fetch_all(
+                    "mysql",
+                    sa_select(T_MSK_REF.c.MSK).where(T_MSK_REF.c.NominalR.in_(chunk)),
+                )
+                msks.extend(str(r["MSK"]) for r in rows if r.get("MSK") is not None)
+            return msks
+        except Exception as exc:
+            print(f"[SpektrRepository._get_msks_for_nominals] warning: {exc}")
+            return None
+
+    def _get_blocks_pos(self) -> dict[str, list[str]]:
+        """Карта номиналов Spektr_Blocks с TTL-кэшем (меняется крайне редко)."""
+        now = time.monotonic()
+        cached = self._blocks_pos_cache
+        if cached is not None and now - cached[0] < 300.0:
+            return cached[1]
+        mapping = self.rq.get_spektr_blocks_map()
+        self._blocks_pos_cache = (now, mapping)
+        return mapping
 
     # ------------------------------------------------------------------
     # Список МСК, данные ПСИ по МСК, удаление/добавление МСК
@@ -378,7 +494,8 @@ class SpektrRepository:
         self.res_count = 0
         self.nom_list = []
 
-        blocks_pos = self.rq.get_spektr_blocks_map()
+        t0 = time.perf_counter()
+        blocks_pos = self._get_blocks_pos()
         target_freqs_set: set[float] = set()
         if filter_type is not None and str(filter_type) != "Все" and freq is None:
             target_freqs_set = {
@@ -400,6 +517,7 @@ class SpektrRepository:
                 "items": [],
                 "counts": {"MSK": 0, "Resonator": 0, "Nominal": 0},
                 "nom_list": [],
+                "elapsed_ms": int((time.perf_counter() - t0) * 1000),
             }
 
         # При test_rq=True: пакетно обнуляем рассогласованные пустые Numbers и закрываем нулевые МСК
@@ -430,17 +548,11 @@ class SpektrRepository:
                 if to_close_payload:
                     self.rq.test_msk_rq(to_close_payload)
 
-        conditions: list[Any] = []
+        base_conditions: list[Any] = []
         if not show_blank:
-            conditions.append(T_SPEKTR_MSK.c.Count > 0)
-        if filter_type is not None and str(filter_type) != "Все":
-            nom_rounded = func.round(T_SPEKTR_MSK.c.Nominal + literal_column("0e0"), 3)
-            if target_single_freq is not None:
-                conditions.append(nom_rounded == target_single_freq)
-            elif target_freqs_set:
-                conditions.append(nom_rounded.in_(sorted(target_freqs_set)))
+            base_conditions.append(T_SPEKTR_MSK.c.Count > 0)
 
-        stmt = sa_select(
+        select_cols = (
             T_SPEKTR_MSK.c.MSK,
             T_SPEKTR_MSK.c.MSK_ID,
             T_SPEKTR_MSK.c.Nominal,
@@ -448,11 +560,39 @@ class SpektrRepository:
             T_SPEKTR_MSK.c.Numbers,
             T_SPEKTR_MSK.c.Measure_ID,
         )
-        if conditions:
-            stmt = stmt.where(and_(*conditions))
-        stmt = stmt.order_by(T_SPEKTR_MSK.c.MSK_ID)
 
-        rows = fetch_all("mysql", stmt)
+        # Быстрый путь: номиналы ищутся по индексу справочника Spektr_MSK_Ref,
+        # затем строки берутся из Spektr_MSK по PK MSK (без скана с ROUND())
+        ref_msks: list[str] | None = None
+        if target_single_freq is not None:
+            ref_msks = self._get_msks_for_nominals([target_single_freq])
+        elif target_freqs_set:
+            ref_msks = self._get_msks_for_nominals(sorted(target_freqs_set))
+
+        if ref_msks is not None:
+            rows: list[dict[str, Any]] = []
+            for chunk in chunked(ref_msks, 500):
+                if not chunk:
+                    continue
+                stmt = sa_select(*select_cols).where(
+                    and_(*base_conditions, T_SPEKTR_MSK.c.MSK.in_(chunk))
+                )
+                rows.extend(fetch_all("mysql", stmt))
+            rows.sort(key=lambda r: str(r.get("MSK_ID") or ""))
+        else:
+            conditions = list(base_conditions)
+            if filter_type is not None and str(filter_type) != "Все":
+                nom_rounded = func.round(T_SPEKTR_MSK.c.Nominal + literal_column("0e0"), 3)
+                if target_single_freq is not None:
+                    conditions.append(nom_rounded == target_single_freq)
+                elif target_freqs_set:
+                    conditions.append(nom_rounded.in_(sorted(target_freqs_set)))
+            stmt = sa_select(*select_cols)
+            if conditions:
+                stmt = stmt.where(and_(*conditions))
+            stmt = stmt.order_by(T_SPEKTR_MSK.c.MSK_ID)
+            rows = fetch_all("mysql", stmt)
+
         items = [self._format_msk_entry(row, blocks_pos) for row in rows]
         self.msk_count = len(items)
         self.res_count = sum(item["count"] for item in items)
@@ -472,6 +612,7 @@ class SpektrRepository:
                 "Nominal": self.nom_count,
             },
             "nom_list": list(self.nom_list),
+            "elapsed_ms": int((time.perf_counter() - t0) * 1000),
         }
 
     def load_number_data(
