@@ -134,6 +134,8 @@ class SpektrModuleController:
         self.reserved_keys: set[tuple[str, str]] = set()
         self._is_matching: bool = False
         self._resize_hooked: bool = False
+        self._msk_ui_lock = threading.Lock()
+        self._msk_render_scheduled: bool = False
 
         # Компактный буфер структурированного журнала
         self._log_entries: list[tuple[str, str]] = []  # (level, formatted_line)
@@ -627,36 +629,71 @@ class SpektrModuleController:
             counts[src_id] = counts.get(src_id, 0) + 1
         return counts
 
+    def _schedule_msk_table_render(self) -> None:
+        """Планирует перерисовку таблицы на следующий кадр (безопасно из worker/callback)."""
+        if self._msk_render_scheduled:
+            return
+        self._msk_render_scheduled = True
+
+        def _run() -> None:
+            self._msk_render_scheduled = False
+            self._render_msk_table()
+
+        try:
+            # UI DearPyGui нельзя трогать из фонового потока и опасно
+            # удалять таблицу прямо внутри обработчика клика по её строке.
+            dpg.set_frame_callback(dpg.get_frame_count() + 1, _run)
+        except Exception:
+            self._msk_render_scheduled = False
+            self._render_msk_table()
+
     def _render_msk_table(self) -> None:
         host = "sp_msk_table_host"
         if not dpg.does_item_exist(host):
             return
-        dpg.delete_item(host, children_only=True)
-
-        locked_by_src = self._locked_counts_by_source()
-        if dpg.does_item_exist("sp_cnt_reserved"):
-            dpg.set_value("sp_cnt_reserved", f"| Бронь: {len(self.reserved_keys)}")
-
-        if not self.msk_items:
-            dpg.add_text("МСК по заданным параметрам не найдены (ПКМ - Добавить/Обновить)", parent=host, color=COLOR_TEXT_MUTED)
+        if not self._msk_ui_lock.acquire(blocking=False):
+            self._schedule_msk_table_render()
             return
+        try:
+            # Явно удаляем таблицу по tag — children_only иногда оставляет «битый» стек
+            if dpg.does_item_exist("sp_msk_table"):
+                try:
+                    dpg.delete_item("sp_msk_table")
+                except Exception:
+                    pass
+            try:
+                dpg.delete_item(host, children_only=True)
+            except Exception:
+                pass
 
-        with dpg.table(
-            parent=host,
-            tag="sp_msk_table",
-            header_row=True,
-            borders_innerH=True,
-            borders_outerH=True,
-            borders_innerV=True,
-            borders_outerV=True,
-            row_background=True,
-            scrollY=True,
-            policy=dpg.mvTable_SizingStretchProp,
-        ):
-            dpg.add_table_column(label="МСК", init_width_or_weight=0.38)
-            dpg.add_table_column(label="Ном., кГц", init_width_or_weight=0.24)
-            dpg.add_table_column(label="Код", init_width_or_weight=0.16)
-            dpg.add_table_column(label="Ост.", init_width_or_weight=0.22)
+            locked_by_src = self._locked_counts_by_source()
+            if dpg.does_item_exist("sp_cnt_reserved"):
+                dpg.set_value("sp_cnt_reserved", f"| Бронь: {len(self.reserved_keys)}")
+
+            if not self.msk_items:
+                dpg.add_text(
+                    "МСК по заданным параметрам не найдены (ПКМ - Добавить/Обновить)",
+                    parent=host,
+                    color=COLOR_TEXT_MUTED,
+                )
+                return
+
+            table_id = dpg.add_table(
+                parent=host,
+                tag="sp_msk_table",
+                header_row=True,
+                borders_innerH=True,
+                borders_outerH=True,
+                borders_innerV=True,
+                borders_outerV=True,
+                row_background=True,
+                scrollY=True,
+                policy=dpg.mvTable_SizingStretchProp,
+            )
+            dpg.add_table_column(label="МСК", parent=table_id, init_width_or_weight=0.38)
+            dpg.add_table_column(label="Ном., кГц", parent=table_id, init_width_or_weight=0.24)
+            dpg.add_table_column(label="Код", parent=table_id, init_width_or_weight=0.16)
+            dpg.add_table_column(label="Ост.", parent=table_id, init_width_or_weight=0.22)
 
             for idx, item in enumerate(self.msk_items):
                 msk_str = _clean_text(item.get("msk") or "")
@@ -671,28 +708,45 @@ class SpektrModuleController:
                 cnt_label = f"{free_cnt}/{raw_cnt}" if locked > 0 else f"{raw_cnt} шт."
                 is_selected = idx == self.selected_msk_idx
 
-                with dpg.table_row() as row_id:
-                    sel = dpg.add_selectable(
-                        label=msk_str,
-                        default_value=is_selected,
-                        span_columns=True,
-                        user_data=idx,
-                        callback=self._on_msk_row_clicked,
-                    )
-                    if dpg.does_item_exist("sp_msk_row_handlers"):
+                # Явный parent=table_id — не зависим от container stack
+                row_id = dpg.add_table_row(parent=table_id)
+                sel = dpg.add_selectable(
+                    label=msk_str,
+                    default_value=is_selected,
+                    span_columns=True,
+                    user_data=idx,
+                    callback=self._on_msk_row_clicked,
+                    parent=row_id,
+                )
+                if dpg.does_item_exist("sp_msk_row_handlers"):
+                    try:
                         dpg.bind_item_handler_registry(sel, "sp_msk_row_handlers")
-                    dpg.add_text(nom_str)
-                    dpg.add_text(nom_code)
-                    dpg.add_text(cnt_label, color=COLOR_TEXT_WARN if locked > 0 else COLOR_TEXT_OK if free_cnt > 0 else COLOR_TEXT_MUTED)
-
-                    if locked > 0:
-                        try:
-                            tbl = dpg.get_item_parent(row_id)
-                            row_children = dpg.get_item_children(tbl, 1) or []
-                            row_pos = row_children.index(row_id)
-                            dpg.highlight_table_row(tbl, row_pos, COLOR_PAIR_WARN)
-                        except Exception:
-                            pass
+                    except Exception:
+                        pass
+                dpg.add_text(nom_str, parent=row_id)
+                dpg.add_text(nom_code, parent=row_id)
+                dpg.add_text(
+                    cnt_label,
+                    parent=row_id,
+                    color=COLOR_TEXT_WARN if locked > 0 else COLOR_TEXT_OK if free_cnt > 0 else COLOR_TEXT_MUTED,
+                )
+                if locked > 0:
+                    try:
+                        dpg.highlight_table_row(table_id, idx, COLOR_PAIR_WARN)
+                    except Exception:
+                        pass
+        except Exception:
+            traceback.print_exc()
+            # После сбоя стека — пытаемся очистить host
+            try:
+                if dpg.does_item_exist("sp_msk_table"):
+                    dpg.delete_item("sp_msk_table")
+                if dpg.does_item_exist(host):
+                    dpg.delete_item(host, children_only=True)
+            except Exception:
+                pass
+        finally:
+            self._msk_ui_lock.release()
 
     def refresh_msk_list(self, filter_type: str | None = None, freq: str | None = None, test_rq: bool = False) -> None:
         selected_type = filter_type
@@ -713,15 +767,35 @@ class SpektrModuleController:
                 self.nom_list = res["nom_list"]
                 if self.selected_msk_idx >= len(self.msk_items):
                     self.selected_msk_idx = -1
-                self._render_msk_table()
-                counts = res["counts"]
-                if dpg.does_item_exist("sp_cnt_msk"):
-                    dpg.set_value("sp_cnt_msk", f"МСК: {counts['MSK']}")
-                    dpg.set_value("sp_cnt_res", f"| Рез.: {counts['Resonator']}")
-                    dpg.set_value("sp_cnt_nom", f"| Ном.: {counts['Nominal']}")
+                counts = res.get("counts") or {}
+                self._pending_msk_counts = counts
+
+                def _apply_ui() -> None:
+                    try:
+                        if dpg.does_item_exist("sp_cnt_msk"):
+                            dpg.set_value("sp_cnt_msk", f"МСК: {counts.get('MSK', 0)}")
+                            dpg.set_value("sp_cnt_res", f"| Рез.: {counts.get('Resonator', 0)}")
+                            dpg.set_value("sp_cnt_nom", f"| Ном.: {counts.get('Nominal', 0)}")
+                    except Exception:
+                        pass
+                    self._render_msk_table()
+
+                try:
+                    dpg.set_frame_callback(dpg.get_frame_count() + 1, _apply_ui)
+                except Exception:
+                    _apply_ui()
             except Exception as exc:
-                self.append_log(f"Ошибка загрузки списка МСК: {exc}", "ERR")
+                # append_log трогает UI — тоже через кадр
+                msg = f"Ошибка загрузки списка МСК: {exc}"
                 traceback.print_exc()
+
+                def _log_err() -> None:
+                    self.append_log(msg, "ERR")
+
+                try:
+                    dpg.set_frame_callback(dpg.get_frame_count() + 1, _log_err)
+                except Exception:
+                    print(f"[Spektr_Komplekt] {msg}")
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -751,14 +825,15 @@ class SpektrModuleController:
         if user_data is None:
             return
         self._select_msk_index(int(user_data))
-        self._render_msk_table()
+        # Нельзя delete/rebuild таблицу внутри callback по её же строке — только на след. кадр
+        self._schedule_msk_table_render()
 
     def _on_msk_row_right_click(self, sender=None, app_data=None) -> None:
         item_id = app_data[1] if isinstance(app_data, (list, tuple)) and len(app_data) > 1 else app_data
         idx = dpg.get_item_user_data(item_id) if item_id else None
         if idx is not None:
             self._select_msk_index(int(idx))
-            self._render_msk_table()
+            self._schedule_msk_table_render()
         if dpg.does_item_exist("sp_msk_context_popup"):
             try:
                 dpg.configure_item("sp_msk_context_popup", show=True)
