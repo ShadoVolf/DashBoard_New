@@ -200,7 +200,7 @@ class SpektrModuleController:
             visible = [ln for _, ln in self._log_entries]
         dpg.set_value("sp_log_text", "\n".join(visible[-80:]))
 
-    def _on_clear_log(self) -> None:
+    def _on_clear_log(self, sender=None, app_data=None, user_data=None) -> None:
         self._log_entries.clear()
         if dpg.does_item_exist("sp_log_text"):
             dpg.set_value("sp_log_text", "")
@@ -863,12 +863,12 @@ class SpektrModuleController:
         self.search_idx = 0
         self._select_search_match()
 
-    def _on_search_prev(self) -> None:
+    def _on_search_prev(self, sender=None, app_data=None, user_data=None) -> None:
         if self.search_idx > 0:
             self.search_idx -= 1
             self._select_search_match()
 
-    def _on_search_next(self) -> None:
+    def _on_search_next(self, sender=None, app_data=None, user_data=None) -> None:
         if self.search_idx + 1 < len(self.search_matches):
             self.search_idx += 1
             self._select_search_match()
@@ -889,7 +889,7 @@ class SpektrModuleController:
             return
         self.reserved_keys.update(self.komplekt.get_used_resonator_keys())
 
-    def _on_clear_reservations(self) -> None:
+    def _on_clear_reservations(self, sender=None, app_data=None, user_data=None) -> None:
         cnt = len(self.reserved_keys)
         self.reserved_keys.clear()
         if self.komplekt is not None:
@@ -901,7 +901,7 @@ class SpektrModuleController:
         self._refresh_komplekt_views()
         self.append_log(f"Сброшена сессионная бронь ({cnt} резонаторов)", "INFO")
 
-    def _on_new_komplekt(self) -> None:
+    def _on_new_komplekt(self, sender=None, app_data=None, user_data=None) -> None:
         sel = str(dpg.get_value("sp_type_cmb") or "Все")
         self.reserved_keys.clear()
         if sel == "Все":
@@ -914,17 +914,30 @@ class SpektrModuleController:
             return
 
         def _worker() -> None:
+            err = None
+            ftype = None
             try:
                 ftype = int(sel)
                 self.komplekt = SpektrKomplekt(filter_type=ftype, repo=self.repo)
-                dpg.set_value("sp_komplekt_type_lbl", str(ftype))
-                dpg.set_value("sp_edt_id", "")
-                dpg.set_value("sp_edt_serial", "")
+            except Exception as exc:
+                err = exc
+                traceback.print_exc()
+
+            def _finish() -> None:
+                if err is not None:
+                    self.append_log(f"Ошибка создания комплекта: {err}", "ERR")
+                    return
+                if dpg.does_item_exist("sp_komplekt_type_lbl"):
+                    dpg.set_value("sp_komplekt_type_lbl", str(ftype))
+                if dpg.does_item_exist("sp_edt_id"):
+                    dpg.set_value("sp_edt_id", "")
+                if dpg.does_item_exist("sp_edt_serial"):
+                    dpg.set_value("sp_edt_serial", "")
                 self.append_log(f"Создан новый комплект (Тип {ftype}), блокировка сброшена", "OK")
                 self.refresh_msk_list(filter_type=str(ftype), test_rq=False)
                 self._refresh_komplekt_views()
-            except Exception as exc:
-                self.append_log(f"Ошибка создания комплекта: {exc}", "ERR")
+
+            self._run_on_ui(_finish)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -932,40 +945,79 @@ class SpektrModuleController:
         self._is_matching = busy
         for btn_tag in ("sp_btn_work", "sp_btn_work_empty"):
             if dpg.does_item_exist(btn_tag):
-                dpg.configure_item(btn_tag, enabled=not busy)
+                try:
+                    dpg.configure_item(btn_tag, enabled=not busy)
+                except Exception:
+                    pass
 
-    def _on_work_full(self) -> None:
+    def _run_on_ui(self, fn) -> None:
+        """Выполнить fn на UI-потоке (следующий кадр). Нужен для worker-потоков."""
+        def _wrapped() -> None:
+            try:
+                fn()
+            except Exception:
+                traceback.print_exc()
+        try:
+            dpg.set_frame_callback(dpg.get_frame_count() + 1, _wrapped)
+        except Exception:
+            _wrapped()
+
+    def _on_work_full(self, sender=None, app_data=None, user_data=None) -> None:
         if self._is_matching:
             return
+
+        # Если комплект ещё не создан — пробуем создать по выбранному типу
         if self.komplekt is None:
-            self.append_log("Сначала создайте или загрузите комплект", "WARN")
+            sel = str(dpg.get_value("sp_type_cmb") or "Все") if dpg.does_item_exist("sp_type_cmb") else "Все"
+            if sel == "Все":
+                self.append_log("Сначала выберите тип фильтра (1-15) и нажмите «Новый / Сброс»", "WARN")
+                return
+            try:
+                ftype = int(sel)
+                self.reserved_keys.clear()
+                self.komplekt = SpektrKomplekt(filter_type=ftype, repo=self.repo)
+                if dpg.does_item_exist("sp_komplekt_type_lbl"):
+                    dpg.set_value("sp_komplekt_type_lbl", str(ftype))
+                if dpg.does_item_exist("sp_edt_id"):
+                    dpg.set_value("sp_edt_id", "")
+                self.append_log(f"Автосоздание комплекта (Тип {ftype}) перед подбором", "INFO")
+            except Exception as exc:
+                self.append_log(f"Не удалось создать комплект: {exc}", "ERR")
+                traceback.print_exc()
+                return
+
+        if not self.komplekt.freq_list:
+            self.append_log("У комплекта пустой список частот — проверьте тип фильтра в БД", "ERR")
             return
 
+        self._set_matching_busy(True)
+        self.append_log("Подбор комплекта запущен...", "INFO")
+
         def _worker() -> None:
-            self._set_matching_busy(True)
             t0 = time.perf_counter()
+            log_msg = ""
+            log_lvl = "OK"
+            err = None
+            matched_pairs = 0
+            slots_count = 0
             try:
                 assert self.komplekt is not None
-                # Сбрасываем старые слоты нового комплекта и освобождаем именно его старые ключи перед переподбором
                 old_keys = self.komplekt.get_used_resonator_keys()
                 self.reserved_keys.difference_update(old_keys)
                 self.komplekt.create_blocks()
 
                 missing = self.repo.test_nominals(self.komplekt.freq_list, self.nom_list)
-                if missing:
-                    self.append_log(f"Отсутствуют номиналы ({len(missing)}): {', '.join(missing[:8])}", "WARN")
-
                 slots = [
                     {"Position": str(row["Position"]), "Freq": str(row["Freq"])}
                     for row in self.komplekt.freq_list
                 ]
+                slots_count = len(slots)
                 results = self.repo.match_nominals_batch(
                     str(self.komplekt.type),
                     slots,
                     self.reserved_keys,
                 )
 
-                matched_pairs = 0
                 for item in results:
                     pair = item["pair"]
                     if len(pair) == 2:
@@ -978,71 +1030,90 @@ class SpektrModuleController:
                         matched_pairs += 1
 
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
-                self.append_log(
-                    f"Комплектовка завершена за {elapsed_ms:.0f} мс: подобрано {matched_pairs}/{len(slots)} пар, заблокировано {len(self.reserved_keys)} рез.",
-                    "OK" if matched_pairs == len(slots) else "WARN",
+                warn_missing = ""
+                if missing:
+                    warn_missing = f"; нет номиналов: {', '.join(missing[:8])}"
+                log_msg = (
+                    f"Комплектовка за {elapsed_ms:.0f} мс: подобрано {matched_pairs}/{slots_count} пар, "
+                    f"бронь {len(self.reserved_keys)} рез.{warn_missing}"
                 )
-                self._render_msk_table()
-                self._refresh_komplekt_views()
+                log_lvl = "OK" if matched_pairs == slots_count and slots_count > 0 else "WARN"
             except Exception as exc:
-                self.append_log(f"Ошибка подбора комплекта: {exc}", "ERR")
+                err = exc
+                log_msg = f"Ошибка подбора комплекта: {exc}"
+                log_lvl = "ERR"
                 traceback.print_exc()
-            finally:
+
+            def _finish() -> None:
+                self.append_log(log_msg, log_lvl)
+                self._schedule_msk_table_render()
+                self._refresh_komplekt_views()
                 self._set_matching_busy(False)
+
+            self._run_on_ui(_finish)
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _on_work_empty(self) -> None:
+    def _on_work_empty(self, sender=None, app_data=None, user_data=None) -> None:
         if self._is_matching:
             return
         if self.komplekt is None:
             self.append_log("Сначала создайте или загрузите комплект", "WARN")
             return
 
+        self._set_matching_busy(True)
+        self.append_log("Доподбор запущен...", "INFO")
+
         def _worker() -> None:
-            self._set_matching_busy(True)
             t0 = time.perf_counter()
+            log_msg = ""
+            log_lvl = "OK"
             try:
                 assert self.komplekt is not None
                 self._sync_reserved_from_active_komplekt()
                 empty_positions = self.komplekt.get_empty_positions()
                 if not empty_positions:
-                    self.append_log("Все позиции комплекта уже заполнены", "INFO")
-                    return
-
-                results = self.repo.match_nominals_batch(
-                    str(self.komplekt.type),
-                    empty_positions,
-                    self.reserved_keys,
-                )
-                filled = 0
-                for item in results:
-                    pair = item["pair"]
-                    if len(pair) == 2:
-                        self.komplekt.add_block_data(
-                            pair,
-                            item["freq"],
-                            position=item["position"],
-                            reserved_keys=self.reserved_keys,
-                        )
-                        filled += 1
-
-                elapsed_ms = (time.perf_counter() - t0) * 1000.0
-                self.append_log(
-                    f"Доподбор завершен за {elapsed_ms:.0f} мс: закрыто {filled}/{len(empty_positions)} позиций, в броне {len(self.reserved_keys)} рез.",
-                    "OK" if filled > 0 else "WARN",
-                )
-                self._render_msk_table()
-                self._refresh_komplekt_views()
+                    log_msg = "Все позиции комплекта уже заполнены"
+                    log_lvl = "INFO"
+                else:
+                    results = self.repo.match_nominals_batch(
+                        str(self.komplekt.type),
+                        empty_positions,
+                        self.reserved_keys,
+                    )
+                    filled = 0
+                    for item in results:
+                        pair = item["pair"]
+                        if len(pair) == 2:
+                            self.komplekt.add_block_data(
+                                pair,
+                                item["freq"],
+                                position=item["position"],
+                                reserved_keys=self.reserved_keys,
+                            )
+                            filled += 1
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    log_msg = (
+                        f"Доподбор за {elapsed_ms:.0f} мс: закрыто {filled}/{len(empty_positions)} позиций, "
+                        f"бронь {len(self.reserved_keys)} рез."
+                    )
+                    log_lvl = "OK" if filled > 0 else "WARN"
             except Exception as exc:
-                self.append_log(f"Ошибка доподбора: {exc}", "ERR")
+                log_msg = f"Ошибка доподбора: {exc}"
+                log_lvl = "ERR"
                 traceback.print_exc()
-            finally:
+
+            def _finish() -> None:
+                self.append_log(log_msg, log_lvl)
+                self._schedule_msk_table_render()
+                self._refresh_komplekt_views()
                 self._set_matching_busy(False)
+
+            self._run_on_ui(_finish)
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _on_save_komplekt(self) -> None:
+    def _on_save_komplekt(self, sender=None, app_data=None, user_data=None) -> None:
         if self.komplekt is None:
             self.append_log("Нет активного комплекта для сохранения", "WARN")
             return
@@ -1077,7 +1148,7 @@ class SpektrModuleController:
         if closed_names:
             self.append_log(f"МСК списаны в архив (остаток 0): {', '.join(closed_names)}", "INFO")
 
-    def _on_write_rq(self) -> None:
+    def _on_write_rq(self, sender=None, app_data=None, user_data=None) -> None:
         if self.komplekt is None or self.komplekt.get_id() == "0":
             self.append_log("Сначала сохраните комплект в БД", "WARN")
             return
@@ -1095,7 +1166,7 @@ class SpektrModuleController:
             self.append_log(f"МСК восстановлены из архива: {', '.join(restored)}", "OK")
         self.append_log("Отмена списания RQ завершена", "OK")
 
-    def _on_cancel_rq(self) -> None:
+    def _on_cancel_rq(self, sender=None, app_data=None, user_data=None) -> None:
         if self.komplekt is None or self.komplekt.get_id() == "0":
             self.append_log("Нет сохранённого комплекта для отмены RQ", "WARN")
             return
@@ -1106,7 +1177,7 @@ class SpektrModuleController:
             daemon=True,
         ).start()
 
-    def _on_delete_komplekt(self) -> None:
+    def _on_delete_komplekt(self, sender=None, app_data=None, user_data=None) -> None:
         if self.komplekt is None:
             self.reserved_keys.clear()
             self._render_msk_table()
@@ -1130,14 +1201,14 @@ class SpektrModuleController:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _on_open_selected_msk(self) -> None:
+    def _on_open_selected_msk(self, sender=None, app_data=None, user_data=None) -> None:
         if not (0 <= self.selected_msk_idx < len(self.msk_items)):
             self.append_log("Выберите МСК из списка", "WARN")
             return
         msk = self.msk_items[self.selected_msk_idx]["msk"]
         self.open_view_data_window(msk)
 
-    def _on_delete_selected_msk(self) -> None:
+    def _on_delete_selected_msk(self, sender=None, app_data=None, user_data=None) -> None:
         if not (0 <= self.selected_msk_idx < len(self.msk_items)):
             self.append_log("Выберите МСК для удаления", "WARN")
             return
@@ -1336,7 +1407,7 @@ class SpektrModuleController:
                         except Exception:
                             pass
 
-    def open_komplekt_window(self) -> None:
+    def open_komplekt_window(self, sender=None, app_data=None, user_data=None) -> None:
         if self.komplekt is None or not self.komplekt.blocks:
             self.append_log("Комплект не сформирован или пуст", "WARN")
             return
@@ -1375,14 +1446,14 @@ class SpektrModuleController:
         _register_window(WINDOW_KOMPLEKT_TAG, "Комплект Спектр (БР1-БР4)", self.open_komplekt_window)
         self._refresh_komplekt_views()
 
-    def _on_toggle_komplekt_mode(self) -> None:
+    def _on_toggle_komplekt_mode(self, sender=None, app_data=None, user_data=None) -> None:
         self.komplekt_view_mode = "MSK" if self.komplekt_view_mode == "Cn" else "Cn"
         lbl = "Режим: МСК и примечания" if self.komplekt_view_mode == "MSK" else "Режим: Номера и Cп"
         if dpg.does_item_exist("sp_kmpl_mode_lbl"):
             dpg.set_value("sp_kmpl_mode_lbl", lbl)
         self._refresh_komplekt_views()
 
-    def _on_export_excel(self) -> None:
+    def _on_export_excel(self, sender=None, app_data=None, user_data=None) -> None:
         if self.komplekt is None:
             self.append_log("Нет комплекта для экспорта в Excel", "WARN")
             return
@@ -1392,7 +1463,7 @@ class SpektrModuleController:
         except Exception as exc:
             self.append_log(f"Ошибка экспорта Excel: {exc}", "ERR")
 
-    def _on_export_pdf(self) -> None:
+    def _on_export_pdf(self, sender=None, app_data=None, user_data=None) -> None:
         if self.komplekt is None:
             self.append_log("Нет комплекта для печати в PDF", "WARN")
             return
@@ -1555,7 +1626,7 @@ class SpektrModuleController:
             self.view_dirty = True
             self._persist_view_data()
 
-    def _on_view_data_delete_row(self) -> None:
+    def _on_view_data_delete_row(self, sender=None, app_data=None, user_data=None) -> None:
         remaining = []
         for idx, r in enumerate(self.view_rows):
             tag = f"sp_vd_sel_{idx}"
@@ -1577,7 +1648,7 @@ class SpektrModuleController:
             dpg.configure_item("sp_vd_save_btn", enabled=False)
         self.refresh_msk_list(test_rq=False)
 
-    def _on_view_data_save(self) -> None:
+    def _on_view_data_save(self, sender=None, app_data=None, user_data=None) -> None:
         self._persist_view_data()
         self.append_log(f"Сохранены изменения данных ПСИ для МСК {self.view_msk}", "OK")
 
@@ -1586,7 +1657,7 @@ class SpektrModuleController:
         self.view_rows = self.repo.load_number_data(self.view_msk, n=None, is_exist=not self.view_show_all)
         self._render_view_data_table()
 
-    def _on_view_data_export(self) -> None:
+    def _on_view_data_export(self, sender=None, app_data=None, user_data=None) -> None:
         path = export_psi_table_csv(self.view_msk, self.view_rows)
         self.append_log(f"Таблица МСК {self.view_msk} выгружена: {path}", "OK")
 
@@ -1594,7 +1665,7 @@ class SpektrModuleController:
     # Окно списка частот фильтра (FreqViewFrame)
     # ------------------------------------------------------------------
 
-    def open_freq_window(self) -> None:
+    def open_freq_window(self, sender=None, app_data=None, user_data=None) -> None:
         ftype = str(dpg.get_value("sp_type_cmb") or "Все") if dpg.does_item_exist("sp_type_cmb") else "Все"
         freq_rows = self.repo.get_freq_list(ftype)
         labels = [f"{r['Position']} : {r['Freq']} кГц" for r in freq_rows]
@@ -1636,7 +1707,7 @@ class SpektrModuleController:
     # Окно добавления МСК (addMskFrame)
     # ------------------------------------------------------------------
 
-    def open_add_msk_window(self) -> None:
+    def open_add_msk_window(self, sender=None, app_data=None, user_data=None) -> None:
         pos, size = _dialog_rect(0.50, 0.62, min_w=540, min_h=420, max_w=920, max_h=740)
         if not dpg.does_item_exist(WINDOW_ADD_MSK_TAG):
             with dpg.window(
@@ -1675,7 +1746,7 @@ class SpektrModuleController:
 
         _register_window(WINDOW_ADD_MSK_TAG, "Добавление МСК (Спектр)", self.open_add_msk_window)
 
-    def _on_add_msk_lookup(self) -> None:
+    def _on_add_msk_lookup(self, sender=None, app_data=None, user_data=None) -> None:
         msk_name = str(dpg.get_value("sp_add_msk_name") or "").strip()
         if not msk_name:
             return
@@ -1729,7 +1800,7 @@ class SpektrModuleController:
             can_save = bool(lookup.selected_measure_id and lookup.count_100 > 0 and not lookup.already_in_spektr)
             dpg.configure_item("sp_add_save_btn", enabled=can_save)
 
-    def _on_add_msk_save(self) -> None:
+    def _on_add_msk_save(self, sender=None, app_data=None, user_data=None) -> None:
         if self.add_lookup is None:
             return
         lookup = self.add_lookup
@@ -1747,7 +1818,7 @@ class SpektrModuleController:
     # Окно загрузки комплекта (LoadSpektrKomplektForm)
     # ------------------------------------------------------------------
 
-    def open_load_window(self) -> None:
+    def open_load_window(self, sender=None, app_data=None, user_data=None) -> None:
         pos, size = _dialog_rect(0.55, 0.58, min_w=580, min_h=380, max_w=1040, max_h=720)
         if not dpg.does_item_exist(WINDOW_LOAD_TAG):
             with dpg.window(
@@ -1804,7 +1875,7 @@ class SpektrModuleController:
                     dpg.add_text(str(r.get("DateTime") or ""))
                     dpg.add_text(_clean_text(r.get("Serial_N") or ""))
 
-    def _on_load_selected_komplekt(self) -> None:
+    def _on_load_selected_komplekt(self, sender=None, app_data=None, user_data=None) -> None:
         if not self.selected_saved_id:
             self.append_log("Выберите комплект в таблице загрузки", "WARN")
             return
@@ -1826,7 +1897,7 @@ class SpektrModuleController:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _on_delete_selected_saved(self) -> None:
+    def _on_delete_selected_saved(self, sender=None, app_data=None, user_data=None) -> None:
         if not self.selected_saved_id:
             return
         kid = self.selected_saved_id
@@ -1848,7 +1919,7 @@ class SpektrModuleController:
     # Окно архива списанных МСК (View_Msk_Archive - MySQL Spektr_MSK_Archive)
     # ------------------------------------------------------------------
 
-    def open_archive_window(self) -> None:
+    def open_archive_window(self, sender=None, app_data=None, user_data=None) -> None:
         today = datetime.now().strftime("%Y-%m-%d")
         month_ago = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
 
@@ -1878,7 +1949,7 @@ class SpektrModuleController:
         _register_window(WINDOW_ARCHIVE_TAG, "Архив МСК (Спектр)", self.open_archive_window)
         self._on_archive_refresh()
 
-    def _on_archive_refresh(self) -> None:
+    def _on_archive_refresh(self, sender=None, app_data=None, user_data=None) -> None:
         b = str(dpg.get_value("sp_arch_begin") or "").strip()
         e_raw = str(dpg.get_value("sp_arch_end") or "").strip()
         try:
@@ -1936,7 +2007,7 @@ class SpektrModuleController:
                     dpg.add_text(_clean_text(r.get("Close") or ""))
                     dpg.add_text(_clean_text(r.get("Operator") or ""))
 
-    def _on_archive_restore(self) -> None:
+    def _on_archive_restore(self, sender=None, app_data=None, user_data=None) -> None:
         if not self.selected_archive_msk:
             self.append_log("Выберите МСК в таблице архива для восстановления", "WARN")
             return
@@ -1953,7 +2024,7 @@ class SpektrModuleController:
     # Окно настроек границ (SpektrOptionsFrame)
     # ------------------------------------------------------------------
 
-    def open_options_window(self) -> None:
+    def open_options_window(self, sender=None, app_data=None, user_data=None) -> None:
         b = self.repo.load_borders()
         pos, size = _dialog_rect(0.42, 0.52, min_w=520, min_h=400, max_w=760, max_h=620)
         if not dpg.does_item_exist(WINDOW_OPTIONS_TAG):
@@ -2017,7 +2088,7 @@ class SpektrModuleController:
                 callback=(lambda s, a: dpg.set_value(link_to, a)) if link_to else None,
             )
 
-    def _on_save_options(self) -> None:
+    def _on_save_options(self, sender=None, app_data=None, user_data=None) -> None:
         ga_fmin_min = float(dpg.get_value("sp_opt_ga_fmin_min"))
         ga_fmax_max = float(dpg.get_value("sp_opt_ga_fmax_max"))
         borders = SpektrBorders(
