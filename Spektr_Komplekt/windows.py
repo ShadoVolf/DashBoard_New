@@ -139,6 +139,7 @@ class SpektrModuleController:
         self._msk_render_scheduled: bool = False
         self._ui_queue: queue.Queue = queue.Queue()
         self._ui_pump_hooked: bool = False
+        self._main_thread_id: int | None = None
 
         # Компактный буфер структурированного журнала
         self._log_entries: list[tuple[str, str]] = []  # (level, formatted_line)
@@ -237,6 +238,11 @@ class SpektrModuleController:
         }
 
     def _apply_main_layout(self) -> None:
+        # Сливаем отложенные UI-задачи (созданные worker-потоками)
+        try:
+            self._drain_ui_queue()
+        except Exception:
+            pass
         if not dpg.does_item_exist(WINDOW_MAIN_TAG):
             return
         dims = self._compute_layout_dims()
@@ -386,6 +392,7 @@ class SpektrModuleController:
 
     def open_main_window(self) -> None:
         # Сброс залипшего состояния кнопок подбора
+        self._main_thread_id = threading.get_ident()
         self._is_matching = False
         self._ensure_ui_pump()
         if dpg.does_item_exist(WINDOW_MAIN_TAG):
@@ -915,44 +922,39 @@ class SpektrModuleController:
         self.append_log(f"Сброшена сессионная бронь ({cnt} резонаторов)", "INFO")
 
     def _on_new_komplekt(self, sender=None, app_data=None, user_data=None) -> None:
-        sel = str(dpg.get_value("sp_type_cmb") or "Все")
+        print("[Spektr_Komplekt] _on_new_komplekt", dpg.get_value("sp_type_cmb") if dpg.does_item_exist("sp_type_cmb") else None)
+        sel = str(dpg.get_value("sp_type_cmb") or "Все") if dpg.does_item_exist("sp_type_cmb") else "Все"
         self.reserved_keys.clear()
         if sel == "Все":
             self.komplekt = None
-            self.refresh_msk_list(test_rq=False)
-            dpg.set_value("sp_komplekt_type_lbl", "--")
-            dpg.set_value("sp_edt_id", "")
+            if dpg.does_item_exist("sp_komplekt_type_lbl"):
+                dpg.set_value("sp_komplekt_type_lbl", "--")
+            if dpg.does_item_exist("sp_edt_id"):
+                dpg.set_value("sp_edt_id", "")
+            if dpg.does_item_exist("sp_edt_serial"):
+                dpg.set_value("sp_edt_serial", "")
             self._refresh_komplekt_views()
+            self.refresh_msk_list(test_rq=False)
             self.append_log("Бронь сброшена. Выберите тип фильтра (1-15) для создания комплекта", "INFO")
             return
 
-        def _worker() -> None:
-            err = None
-            ftype = None
-            try:
-                ftype = int(sel)
-                self.komplekt = SpektrKomplekt(filter_type=ftype, repo=self.repo)
-            except Exception as exc:
-                err = exc
-                traceback.print_exc()
-
-            def _finish() -> None:
-                if err is not None:
-                    self.append_log(f"Ошибка создания комплекта: {err}", "ERR")
-                    return
-                if dpg.does_item_exist("sp_komplekt_type_lbl"):
-                    dpg.set_value("sp_komplekt_type_lbl", str(ftype))
-                if dpg.does_item_exist("sp_edt_id"):
-                    dpg.set_value("sp_edt_id", "")
-                if dpg.does_item_exist("sp_edt_serial"):
-                    dpg.set_value("sp_edt_serial", "")
-                self.append_log(f"Создан новый комплект (Тип {ftype}), блокировка сброшена", "OK")
-                self.refresh_msk_list(filter_type=str(ftype), test_rq=False)
-                self._refresh_komplekt_views()
-
-            self._run_on_ui(_finish)
-
-        threading.Thread(target=_worker, daemon=True).start()
+        # Создание комплекта лёгкое (1 SQL) — делаем прямо в UI-потоке,
+        # чтобы не зависеть от frame-callback/очереди.
+        try:
+            ftype = int(sel)
+            self.komplekt = SpektrKomplekt(filter_type=ftype, repo=self.repo)
+            if dpg.does_item_exist("sp_komplekt_type_lbl"):
+                dpg.set_value("sp_komplekt_type_lbl", str(ftype))
+            if dpg.does_item_exist("sp_edt_id"):
+                dpg.set_value("sp_edt_id", "")
+            if dpg.does_item_exist("sp_edt_serial"):
+                dpg.set_value("sp_edt_serial", "")
+            self.append_log(f"Создан новый комплект (Тип {ftype}), блокировка сброшена", "OK")
+            self._refresh_komplekt_views()
+            self.refresh_msk_list(filter_type=str(ftype), test_rq=False)
+        except Exception as exc:
+            self.append_log(f"Ошибка создания комплекта: {exc}", "ERR")
+            traceback.print_exc()
 
     def _set_matching_busy(self, busy: bool) -> None:
         self._is_matching = bool(busy)
@@ -966,20 +968,30 @@ class SpektrModuleController:
                     pass
 
     def _ensure_ui_pump(self) -> None:
-        """Постоянный pump очереди UI-задач (раз в кадр)."""
-        if self._ui_pump_hooked:
-            return
-        self._ui_pump_hooked = True
-
+        """Планирует слив UI-очереди на ближайших кадрах (всегда переустанавливает callback)."""
         def _pump() -> None:
             self._drain_ui_queue()
             try:
-                dpg.set_frame_callback(dpg.get_frame_count() + 1, _pump)
+                pending = not self._ui_queue.empty()
             except Exception:
-                self._ui_pump_hooked = False
+                pending = False
+            if pending or getattr(self, "_ui_pump_keep", 0) > 0:
+                if not pending:
+                    self._ui_pump_keep = max(0, getattr(self, "_ui_pump_keep", 0) - 1)
+                else:
+                    self._ui_pump_keep = 2
+                try:
+                    dpg.set_frame_callback(dpg.get_frame_count() + 1, _pump)
+                    self._ui_pump_hooked = True
+                    return
+                except Exception:
+                    self._ui_pump_hooked = False
+            self._ui_pump_hooked = False
 
+        self._ui_pump_keep = 2
         try:
             dpg.set_frame_callback(dpg.get_frame_count() + 1, _pump)
+            self._ui_pump_hooked = True
         except Exception:
             self._ui_pump_hooked = False
 
@@ -995,10 +1007,20 @@ class SpektrModuleController:
                 traceback.print_exc()
 
     def _run_on_ui(self, fn) -> None:
-        """Поставить fn в очередь UI (безопасно из worker)."""
+        """Выполнить fn на UI-потоке. Из worker — через очередь + frame callback."""
+        main_id = getattr(self, "_main_thread_id", None)
+        if main_id is not None and threading.get_ident() == main_id:
+            try:
+                fn()
+            except Exception:
+                traceback.print_exc()
+            try:
+                self._drain_ui_queue()
+            except Exception:
+                pass
+            return
         self._ui_queue.put(fn)
         self._ensure_ui_pump()
-        # Не вызываем _drain_ui_queue() из worker — только pump на UI-кадрах.
 
 
     @staticmethod
@@ -1941,6 +1963,9 @@ class SpektrModuleController:
     # ------------------------------------------------------------------
 
     def open_load_window(self, sender=None, app_data=None, user_data=None) -> None:
+        if self._main_thread_id is None:
+            self._main_thread_id = threading.get_ident()
+        self._ensure_ui_pump()
         pos, size = _dialog_rect(0.55, 0.58, min_w=580, min_h=380, max_w=1040, max_h=720)
         if not dpg.does_item_exist(WINDOW_LOAD_TAG):
             with dpg.window(
