@@ -1,7 +1,8 @@
-"""Модель комплекта фильтров «Спектр» (порт Opr.Spektr.Komplekt).
+"""Модель комплекта фильтров Спектр (порт Opr.Spektr.Komplekt).
 
 Управляет структурой блоков БР-1..БР-4 (43 позиции от -21 до +21),
 подбором нагрузочных емкостей Cn, заменой отдельных резонаторов,
+учётом зарезервированных резонаторов текущей сессии, пакетным
 сохранением/удалением комплекта и списанием в БД RQ.
 """
 
@@ -14,8 +15,19 @@ from Spektr_Komplekt.models import PsiNumbers
 from Spektr_Komplekt.repository import SpektrRepository
 
 
+def resonator_key(res: dict[str, Any] | None) -> tuple[str, str] | None:
+    """Уникальный ключ резонатора для блокировки на время комплектовки."""
+    if not res:
+        return None
+    n_val = str(res.get("N") or "").strip()
+    if not n_val:
+        return None
+    source_id = str(res.get("Measure_ID") or res.get("MSK") or "").strip()
+    return (source_id, n_val)
+
+
 class SpektrKomplekt:
-    """Порт класса Opr.Spektr.Komplekt."""
+    """Порт класса Opr.Spektr.Komplekt с пакетным сохранением и блокировкой резонаторов."""
 
     def __init__(
         self,
@@ -34,6 +46,10 @@ class SpektrKomplekt:
         self.br: dict[str, list[str]] = {k: list(v) for k, v in BR_POSITIONS.items()}
         self.change_numbers: list[str] = []
         self.change_numbers_msk: dict[str, str] = {}
+        self.last_error: str = ""
+
+        # Быстрый словарь Частота -> Позиция для вставки без линейного цикла
+        self._freq_to_pos: dict[float, str] = {}
 
         if komplekt_id is not None and str(komplekt_id) != "0":
             self.status = "Load"
@@ -54,13 +70,19 @@ class SpektrKomplekt:
         self.serial_n = str(serial or "").strip()
 
     def create_blocks(self) -> None:
+        self._freq_to_pos = {}
         if len(self.freq_list) > 15 or self.freq_list:
             self.blocks = {}
             for row in self.freq_list:
                 pos = str(row["Position"])
+                freq_str = str(row["Freq"])
+                try:
+                    self._freq_to_pos[round(float(freq_str), 4)] = pos
+                except (TypeError, ValueError):
+                    pass
                 self.blocks[pos] = {
                     "Position": pos,
-                    "Freq": str(row["Freq"]),
+                    "Freq": freq_str,
                     "Blok1": None,
                     "Blok2": None,
                     "Exist": True,
@@ -83,12 +105,51 @@ class SpektrKomplekt:
         for pos in self.br.get(key, []):
             block = self.blocks.get(pos)
             if block is None:
-                is_exist = any(str(f["Position"]) == pos for f in self.freq_list)
+                is_exist = pos in self.blocks
                 result.append(self._create_empty_block(pos, is_exist))
             else:
                 block["Exist"] = True
                 result.append(block)
         return result
+
+    def get_summary_stats(self) -> dict[str, int]:
+        """Возвращает сводку заполненности комплекта для индикации и печати."""
+        total_active = len(self.blocks)
+        ok_count = 0
+        partial_count = 0
+        empty_count = 0
+        resonators_count = 0
+
+        for slot in self.blocks.values():
+            b1 = slot.get("Blok1")
+            b2 = slot.get("Blok2")
+            if b1 and b2:
+                ok_count += 1
+                resonators_count += 2
+            elif b1 or b2:
+                partial_count += 1
+                resonators_count += 1
+            else:
+                empty_count += 1
+
+        return {
+            "total": total_active,
+            "unused": max(0, 43 - total_active),
+            "ok": ok_count,
+            "partial": partial_count,
+            "empty": empty_count,
+            "resonators": resonators_count,
+        }
+
+    def get_used_resonator_keys(self) -> set[tuple[str, str]]:
+        """Множество ключей (Measure_ID, N) всех резонаторов, занятых в текущем комплекте."""
+        used: set[tuple[str, str]] = set()
+        for slot in self.blocks.values():
+            for blk_key in ("Blok1", "Blok2"):
+                rk = resonator_key(slot.get(blk_key))
+                if rk is not None:
+                    used.add(rk)
+        return used
 
     def get_cn(self, res_data: dict[str, Any]) -> str:
         """Подбор ближайшей нагрузочной емкости Cn из таблицы Spektr_Cn по Filtr_Freq."""
@@ -133,32 +194,72 @@ class SpektrKomplekt:
             self.change_numbers.append(n)
             self.change_numbers_msk[n] = msk
 
-    def change_resonator(self, n: str, position: str, block_key: str) -> bool:
-        """Заменяет резонатор на указанной позиции в Blok1 или Blok2."""
+    def change_resonator(
+        self,
+        n: str,
+        position: str,
+        block_key: str,
+        reserved_keys: set[tuple[str, str]] | None = None,
+    ) -> bool:
+        """Заменяет резонатор на указанной позиции в Blok1 или Blok2 с проверкой блокировки."""
+        self.last_error = ""
         res = self._create_block_n(n)
         if not res:
+            self.last_error = f"Резонатор No. {n} не найден в таблице Спектр"
             return False
+
         slot = self.blocks.get(str(position))
         if slot is None:
+            self.last_error = f"Позиция {position} не найдена в комплекте"
             return False
+
+        new_key = resonator_key(res)
         old_res = slot.get(block_key)
+        old_key = resonator_key(old_res)
+
+        if reserved_keys is not None and new_key is not None:
+            if new_key in reserved_keys and new_key != old_key:
+                self.last_error = f"Резонатор No. {n} (МСК {res.get('MSK', '')}) уже заблокирован в текущей комплектовке"
+                return False
+
         if old_res and old_res.get("N"):
             self._add_change_number(str(old_res["N"]), str(old_res.get("MSK") or ""))
+            if reserved_keys is not None and old_key is not None and old_key != new_key:
+                # Освобождаем старый ключ только если он не используется в другой позиции комплекта
+                used_elsewhere = any(
+                    resonator_key(s.get(k)) == old_key
+                    for p, s in self.blocks.items()
+                    for k in ("Blok1", "Blok2")
+                    if not (p == str(position) and k == block_key)
+                )
+                if not used_elsewhere:
+                    reserved_keys.discard(old_key)
+
         slot[block_key] = res
+        if reserved_keys is not None and new_key is not None:
+            reserved_keys.add(new_key)
         return True
 
-    def add_block_data(self, pair: list[dict[str, Any]], nominal: str | float) -> bool:
-        """Добавляет подобранную пару резонаторов на позицию по номиналу."""
+    def add_block_data(
+        self,
+        pair: list[dict[str, Any]],
+        nominal: str | float,
+        position: str | None = None,
+        reserved_keys: set[tuple[str, str]] | None = None,
+    ) -> bool:
+        """Добавляет подобранную пару резонаторов на позицию по номиналу или position."""
         if len(pair) < 2:
             return False
         res1 = dict(pair[0])
         res2 = dict(pair[1])
-        target_nom = float(nominal)
-        pos = ""
-        for row in self.freq_list:
-            if float(row["Freq"]) == target_nom:
-                pos = str(row["Position"])
-                break
+
+        pos = str(position) if position else self._freq_to_pos.get(round(float(nominal), 4), "")
+        if not pos:
+            target_nom = float(nominal)
+            for row in self.freq_list:
+                if float(row["Freq"]) == target_nom:
+                    pos = str(row["Position"])
+                    break
         if not pos or pos not in self.blocks:
             return False
 
@@ -169,6 +270,12 @@ class SpektrKomplekt:
             res2["Cn"] = self.get_cn(res2)
         slot["Blok1"] = res1
         slot["Blok2"] = res2
+
+        if reserved_keys is not None:
+            for r in (res1, res2):
+                rk = resonator_key(r)
+                if rk is not None:
+                    reserved_keys.add(rk)
         return True
 
     def get_empty_positions(self) -> list[dict[str, str]]:
@@ -200,35 +307,42 @@ class SpektrKomplekt:
                     }
         return msk_list
 
-    def _remove_number_from_msk_spektr(self, res: dict[str, Any]) -> None:
-        n_str = str(res.get("N") or "")
-        msk = str(res.get("MSK") or "")
-        if not n_str or not msk:
-            return
-        nums: PsiNumbers = self.repo.get_msk_numbers(msk)
-        nums.delete_number(n_str)
-        self.repo.update_msk_numbers(msk, nums)
-
     def _restore_changed_numbers_to_msk(self) -> None:
+        if not self.change_numbers:
+            return
+        by_msk: dict[str, list[str]] = {}
         for n_str in self.change_numbers:
             msk = self.change_numbers_msk.get(n_str)
-            if not msk:
-                continue
-            nums = self.repo.get_msk_numbers(msk)
-            nums.add_number(n_str)
-            self.repo.update_msk_numbers(msk, nums)
+            if msk:
+                by_msk.setdefault(msk, []).append(n_str)
+        if by_msk:
+            if hasattr(self.repo, "get_msk_numbers_batch") and hasattr(self.repo, "update_msk_numbers_batch"):
+                nums_map = self.repo.get_msk_numbers_batch(list(by_msk.keys()))
+                for msk, nums_to_add in by_msk.items():
+                    nums = nums_map.setdefault(msk, PsiNumbers())
+                    for n_str in nums_to_add:
+                        nums.add_number(n_str)
+                self.repo.update_msk_numbers_batch(nums_map)
+            else:
+                for msk, nums_to_add in by_msk.items():
+                    nums = self.repo.get_msk_numbers(msk)
+                    for n_str in nums_to_add:
+                        nums.add_number(n_str)
+                    self.repo.update_msk_numbers(msk, nums)
         self.change_numbers.clear()
         self.change_numbers_msk.clear()
 
     def save(self) -> bool:
-        """Сохраняет комплект и обновляет остатки номеров в Spektr_MSK."""
-        if self.status == "New":
+        """Пакетно сохраняет комплект и обновляет остатки номеров в Spektr_MSK (1 bulk CASE UPDATE)."""
+        was_existing = self.status != "New"
+        if not was_existing:
             self.id = self.repo.create_spektr_id(self.type, self.serial_n)
         else:
             self.repo.update_spektr_id(self.id, self.serial_n)
-            existing = self.repo.load_komplekt_data(self.id)
-            if existing:
-                self.repo.remove_spektr_data(self.id)
+            self.repo.remove_spektr_data(self.id)
+
+        payloads: list[dict[str, Any]] = []
+        used_by_msk: dict[str, list[str]] = {}
 
         for pos, slot in self.blocks.items():
             payload: dict[str, Any] = {
@@ -247,24 +361,69 @@ class SpektrKomplekt:
             }
             b1 = slot.get("Blok1")
             if b1:
-                payload["N1"] = str(b1.get("N") or "")
-                payload["MSK1"] = str(b1.get("MSK") or "")
+                n1 = str(b1.get("N") or "")
+                msk1 = str(b1.get("MSK") or "")
+                payload["N1"] = n1
+                payload["MSK1"] = msk1
                 payload["Measure_ID1"] = b1.get("Measure_ID")
                 payload["Cn1"] = str(b1.get("Cn") or "")
-                self._remove_number_from_msk_spektr(b1)
+                if n1 and msk1:
+                    used_by_msk.setdefault(msk1, []).append(n1)
 
             b2 = slot.get("Blok2")
             if b2:
-                payload["N2"] = str(b2.get("N") or "")
-                payload["MSK2"] = str(b2.get("MSK") or "")
+                n2 = str(b2.get("N") or "")
+                msk2 = str(b2.get("MSK") or "")
+                payload["N2"] = n2
+                payload["MSK2"] = msk2
                 payload["Measure_ID2"] = b2.get("Measure_ID")
                 payload["Cn2"] = str(b2.get("Cn") or "")
-                self._remove_number_from_msk_spektr(b2)
+                if n2 and msk2:
+                    used_by_msk.setdefault(msk2, []).append(n2)
 
-            self.repo.save_spektr_blok(payload)
+            payloads.append(payload)
 
-        if self.status != "New":
-            self._restore_changed_numbers_to_msk()
+        if hasattr(self.repo, "save_spektr_bloks_batch"):
+            self.repo.save_spektr_bloks_batch(payloads)
+        else:
+            for p in payloads:
+                self.repo.save_spektr_blok(p)
+
+        restore_by_msk: dict[str, list[str]] = {}
+        if was_existing and self.change_numbers:
+            for n_str in self.change_numbers:
+                msk = self.change_numbers_msk.get(n_str)
+                if msk:
+                    restore_by_msk.setdefault(msk, []).append(n_str)
+
+        affected_msks = sorted(set(used_by_msk.keys()) | set(restore_by_msk.keys()))
+        if affected_msks:
+            if hasattr(self.repo, "get_msk_numbers_batch") and hasattr(self.repo, "update_msk_numbers_batch"):
+                nums_map = self.repo.get_msk_numbers_batch(affected_msks)
+                for msk, to_remove in used_by_msk.items():
+                    nums = nums_map.setdefault(msk, PsiNumbers())
+                    for n_str in to_remove:
+                        nums.delete_number(n_str)
+                for msk, to_add in restore_by_msk.items():
+                    nums = nums_map.setdefault(msk, PsiNumbers())
+                    for n_str in to_add:
+                        nums.add_number(n_str)
+                self.repo.update_msk_numbers_batch(nums_map)
+                if was_existing:
+                    self.change_numbers.clear()
+                    self.change_numbers_msk.clear()
+            else:
+                for msk, to_remove in used_by_msk.items():
+                    nums = self.repo.get_msk_numbers(msk)
+                    for n_str in to_remove:
+                        nums.delete_number(n_str)
+                    self.repo.update_msk_numbers(msk, nums)
+                if was_existing:
+                    self._restore_changed_numbers_to_msk()
+        elif was_existing:
+            self.change_numbers.clear()
+            self.change_numbers_msk.clear()
+
         self.status = "Save"
         return True
 
@@ -280,7 +439,7 @@ class SpektrKomplekt:
             for key in ("Blok1", "Blok2"):
                 b = slot.get(key)
                 if b and b.get("N") and b.get("MSK"):
-                    self._add_change_number(str(b["N"]), str(b["MSK"]))
+                    self._add_change_number(str(b["N"]), str(b.get("MSK") or ""))
         self._restore_changed_numbers_to_msk()
         self.repo.delete_spektr_komplekt_record(self.id)
         self.create_blocks()
@@ -305,23 +464,38 @@ class SpektrKomplekt:
         self.create_blocks()
 
         k_data = self.repo.load_komplekt_data(self.id)
+
+        # Пакетно предзагружаем данные всех задействованных МСК, чтобы избежать N+1 запросов
+        pairs_to_fetch: list[tuple[str, str]] = []
+        for row in k_data:
+            if row.get("N1") and row.get("MSK1"):
+                pairs_to_fetch.append((str(row["MSK1"]), str(row["N1"])))
+            if row.get("N2") and row.get("MSK2"):
+                pairs_to_fetch.append((str(row["MSK2"]), str(row["N2"])))
+
+        bulk_map: dict[tuple[str, str], dict[str, Any]] = {}
+        if pairs_to_fetch and hasattr(self.repo, "load_blocks_batch"):
+            bulk_map = self.repo.load_blocks_batch(pairs_to_fetch)
+
         for row in k_data:
             pos = str(row.get("Position") or "")
             if pos not in self.blocks:
                 continue
             slot = self.blocks[pos]
             if row.get("N1"):
-                slot["Blok1"] = self._load_block_n_data(
-                    str(row["N1"]),
-                    str(row.get("MSK1") or ""),
-                    str(row.get("Cn1") or "0"),
-                )
+                n1 = str(row["N1"])
+                m1 = str(row.get("MSK1") or "")
+                c1 = str(row.get("Cn1") or "0")
+                slot["Blok1"] = bulk_map.get((m1, n1)) or self._load_block_n_data(n1, m1, c1)
+                if slot["Blok1"]:
+                    slot["Blok1"]["Cn"] = c1
             if row.get("N2"):
-                slot["Blok2"] = self._load_block_n_data(
-                    str(row["N2"]),
-                    str(row.get("MSK2") or ""),
-                    str(row.get("Cn2") or "0"),
-                )
+                n2 = str(row["N2"])
+                m2 = str(row.get("MSK2") or "")
+                c2 = str(row.get("Cn2") or "0")
+                slot["Blok2"] = bulk_map.get((m2, n2)) or self._load_block_n_data(n2, m2, c2)
+                if slot["Blok2"]:
+                    slot["Blok2"]["Cn"] = c2
 
     def _load_block_n_data(self, n: str, msk: str, cn: str) -> dict[str, Any]:
         rows = self.repo.load_number_data(msk, n=n, is_exist=False)

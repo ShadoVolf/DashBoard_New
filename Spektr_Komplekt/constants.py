@@ -1,4 +1,4 @@
-"""Константы модуля «Комплектация Спектр» (паритет с Opr.Spektr)."""
+"""Константы модуля Комплектация Спектр (паритет с Opr.Spektr)."""
 
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ PRIORITY_LIST: tuple[tuple[int, str, str, str, str], ...] = (
     (13, "III", "Б", "II", "А"),
     (14, "III", "Б", "III", "А"),
 )
+
 
 # Схема блоков БР-1..БР-4 (Komplekt.CreateBR: 10 + 11 + 11 + 11 = 43 позиции)
 # Позиции от -21 до +21; для отрицательных блоков порядок обратный (от -12 к -21, от -1 к -11)
@@ -140,8 +141,14 @@ DEFAULT_BORDERS: dict[str, float] = {
     "GroupF_4_Max": 500.0,
 }
 
-# Цвета ячеек в DearPyGui таблицах (RGB/RGBA)
-COLOR_PAIR_OK = (34, 139, 84, 70)
-COLOR_PAIR_WARN = (217, 119, 6, 80)
-COLOR_PAIR_MISSING = (220, 38, 38, 70)
-COLOR_SLOT_UNUSED = (100, 116, 139, 45)
+# Цвета строк и индикаторов в DearPyGui таблицах (RGBA)
+COLOR_PAIR_OK = (22, 163, 74, 65)
+COLOR_PAIR_WARN = (217, 119, 6, 75)
+COLOR_PAIR_MISSING = (220, 38, 38, 68)
+COLOR_SLOT_UNUSED = (100, 116, 139, 38)
+
+COLOR_TEXT_OK = (74, 222, 128)
+COLOR_TEXT_WARN = (251, 191, 36)
+COLOR_TEXT_ERR = (248, 113, 113)
+COLOR_TEXT_MUTED = (148, 163, 184)
+COLOR_TEXT_INFO = (125, 211, 252)

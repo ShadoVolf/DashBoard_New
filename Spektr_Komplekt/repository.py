@@ -1,7 +1,9 @@
-"""Репозиторий и алгоритмы подбора резонаторов модуля «Комплектация Спектр».
+"""Репозиторий и пакетные алгоритмы подбора резонаторов модуля Комплектация Спектр.
 
 Портирует классы Opr.Spektr.Data, Opr.Spektr.Options, MSK.PSI.Data и MSKRecord
 на параметризованный SQLAlchemy + MySQL/MSSQL без обращения к Java-серверу.
+Оптимизирован с использованием пакетных SQL-запросов (IN / batch INSERT) и
+группировки по словарям без N+1 циклов к БД.
 """
 
 from __future__ import annotations
@@ -9,23 +11,130 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import (
+    and_,
+    bindparam,
+    case as sa_case,
+    column,
+    delete as sa_delete,
+    func,
+    insert as sa_insert,
+    literal_column,
+    or_,
+    select as sa_select,
+    table,
+    update as sa_update,
+)
+from sqlalchemy.sql import quoted_name
+
 from Spektr_Komplekt.constants import (
     DEFAULT_BORDERS,
     DELTA_F_LIMIT_HZ,
+    FILTR_FREQ_SENTINEL,
     FILTR_FREQ_VISIBLE_THRESHOLD,
     PRIORITY_LIST,
     R_MAX_OHM,
-    FILTR_FREQ_SENTINEL,
+    SPEKTR_OPTIONS_FIELDS,
 )
 from Spektr_Komplekt.db import (
+    chunked,
+    execute_batch,
     execute_stmt,
     fetch_all,
     fetch_one,
     get_current_user_context,
     insert_and_get_id,
+    mysql_tx,
 )
 from Spektr_Komplekt.models import MskAddLookupResult, PsiNumbers, SpektrBorders
 from Spektr_Komplekt.rq_service import SpektrRQService
+
+# SQLAlchemy Core дескрипторы таблиц БД coordinator для векторизованных запросов
+T_SPEKTR_MSK = table(
+    "Spektr_MSK",
+    column("MSK"),
+    column("MSK_ID"),
+    column("Spc_ID"),
+    column("Measure_ID"),
+    column("Nom_ID"),
+    column("Numbers"),
+    column("Count"),
+    column("Nominal"),
+    column("Date_add"),
+    column("User"),
+)
+
+T_PSIDATA = table(
+    "psidata",
+    column("Measure_ID"),
+    column("MSK"),
+    column("N"),
+    column("Fmax"),
+    column("Fmin"),
+    column("Filtr_Freq"),
+    column("R"),
+    column("RR1"),
+    column("Spc"),
+    column("Status"),
+)
+
+T_SPEKTR_OPTIONS = table(
+    "Spektr_Options",
+    *(column(field_name) for field_name in SPEKTR_OPTIONS_FIELDS),
+)
+
+T_MARKER = table(
+    "marker",
+    column("N"),
+    column("MSK"),
+    column(quoted_name("Begin", True)),
+    column(quoted_name("End", True)),
+)
+
+T_MSK_RK = table(
+    "msk_rk",
+    column(quoted_name("мскРеал", True)),
+    column("Note"),
+)
+
+T_SPEC = table(
+    "specification",
+    column("ID"),
+    column("Spc"),
+)
+
+
+def build_group_f_case_expr(ff_col: Any, borders: SpektrBorders) -> Any:
+    """SQLAlchemy CASE-выражение классификации группы точности (I-IV/Брак)."""
+    ff_empty = func.nullif(func.trim(ff_col), "").is_(None)
+    ff_num = ff_col + literal_column("0e0")
+    return sa_case(
+        (ff_empty, "Не определено"),
+        (func.abs(ff_num) >= FILTR_FREQ_VISIBLE_THRESHOLD, "Брак"),
+        (and_(ff_num >= borders.group_f_1_min, ff_num < borders.group_f_1_max), "I"),
+        (and_(ff_num >= borders.group_f_2_min, ff_num <= borders.group_f_2_max), "II"),
+        (and_(ff_num > borders.group_f_3_min, ff_num <= borders.group_f_3_max), "III"),
+        (and_(ff_num > borders.group_f_4_min, ff_num <= borders.group_f_4_max), "IV"),
+        else_="Брак",
+    )
+
+
+def build_group_tch_case_expr(fmax_col: Any, fmin_col: Any, borders: SpektrBorders) -> Any:
+    """SQLAlchemy CASE-выражение классификации группы ТЧХ (А/Б/Брак)."""
+    fmax_empty = func.nullif(func.trim(fmax_col), "").is_(None)
+    fmin_empty = func.nullif(func.trim(fmin_col), "").is_(None)
+    fmax_num = fmax_col + literal_column("0e0")
+    fmin_num = fmin_col + literal_column("0e0")
+    usl_a_min = and_(fmin_num >= borders.group_a_fmin_min, fmin_num < borders.group_a_fmin_max)
+    usl_a_max = and_(fmax_num > borders.group_a_fmax_min, fmax_num <= borders.group_a_fmax_max)
+    usl_b_min = and_(fmin_num > borders.group_b_fmin_min, fmin_num < borders.group_a_fmin_max)
+    usl_b_max = and_(fmax_num > borders.group_a_fmax_min, fmax_num < borders.group_b_fmax_max)
+    return sa_case(
+        (or_(fmax_empty, fmin_empty), "Не определено"),
+        (or_(usl_a_min, usl_a_max), "А"),
+        (and_(usl_b_min, usl_b_max), "Б"),
+        else_="Брак",
+    )
 
 
 def _fmt_nominal_value(nominal: Any) -> float:
@@ -49,8 +158,15 @@ def _fmt_nom_key(nominal: Any) -> str:
         return str(nominal or "").strip()
 
 
+def _res_key(row: dict[str, Any]) -> tuple[str, str]:
+    n_val = str(row.get("N") or "").strip()
+    mid_val = str(row.get("Measure_ID") or row.get("MSK") or "").strip()
+    return (mid_val, n_val)
+
+
+
 class SpektrRepository:
-    """Доступ к БД MySQL (coordinator) и логика подбора комплектов Спектр."""
+    """Доступ к БД MySQL (coordinator) и пакетная логика подбора комплектов Спектр."""
 
     def __init__(self, rq_service: SpektrRQService | None = None) -> None:
         self.rq = rq_service or SpektrRQService()
@@ -90,60 +206,32 @@ class SpektrRepository:
         uid = int(login_id) if login_id is not None else int(get_current_user_context()["login_id"])
         borders.login_id = uid
         data = borders.to_dict()
-        existing = fetch_one(
-            "mysql",
-            "SELECT Login_ID FROM Spektr_Options WHERE Login_ID = :uid LIMIT 1",
-            {"uid": uid},
-        )
-        if existing:
-            execute_stmt(
-                "mysql",
-                """
-                UPDATE Spektr_Options SET
-                    GroupA_Fmin_min = :GroupA_Fmin_min,
-                    GroupA_Fmin_max = :GroupA_Fmin_max,
-                    GroupA_Fmax_min = :GroupA_Fmax_min,
-                    GroupA_Fmax_max = :GroupA_Fmax_max,
-                    GroupB_Fmin_min = :GroupB_Fmin_min,
-                    GroupB_Fmin_max = :GroupB_Fmin_max,
-                    GroupB_Fmax_min = :GroupB_Fmax_min,
-                    GroupB_Fmax_max = :GroupB_Fmax_max,
-                    GroupF_1_Min = :GroupF_1_Min,
-                    GroupF_1_Max = :GroupF_1_Max,
-                    GroupF_2_Min = :GroupF_2_Min,
-                    GroupF_2_Max = :GroupF_2_Max,
-                    GroupF_3_Min = :GroupF_3_Min,
-                    GroupF_3_Max = :GroupF_3_Max,
-                    GroupF_4_Min = :GroupF_4_Min,
-                    GroupF_4_Max = :GroupF_4_Max
-                WHERE Login_ID = :Login_ID
-                """,
-                data,
+        update_vals = {k: v for k, v in data.items() if k != "Login_ID"}
+        with mysql_tx() as conn:
+            upd_stmt = (
+                sa_update(T_SPEKTR_OPTIONS)
+                .where(T_SPEKTR_OPTIONS.c.Login_ID == uid)
+                .values(**update_vals)
             )
-        else:
-            execute_stmt(
-                "mysql",
-                """
-                INSERT INTO Spektr_Options (
-                    Login_ID,
-                    GroupA_Fmin_min, GroupA_Fmin_max, GroupA_Fmax_min, GroupA_Fmax_max,
-                    GroupB_Fmin_min, GroupB_Fmin_max, GroupB_Fmax_min, GroupB_Fmax_max,
-                    GroupF_1_Min, GroupF_1_Max, GroupF_2_Min, GroupF_2_Max,
-                    GroupF_3_Min, GroupF_3_Max, GroupF_4_Min, GroupF_4_Max
-                ) VALUES (
-                    :Login_ID,
-                    :GroupA_Fmin_min, :GroupA_Fmin_max, :GroupA_Fmax_min, :GroupA_Fmax_max,
-                    :GroupB_Fmin_min, :GroupB_Fmin_max, :GroupB_Fmax_min, :GroupB_Fmax_max,
-                    :GroupF_1_Min, :GroupF_1_Max, :GroupF_2_Min, :GroupF_2_Max,
-                    :GroupF_3_Min, :GroupF_3_Max, :GroupF_4_Min, :GroupF_4_Max
+            affected = execute_stmt("mysql", upd_stmt, conn=conn)
+            if affected == 0:
+                exists = fetch_one(
+                    "mysql",
+                    sa_select(T_SPEKTR_OPTIONS.c.Login_ID)
+                    .where(T_SPEKTR_OPTIONS.c.Login_ID == uid)
+                    .limit(1),
+                    conn=conn,
                 )
-                """,
-                data,
-            )
+                if not exists:
+                    execute_stmt(
+                        "mysql",
+                        sa_insert(T_SPEKTR_OPTIONS).values(**data),
+                        conn=conn,
+                    )
         self._borders_cache = borders
 
     # ------------------------------------------------------------------
-    # Классификация групп точности (F) и ТЧХ (А/Б) — паритет с Data.java
+    # Классификация групп точности (F) и ТЧХ (А/Б) - паритет с Data.java
     # ------------------------------------------------------------------
 
     def classify_group_f(self, filtr_freq: Any, borders: SpektrBorders | None = None) -> str:
@@ -242,12 +330,13 @@ class SpektrRepository:
                 nom_code = str(types_for_nom[0])
         msk_str = str(row.get("MSK") or "")
         cnt = int(row.get("Count") or 0)
-        label = f"{msk_str} ({_fmt_nominal_str(row.get('Nominal'))} кГц) {nom_code} - {cnt} шт."
+        nom_str = _fmt_nominal_str(row.get("Nominal") or 0)
+        label = f"{msk_str} ({nom_str} кГц) {nom_code} - {cnt} шт."
         return {
             "msk": msk_str,
             "msk_id": str(row.get("MSK_ID") or ""),
             "nominal": _fmt_nominal_value(row.get("Nominal") or 0),
-            "nominal_str": _fmt_nominal_str(row.get("Nominal") or 0),
+            "nominal_str": nom_str,
             "count": cnt,
             "measure_id": str(row.get("Measure_ID") or ""),
             "numbers": str(row.get("Numbers") or ""),
@@ -262,49 +351,95 @@ class SpektrRepository:
         show_blank: bool = False,
         test_rq: bool = False,
     ) -> dict[str, Any]:
-        """Аналог Data.LoadMSKList: возвращает список МСК, счётчики и список доступных номиналов."""
+        """Векторизованная загрузка списка МСК с фильтрацией и агрегацией на стороне SQL."""
         self.msk_count = 0
         self.res_count = 0
         self.nom_list = []
 
         blocks_pos = self.rq.get_spektr_blocks_map()
-        target_freqs: list[float] = []
+        target_freqs_set: set[float] = set()
         if filter_type is not None and str(filter_type) != "Все" and freq is None:
-            target_freqs = [float(r["Freq"]) for r in self.get_freq_list(filter_type) if r.get("Freq") is not None]
+            target_freqs_set = {
+                _fmt_nominal_value(r["Freq"])
+                for r in self.get_freq_list(filter_type)
+                if r.get("Freq") is not None
+            }
+        target_single_freq = _fmt_nominal_value(freq) if freq is not None else None
 
-        rows = fetch_all(
-            "mysql",
-            "SELECT MSK, MSK_ID, Nominal, Count, Numbers, Measure_ID FROM Spektr_MSK ORDER BY MSK_ID",
+        # Если тип фильтра выбран, но частот для него нет - сразу возвращаем пустой результат
+        if (
+            filter_type is not None
+            and str(filter_type) != "Все"
+            and target_single_freq is None
+            and not target_freqs_set
+        ):
+            self.nom_count = 0
+            return {
+                "items": [],
+                "counts": {"MSK": 0, "Resonator": 0, "Nominal": 0},
+                "nom_list": [],
+            }
+
+        # При test_rq=True: пакетно обнуляем рассогласованные пустые Numbers и закрываем нулевые МСК
+        if test_rq and (filter_type is None or str(filter_type) == "Все") and freq is None:
+            empty_numbers_cond = func.trim(func.coalesce(T_SPEKTR_MSK.c.Numbers, "")) == ""
+            execute_stmt(
+                "mysql",
+                sa_update(T_SPEKTR_MSK)
+                .where(and_(T_SPEKTR_MSK.c.Count > 0, empty_numbers_cond))
+                .values(Count=0, Numbers=""),
+            )
+            empty_rows = fetch_all(
+                "mysql",
+                sa_select(T_SPEKTR_MSK.c.MSK, T_SPEKTR_MSK.c.Numbers)
+                .where(or_(T_SPEKTR_MSK.c.Count <= 0, empty_numbers_cond)),
+            )
+            if empty_rows:
+                closed_set = self.rq.get_closed_msk_set()
+                to_close_payload = {
+                    str(r["MSK"]): {
+                        "MSK": str(r["MSK"]),
+                        "Count": 0,
+                        "Numbers": PsiNumbers(r.get("Numbers")).numbers,
+                    }
+                    for r in empty_rows
+                    if r.get("MSK") and str(r["MSK"]) not in closed_set
+                }
+                if to_close_payload:
+                    self.rq.test_msk_rq(to_close_payload)
+
+        conditions: list[Any] = []
+        if not show_blank:
+            conditions.append(T_SPEKTR_MSK.c.Count > 0)
+        if filter_type is not None and str(filter_type) != "Все":
+            nom_rounded = func.round(T_SPEKTR_MSK.c.Nominal + literal_column("0e0"), 3)
+            if target_single_freq is not None:
+                conditions.append(nom_rounded == target_single_freq)
+            elif target_freqs_set:
+                conditions.append(nom_rounded.in_(sorted(target_freqs_set)))
+
+        stmt = sa_select(
+            T_SPEKTR_MSK.c.MSK,
+            T_SPEKTR_MSK.c.MSK_ID,
+            T_SPEKTR_MSK.c.Nominal,
+            T_SPEKTR_MSK.c.Count,
+            T_SPEKTR_MSK.c.Numbers,
+            T_SPEKTR_MSK.c.Measure_ID,
         )
+        if conditions:
+            stmt = stmt.where(and_(*conditions))
+        stmt = stmt.order_by(T_SPEKTR_MSK.c.MSK_ID)
 
-        items: list[dict[str, Any]] = []
-        for row in rows:
-            nom_d = _fmt_nominal_value(row.get("Nominal") or 0)
-            cnt = int(row.get("Count") or 0)
-            msk_name = str(row.get("MSK") or "")
-
-            if filter_type is not None and str(filter_type) != "Все":
-                if freq is None:
-                    if nom_d in target_freqs and (cnt > 0 or show_blank):
-                        items.append(self._format_msk_entry(row, blocks_pos))
-                        self._plus_list_count(cnt, nom_d)
-                else:
-                    if float(freq) == nom_d and (cnt > 0 or show_blank):
-                        items.append(self._format_msk_entry(row, blocks_pos))
-                        self._plus_list_count(cnt, nom_d)
-            else:
-                if cnt > 0 or show_blank:
-                    if test_rq:
-                        nums = PsiNumbers(row.get("Numbers"))
-                        if nums.count == 0:
-                            self.update_msk_numbers(msk_name, nums)
-                            self.rq.test_msk_rq({msk_name: {"MSK": msk_name, "Count": 0, "Numbers": nums.numbers}})
-                    items.append(self._format_msk_entry(row, blocks_pos))
-                    self._plus_list_count(cnt, nom_d)
-                else:
-                    if test_rq and not self.rq.is_close_msk(msk_name):
-                        nums = PsiNumbers(row.get("Numbers"))
-                        self.rq.test_msk_rq({msk_name: {"MSK": msk_name, "Count": 0, "Numbers": nums.numbers}})
+        rows = fetch_all("mysql", stmt)
+        items = [self._format_msk_entry(row, blocks_pos) for row in rows]
+        self.msk_count = len(items)
+        self.res_count = sum(item["count"] for item in items)
+        nom_seen: set[str] = set()
+        for item in items:
+            nom_str = str(item["nominal"])
+            if nom_str not in nom_seen:
+                nom_seen.add(nom_str)
+                self.nom_list.append(nom_str)
 
         self.nom_count = len(self.nom_list)
         return {
@@ -316,13 +451,6 @@ class SpektrRepository:
             },
             "nom_list": list(self.nom_list),
         }
-
-    def _plus_list_count(self, count: int, nom_d: float) -> None:
-        self.msk_count += 1
-        self.res_count += int(count)
-        nom_str = str(nom_d)
-        if nom_str not in self.nom_list:
-            self.nom_list.append(nom_str)
 
     def load_number_data(
         self, msk: str, n: str | None = None, is_exist: bool = True
@@ -363,90 +491,239 @@ class SpektrRepository:
         if not is_exist:
             return rows
 
-        allowed = PsiNumbers(msk_row.get("Numbers"))
-        return [r for r in rows if allowed.contains(str(r.get("N") or ""))]
+        allowed = set(PsiNumbers(msk_row.get("Numbers")).numbers)
+        return [r for r in rows if str(r.get("N") or "").strip() in allowed]
 
     def load_msk_data(self, msk: str) -> list[dict[str, Any]]:
         return self.load_number_data(msk, n=None, is_exist=True)
 
+    def load_blocks_batch(self, pairs: list[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
+        """Векторизованная загрузка ПСИ, примечаний и SQL-классификации GroupF/GroupTCH за 1 запрос."""
+        clean_pairs = [(str(m).strip(), str(n).strip()) for m, n in pairs if m and n]
+        if not clean_pairs:
+            return {}
+
+        msks = sorted({m for m, _ in clean_pairs})
+        n_vals = sorted({n for _, n in clean_pairs})
+        borders = self.get_borders()
+
+        sm = T_SPEKTR_MSK.alias("sm")
+        p = T_PSIDATA.alias("p")
+        mr = T_MSK_RK.alias("mr")
+
+        stmt = (
+            sa_select(
+                sm.c.MSK.label("TargetMSK"),
+                p.c.Measure_ID,
+                p.c.N,
+                p.c.Fmax,
+                p.c.Fmin,
+                p.c.Filtr_Freq,
+                p.c.R,
+                p.c.RR1,
+                mr.c.Note.label("Note"),
+                build_group_f_case_expr(p.c.Filtr_Freq, borders).label("GroupF"),
+                build_group_tch_case_expr(p.c.Fmax, p.c.Fmin, borders).label("GroupTCH"),
+            )
+            .select_from(
+                sm.join(p, p.c.Measure_ID == sm.c.Measure_ID)
+                .outerjoin(mr, mr.c.мскРеал == sm.c.MSK)
+            )
+            .where(and_(sm.c.MSK.in_(msks), func.trim(p.c.N).in_(n_vals)))
+        )
+
+        rows = fetch_all("mysql", stmt)
+        by_key: dict[tuple[str, str], dict[str, Any]] = {}
+        for r in rows:
+            msk_k = str(r.get("TargetMSK") or "").strip()
+            n_k = str(r.get("N") or "").strip()
+            item = dict(r)
+            item["MSK"] = msk_k
+            by_key[(msk_k, n_k)] = item
+
+        result: dict[tuple[str, str], dict[str, Any]] = {}
+        for msk, n_val in pairs:
+            key = (str(msk).strip(), str(n_val).strip())
+            if key in by_key:
+                result[(msk, n_val)] = dict(by_key[key])
+        return result
+
     def get_msk_numbers(self, msk: str) -> PsiNumbers:
         row = fetch_one(
             "mysql",
-            "SELECT Numbers FROM Spektr_MSK WHERE MSK = :msk LIMIT 1",
-            {"msk": str(msk).strip()},
+            sa_select(T_SPEKTR_MSK.c.Numbers).where(T_SPEKTR_MSK.c.MSK == str(msk).strip()).limit(1),
         )
         nums = PsiNumbers()
         if row and row.get("Numbers"):
             nums.set_numbers(str(row["Numbers"]))
         return nums
 
+    def get_msk_numbers_batch(self, msks: list[str]) -> dict[str, PsiNumbers]:
+        """Пакетная загрузка списков номеров МСК за 1 SQL-запрос (без цикла SELECT)."""
+        unique_msks = sorted({str(m).strip() for m in msks if str(m).strip()})
+        if not unique_msks:
+            return {}
+        result: dict[str, PsiNumbers] = {m: PsiNumbers() for m in unique_msks}
+        for msk_chunk in chunked(unique_msks, 500):
+            rows = fetch_all(
+                "mysql",
+                sa_select(T_SPEKTR_MSK.c.MSK, T_SPEKTR_MSK.c.Numbers).where(
+                    T_SPEKTR_MSK.c.MSK.in_(msk_chunk)
+                ),
+            )
+            for r in rows:
+                m_key = str(r.get("MSK") or "").strip()
+                if m_key:
+                    result[m_key] = PsiNumbers(r.get("Numbers"))
+        return result
+
     def update_msk_numbers(self, msk: str, nums: PsiNumbers) -> None:
-        execute_stmt(
-            "mysql",
-            """
-            UPDATE Spektr_MSK
-            SET Numbers = :numbers, Count = :cnt
-            WHERE MSK = :msk
-            """,
-            {
-                "numbers": nums.get_str(),
-                "cnt": nums.count,
-                "msk": str(msk).strip(),
-            },
-        )
+        self.update_msk_numbers_batch({str(msk).strip(): nums})
+
+    def update_msk_numbers_batch(self, updates: dict[str, PsiNumbers]) -> int:
+        """Векторизованное bulk CASE-обновление Numbers и Count в Spektr_MSK одной транзакцией."""
+        clean_items = [
+            (str(msk).strip(), nums)
+            for msk, nums in updates.items()
+            if str(msk).strip()
+        ]
+        if not clean_items:
+            return 0
+
+        total_affected = 0
+        with mysql_tx() as conn:
+            for chunk in chunked(clean_items, 200):
+                if len(chunk) == 1:
+                    msk_one, nums_one = chunk[0]
+                    stmt = (
+                        sa_update(T_SPEKTR_MSK)
+                        .where(T_SPEKTR_MSK.c.MSK == msk_one)
+                        .values(Numbers=nums_one.get_str(), Count=nums_one.count)
+                    )
+                    total_affected += execute_stmt("mysql", stmt, conn=conn)
+                else:
+                    msk_keys = [m for m, _ in chunk]
+                    num_cases = [(T_SPEKTR_MSK.c.MSK == m, n.get_str()) for m, n in chunk]
+                    cnt_cases = [(T_SPEKTR_MSK.c.MSK == m, n.count) for m, n in chunk]
+                    stmt = (
+                        sa_update(T_SPEKTR_MSK)
+                        .where(T_SPEKTR_MSK.c.MSK.in_(msk_keys))
+                        .values(
+                            Numbers=sa_case(*num_cases, else_=T_SPEKTR_MSK.c.Numbers),
+                            Count=sa_case(*cnt_cases, else_=T_SPEKTR_MSK.c.Count),
+                        )
+                    )
+                    total_affected += execute_stmt("mysql", stmt, conn=conn)
+        return total_affected
 
     def update_psi_filtr_freq(self, rows: list[dict[str, Any]]) -> None:
-        """Аналог MSK.PSI.Data.UpdatePsiData('Filtr_Freq', ...)."""
+        """Векторизованное обновление psidata.Filtr_Freq через SET-IN / SQL CASE в одной транзакции."""
+        normalized: list[tuple[Any, str, str]] = []
         for r in rows:
-            val = r.get("Filtr_Freq")
-            filtr_val = str(val).strip() if val is not None and str(val).strip() != "" else "0"
-            execute_stmt(
-                "mysql",
-                """
-                UPDATE psidata
-                SET Filtr_Freq = :ff
-                WHERE N = :n AND Measure_ID = :mid
-                """,
-                {
-                    "ff": filtr_val,
-                    "n": str(r.get("N") or ""),
-                    "mid": r.get("Measure_ID"),
-                },
-            )
+            mid = r.get("Measure_ID")
+            n_val = str(r.get("N") or "").strip()
+            if mid is None or not n_val:
+                continue
+            raw_val = r.get("Filtr_Freq")
+            ff_val = str(raw_val).strip() if raw_val is not None and str(raw_val).strip() != "" else "0"
+            normalized.append((mid, n_val, ff_val))
+
+        if not normalized:
+            return
+
+        distinct_ffs = {ff for _, _, ff in normalized}
+        with mysql_tx() as conn:
+            if len(distinct_ffs) == 1:
+                uniform_ff = next(iter(distinct_ffs))
+                by_mid: dict[Any, list[str]] = {}
+                for mid, n_val, _ in normalized:
+                    by_mid.setdefault(mid, []).append(n_val)
+                for mid, ns in by_mid.items():
+                    for n_chunk in chunked(sorted(set(ns)), 500):
+                        stmt = (
+                            sa_update(T_PSIDATA)
+                            .where(
+                                and_(
+                                    T_PSIDATA.c.Measure_ID == mid,
+                                    func.trim(T_PSIDATA.c.N).in_(n_chunk),
+                                )
+                            )
+                            .values(Filtr_Freq=uniform_ff)
+                        )
+                        execute_stmt("mysql", stmt, conn=conn)
+            else:
+                for chunk in chunked(normalized, 150):
+                    mids = sorted({mid for mid, _, _ in chunk}, key=str)
+                    ns = sorted({n_val for _, n_val, _ in chunk})
+                    ff_cases = [
+                        (and_(T_PSIDATA.c.Measure_ID == mid, func.trim(T_PSIDATA.c.N) == n_val), ff_val)
+                        for mid, n_val, ff_val in chunk
+                    ]
+                    stmt = (
+                        sa_update(T_PSIDATA)
+                        .where(
+                            and_(
+                                T_PSIDATA.c.Measure_ID.in_(mids),
+                                func.trim(T_PSIDATA.c.N).in_(ns),
+                            )
+                        )
+                        .values(Filtr_Freq=sa_case(*ff_cases, else_=T_PSIDATA.c.Filtr_Freq))
+                    )
+                    execute_stmt("mysql", stmt, conn=conn)
 
     def delete_msk(self, msk: str) -> None:
-        """Аналог Data.deleteMSK: сбрасывает Filtr_Freq=1E+30 и удаляет МСК из Spektr_MSK."""
-        msk_rows = self.load_msk_data(msk)
-        for r in msk_rows:
-            r["Filtr_Freq"] = str(FILTR_FREQ_SENTINEL)
-        if msk_rows:
-            self.update_psi_filtr_freq(msk_rows)
-        execute_stmt(
-            "mysql",
-            "DELETE FROM Spektr_MSK WHERE MSK = :msk",
-            {"msk": str(msk).strip()},
-        )
+        """Синхронное удаление МСК: векторизованный сброс Filtr_Freq=1E+30 и удаление Spektr_MSK."""
+        msk_clean = str(msk).strip()
+        with mysql_tx() as conn:
+            msk_row = fetch_one(
+                "mysql",
+                sa_select(T_SPEKTR_MSK.c.Measure_ID, T_SPEKTR_MSK.c.Numbers)
+                .where(T_SPEKTR_MSK.c.MSK == msk_clean)
+                .limit(1),
+                conn=conn,
+            )
+            if msk_row and msk_row.get("Measure_ID") is not None:
+                nums = PsiNumbers(msk_row.get("Numbers")).numbers
+                if nums:
+                    mid = msk_row["Measure_ID"]
+                    for n_chunk in chunked(nums, 500):
+                        execute_stmt(
+                            "mysql",
+                            sa_update(T_PSIDATA)
+                            .where(
+                                and_(
+                                    T_PSIDATA.c.Measure_ID == mid,
+                                    func.trim(T_PSIDATA.c.N).in_(n_chunk),
+                                )
+                            )
+                            .values(Filtr_Freq=str(FILTR_FREQ_SENTINEL)),
+                            conn=conn,
+                        )
+            execute_stmt(
+                "mysql",
+                sa_delete(T_SPEKTR_MSK).where(T_SPEKTR_MSK.c.MSK == msk_clean),
+                conn=conn,
+            )
         self.rq.log_to_db(f"МСК {msk} удалена из Spektr_MSK")
 
     def get_msk_from_marker(self, number: str) -> str | None:
-        """Аналог MSK.PSI.Data.getMskfromMarker (таблица marker вместо HTTP Search)."""
+        """Аналог MSK.PSI.Data.getMskfromMarker."""
+        n_clean = str(number).strip()
         row = fetch_one(
             "mysql",
-            """
-            SELECT MSK FROM marker
-            WHERE :n BETWEEN Begin AND End
-            ORDER BY N DESC
-            LIMIT 1
-            """,
-            {"n": str(number).strip()},
+            sa_select(T_MARKER.c.MSK)
+            .where(and_(T_MARKER.c.Begin <= n_clean, T_MARKER.c.End >= n_clean))
+            .order_by(T_MARKER.c.N.desc())
+            .limit(1),
         )
         if row and row.get("MSK"):
             return str(row["MSK"])
-        # Запасной поиск по psidata
         psi = fetch_one(
             "mysql",
-            "SELECT MSK FROM psidata WHERE N = :n ORDER BY Measure_ID DESC LIMIT 1",
-            {"n": str(number).strip()},
+            sa_select(T_PSIDATA.c.MSK)
+            .where(T_PSIDATA.c.N == n_clean)
+            .order_by(T_PSIDATA.c.Measure_ID.desc())
+            .limit(1),
         )
         return str(psi["MSK"]) if psi and psi.get("MSK") else None
 
@@ -454,8 +731,7 @@ class SpektrRepository:
         """Аналог MSK.PSI.Data.getMskNote."""
         row = fetch_one(
             "mysql",
-            "SELECT Note FROM msk_rk WHERE `мскРеал` = :msk LIMIT 1",
-            {"msk": str(msk).strip()},
+            sa_select(T_MSK_RK.c.Note).where(T_MSK_RK.c.мскРеал == str(msk).strip()).limit(1),
         )
         if row and row.get("Note") is not None:
             return str(row["Note"])
@@ -466,24 +742,30 @@ class SpektrRepository:
     # ------------------------------------------------------------------
 
     def test_measure_psi(self, measure_ids: list[str]) -> dict[str, bool]:
-        """Аналог Data.testMeasure: True, если есть замер с (Fmax!=0 or Fmin!=0) и R>0."""
-        status_map: dict[str, bool] = {}
-        for mid in measure_ids:
-            rows = fetch_all(
-                "mysql",
-                "SELECT Fmax, Fmin, R FROM psidata WHERE Measure_ID = :mid",
-                {"mid": mid},
+        """Пакетная проверка замеров ПСИ через SQLAlchemy expanding IN."""
+        status_map: dict[str, bool] = {str(mid): False for mid in measure_ids}
+        if not measure_ids:
+            return status_map
+        stmt = (
+            sa_select(T_PSIDATA.c.Measure_ID)
+            .distinct()
+            .where(
+                and_(
+                    T_PSIDATA.c.Measure_ID.in_(bindparam("mids", expanding=True)),
+                    T_PSIDATA.c.R.is_not(None),
+                    T_PSIDATA.c.R > 0,
+                    or_(
+                        and_(T_PSIDATA.c.Fmax.is_not(None), T_PSIDATA.c.Fmax != 0),
+                        and_(T_PSIDATA.c.Fmin.is_not(None), T_PSIDATA.c.Fmin != 0),
+                    ),
+                )
             )
-            valid = False
-            for r in rows:
-                fmax = r.get("Fmax")
-                fmin = r.get("Fmin")
-                r_val = r.get("R")
-                if fmax is not None and fmin is not None and r_val is not None:
-                    if (float(fmax) != 0 or float(fmin) != 0) and float(r_val) > 0:
-                        valid = True
-                        break
-            status_map[str(mid)] = valid
+        )
+        rows = fetch_all("mysql", stmt, {"mids": measure_ids})
+        for r in rows:
+            mid = str(r.get("Measure_ID") or "")
+            if mid in status_map:
+                status_map[mid] = True
         return status_map
 
     def lookup_msk_for_add(self, msk_name: str, measure_id: str | None = None) -> MskAddLookupResult:
@@ -501,23 +783,18 @@ class SpektrRepository:
 
         marker = fetch_one(
             "mysql",
-            "SELECT Begin, End FROM marker WHERE MSK = :msk LIMIT 1",
-            {"msk": msk_clean},
+            sa_select(T_MARKER.c.Begin, T_MARKER.c.End).where(T_MARKER.c.MSK == msk_clean).limit(1),
         )
         if marker:
             info.marker_begin = str(marker.get("Begin") or "")
             info.marker_end = str(marker.get("End") or "")
-            # Ищем Measure_ID по диапазону номеров маркировки
             if info.marker_begin and info.marker_end:
                 psi_mids = fetch_all(
                     "mysql",
-                    """
-                    SELECT DISTINCT Measure_ID
-                    FROM psidata
-                    WHERE N >= :b AND N <= :e
-                    ORDER BY Measure_ID DESC
-                    """,
-                    {"b": info.marker_begin, "e": info.marker_end},
+                    sa_select(T_PSIDATA.c.Measure_ID)
+                    .distinct()
+                    .where(and_(T_PSIDATA.c.N >= info.marker_begin, T_PSIDATA.c.N <= info.marker_end))
+                    .order_by(T_PSIDATA.c.Measure_ID.desc()),
                 )
                 all_mids = [str(r["Measure_ID"]) for r in psi_mids if r.get("Measure_ID") is not None]
             else:
@@ -525,8 +802,10 @@ class SpektrRepository:
         else:
             psi_mids = fetch_all(
                 "mysql",
-                "SELECT DISTINCT Measure_ID FROM psidata WHERE MSK = :msk ORDER BY Measure_ID DESC",
-                {"msk": msk_clean},
+                sa_select(T_PSIDATA.c.Measure_ID)
+                .distinct()
+                .where(T_PSIDATA.c.MSK == msk_clean)
+                .order_by(T_PSIDATA.c.Measure_ID.desc()),
             )
             all_mids = [str(r["Measure_ID"]) for r in psi_mids if r.get("Measure_ID") is not None]
 
@@ -536,25 +815,25 @@ class SpektrRepository:
         chosen_mid = measure_id or (info.measure_ids[0] if len(info.measure_ids) == 1 else "")
         if chosen_mid:
             info.selected_measure_id = str(chosen_mid)
+            p = T_PSIDATA.alias("p")
+            s = T_SPEC.alias("s")
             prot = fetch_all(
                 "mysql",
-                "SELECT N, Spc, Status FROM psidata WHERE Measure_ID = :mid ORDER BY N",
-                {"mid": chosen_mid},
+                sa_select(
+                    p.c.N,
+                    p.c.Spc,
+                    (func.trim(func.coalesce(p.c.Status, "")) == "Годен").label("is_good"),
+                    s.c.ID.label("Spc_ID"),
+                )
+                .select_from(p.outerjoin(s, s.c.Spc == p.c.Spc))
+                .where(p.c.Measure_ID == chosen_mid)
+                .order_by(p.c.N),
             )
             if prot:
-                spc_name = str(prot[0].get("Spc") or "")
-                info.spc_name = spc_name
-                if spc_name:
-                    spc_row = fetch_one(
-                        "mysql",
-                        "SELECT ID FROM specification WHERE Spc = :spc LIMIT 1",
-                        {"spc": spc_name},
-                    )
-                    if spc_row and spc_row.get("ID") is not None:
-                        info.spc_code = str(spc_row["ID"])
-                info.good_numbers = [
-                    str(r["N"]) for r in prot if str(r.get("Status") or "").strip() == "Годен"
-                ]
+                info.spc_name = str(prot[0].get("Spc") or "")
+                if prot[0].get("Spc_ID") is not None:
+                    info.spc_code = str(prot[0]["Spc_ID"])
+                info.good_numbers = [str(r["N"]) for r in prot if r.get("is_good")]
 
         info.count_100 = self.rq.get_count_100(msk_clean)
         if info.msk_code:
@@ -679,7 +958,28 @@ class SpektrRepository:
         )
 
     def save_spektr_blok(self, data: dict[str, Any]) -> None:
-        execute_stmt(
+        self.save_spektr_bloks_batch([data])
+
+    def save_spektr_bloks_batch(self, rows: list[dict[str, Any]]) -> None:
+        """Пакетная запись всех позиций комплекта за 1 транзакцию."""
+        payloads = [
+            {
+                "Komplekt_ID": d.get("Komplekt_ID"),
+                "Position": d.get("Position"),
+                "Serial_N": d.get("Serial_N", ""),
+                "Type": d.get("Type"),
+                "N1": d.get("N1"),
+                "MSK1": d.get("MSK1"),
+                "Measure_ID1": d.get("Measure_ID1"),
+                "Cn1": d.get("Cn1"),
+                "N2": d.get("N2"),
+                "MSK2": d.get("MSK2"),
+                "Measure_ID2": d.get("Measure_ID2"),
+                "Cn2": d.get("Cn2"),
+            }
+            for d in rows
+        ]
+        execute_batch(
             "mysql",
             """
             INSERT INTO Spektr_Komplekt (
@@ -692,20 +992,7 @@ class SpektrRepository:
                 :N2, :MSK2, :Measure_ID2, :Cn2
             )
             """,
-            {
-                "Komplekt_ID": data.get("Komplekt_ID"),
-                "Position": data.get("Position"),
-                "Serial_N": data.get("Serial_N", ""),
-                "Type": data.get("Type"),
-                "N1": data.get("N1"),
-                "MSK1": data.get("MSK1"),
-                "Measure_ID1": data.get("Measure_ID1"),
-                "Cn1": data.get("Cn1"),
-                "N2": data.get("N2"),
-                "MSK2": data.get("MSK2"),
-                "Measure_ID2": data.get("Measure_ID2"),
-                "Cn2": data.get("Cn2"),
-            },
+            payloads,
         )
 
     def remove_spektr_data(self, komplekt_id: str) -> None:
@@ -724,23 +1011,19 @@ class SpektrRepository:
         )
 
     # ------------------------------------------------------------------
-    # Алгоритм подбора пар резонаторов (Data.getJoinBloks + PrioritetList)
+    # Пакетный алгоритм подбора пар резонаторов (без циклов SQL)
     # ------------------------------------------------------------------
 
     @staticmethod
     def test_nominals(komplekt_freq_list: list[dict[str, Any]], msk_nom_list: list[str]) -> list[str]:
         """Возвращает отсутствующие номинальные частоты комплекта."""
+        avail = {_fmt_nominal_value(x) for x in msk_nom_list}
         missing: list[str] = []
-        avail = [float(x) for x in msk_nom_list]
         for row in komplekt_freq_list:
-            f_val = float(row["Freq"])
-            if not any(a == f_val for a in avail):
+            f_val = _fmt_nominal_value(row["Freq"])
+            if f_val not in avail:
                 missing.append(str(row["Freq"]))
         return missing
-
-    def _get_msk_for_nominal(self, nominal: str | float, filter_type: str | int) -> list[str]:
-        res = self.load_msk_list(filter_type=str(filter_type), freq=str(nominal), show_blank=False, test_rq=False)
-        return [item["msk"] for item in res["items"]]
 
     @staticmethod
     def _is_f(res1: dict[str, Any], res2: dict[str, Any]) -> bool:
@@ -759,100 +1042,295 @@ class SpektrRepository:
             return False
 
     @staticmethod
-    def _get_blocks_with_group(data: list[dict[str, Any]], group_f: str, group_tch: str) -> list[dict[str, Any]]:
-        return [
-            r for r in data
-            if r.get("GroupF") == group_f and r.get("GroupTCH") == group_tch
-        ]
-
-    @classmethod
-    def _get_blocks_with_delta_f(cls, data: list[dict[str, Any]], ref_res: dict[str, Any]) -> list[dict[str, Any]]:
-        return [r for r in data if cls._is_f(ref_res, r)]
-
-    @staticmethod
-    def _get_block_min_r(data: list[dict[str, Any]], border: bool) -> dict[str, Any]:
+    def _get_block_min_r(data: list[dict[str, Any]]) -> dict[str, Any]:
         if not data:
             return {}
-        result = data[0]
-        min_r = float(data[0].get("R") or 0)
-        for item in data:
-            r_val = float(item.get("R") or 0)
-            if r_val < min_r:
-                min_r = r_val
-                if not border or r_val < R_MAX_OHM:
-                    result = item
-        return result
+        return min(data, key=lambda item: float(item.get("R") or 0))
 
     @staticmethod
-    def _get_block_max_r(data: list[dict[str, Any]], border: bool, res1_number: str) -> dict[str, Any]:
-        result: dict[str, Any] = {}
+    def _get_block_max_r(
+        data: list[dict[str, Any]], border: bool, res1_number: str
+    ) -> dict[str, Any]:
+        best: dict[str, Any] = {}
         max_r = -1.0
         for item in data:
-            if str(item.get("N")) == str(res1_number):
+            if str(item.get("N")) == res1_number:
                 continue
             r_val = float(item.get("R") or 0)
-            if r_val > max_r:
+            if r_val > max_r and (not border or r_val < R_MAX_OHM):
                 max_r = r_val
-                if not border or r_val < R_MAX_OHM:
-                    result = item
-        return result
+                best = item
+        return best
 
     @staticmethod
-    def _get_block_min_f(data: list[dict[str, Any]], border: bool, res1_number: str) -> dict[str, Any]:
-        if not data:
-            return {}
-        result: dict[str, Any] = {}
-        min_f = abs(float(data[0].get("Filtr_Freq") or 0))
+    def _get_block_min_f(
+        data: list[dict[str, Any]], border: bool, res1_number: str
+    ) -> dict[str, Any]:
+        best: dict[str, Any] = {}
+        min_f = float("inf")
         for item in data:
-            if str(item.get("N")) == str(res1_number):
+            if str(item.get("N")) == res1_number:
                 continue
             f_val = abs(float(item.get("Filtr_Freq") or 0))
             r_val = float(item.get("R") or 0)
-            if f_val <= min_f:
+            if f_val <= min_f and (not border or r_val < R_MAX_OHM):
                 min_f = f_val
-                if not border or r_val < R_MAX_OHM:
-                    result = item
-        return result
+                best = item
+        return best
 
     def match_pair_from_pool(
         self,
         pool: list[dict[str, Any]],
         borders: SpektrBorders | None = None,
+        reserved_keys: set[tuple[str, str]] | None = None,
     ) -> list[dict[str, Any]]:
-        """Чистая функция подбора пары резонаторов из объединенного пула (для тестов и get_join_blocks)."""
+        """Быстрый матричный подбор пары резонаторов (O(N) группировка + учёт блокировок)."""
+        if not pool:
+            return []
+
         b = borders or self.get_borders()
-        enriched: list[dict[str, Any]] = []
+        buckets: dict[tuple[str, str], list[dict[str, Any]]] = {}
+
         for row in pool:
-            copy_row = dict(row)
-            gf, gt = self.classify_block_group(copy_row, b)
-            copy_row["GroupF"] = gf
-            copy_row["GroupTCH"] = gt
-            enriched.append(copy_row)
+            if reserved_keys and _res_key(row) in reserved_keys:
+                continue
+            gf = row.get("GroupF")
+            gt = row.get("GroupTCH")
+            if not gf or not gt:
+                gf, gt = self.classify_block_group(row, b)
+                copy_row = dict(row)
+                copy_row["GroupF"] = gf
+                copy_row["GroupTCH"] = gt
+            else:
+                copy_row = row
+            buckets.setdefault((gf, gt), []).append(copy_row)
+
+        if not buckets:
+            return []
 
         for _, f1, tch1, f2, tch2 in PRIORITY_LIST:
-            g1 = self._get_blocks_with_group(enriched, f1, tch1)
-            g2 = self._get_blocks_with_group(enriched, f2, tch2)
+            g1 = buckets.get((f1, tch1))
+            g2 = buckets.get((f2, tch2))
             if not g1 or not g2:
                 continue
-            res1 = self._get_block_min_r(g1, border=False)
-            g2_filtered = self._get_blocks_with_delta_f(g2, res1)
+            res1 = self._get_block_min_r(g1)
+            if not res1:
+                continue
+            try:
+                f1_val = float(res1.get("Filtr_Freq"))
+            except (TypeError, ValueError):
+                continue
+
+            g2_filtered = []
+            for cand in g2:
+                try:
+                    if abs(float(cand.get("Filtr_Freq")) - f1_val) <= DELTA_F_LIMIT_HZ:
+                        g2_filtered.append(cand)
+                except (TypeError, ValueError):
+                    continue
+            if not g2_filtered:
+                continue
+
+            res1_num = str(res1.get("N"))
+            need_r_border = not self._is_r(res1)
             if f1 == "IV":
-                res2 = self._get_block_min_f(g2_filtered, not self._is_r(res1), str(res1.get("N")))
+                res2 = self._get_block_min_f(g2_filtered, need_r_border, res1_num)
             else:
-                res2 = self._get_block_max_r(g2_filtered, not self._is_r(res1), str(res1.get("N")))
+                res2 = self._get_block_max_r(g2_filtered, need_r_border, res1_num)
             if res2:
-                return [res1, res2]
+                return [dict(res1), dict(res2)]
         return []
 
-    def get_join_blocks(self, filter_type: str | int, nominal: str | float) -> list[dict[str, Any]]:
-        """Аналог Data.getJoinBloks: подбирает пару резонаторов заданного номинала."""
-        msk_names = self._get_msk_for_nominal(nominal, filter_type)
-        pool: list[dict[str, Any]] = []
-        for msk in msk_names:
-            for row in self.load_msk_data(msk):
-                # Обогащаем реальным номером МСК и примечанием (как SelectMSKForm.makeBlock)
-                real_msk = self.get_msk_from_marker(str(row.get("N") or "")) or msk
-                row["MSK"] = real_msk
-                row["Note"] = self.get_msk_note(real_msk)
-                pool.append(row)
-        return self.match_pair_from_pool(pool)
+    def preload_pools_for_type(
+        self,
+        filter_type: str | int,
+        target_nominals: list[float] | None = None,
+    ) -> dict[float, list[dict[str, Any]]]:
+        """Векторизованная предзагрузка пула резонаторов: фильтрация и классификация GroupF/GroupTCH в SQL."""
+        freq_rows = self.get_freq_list(filter_type)
+        freq_set = (
+            {_fmt_nominal_value(x) for x in target_nominals}
+            if target_nominals is not None
+            else {_fmt_nominal_value(r["Freq"]) for r in freq_rows if r.get("Freq") is not None}
+        )
+        if not freq_set:
+            return {}
+
+        msk_stmt = (
+            sa_select(
+                T_SPEKTR_MSK.c.MSK,
+                T_SPEKTR_MSK.c.MSK_ID,
+                T_SPEKTR_MSK.c.Nominal,
+                T_SPEKTR_MSK.c.Count,
+                T_SPEKTR_MSK.c.Numbers,
+                T_SPEKTR_MSK.c.Measure_ID,
+            )
+            .where(
+                and_(
+                    T_SPEKTR_MSK.c.Count > 0,
+                    T_SPEKTR_MSK.c.Measure_ID.is_not(None),
+                    func.round(T_SPEKTR_MSK.c.Nominal + literal_column("0e0"), 3).in_(sorted(freq_set)),
+                )
+            )
+            .order_by(T_SPEKTR_MSK.c.MSK_ID)
+        )
+        selected_msks = fetch_all("mysql", msk_stmt)
+        if not selected_msks:
+            return {}
+
+        msk_entries: list[tuple[float, str, str, set[str]]] = []
+        mid_to_nom_msk: dict[str, list[tuple[float, str, set[str]]]] = {}
+        all_mids: list[Any] = []
+        mid_seen: set[str] = set()
+        all_allowed_ns: set[str] = set()
+
+        for r in selected_msks:
+            allowed = set(PsiNumbers(r.get("Numbers")).numbers)
+            if not allowed:
+                continue
+            nom_d = _fmt_nominal_value(r.get("Nominal") or 0)
+            msk_name = str(r.get("MSK") or "")
+            mid_val = r["Measure_ID"]
+            mid_s = str(mid_val)
+            msk_entries.append((nom_d, msk_name, mid_s, allowed))
+            mid_to_nom_msk.setdefault(mid_s, []).append((nom_d, msk_name, allowed))
+            all_allowed_ns.update(allowed)
+            if mid_s not in mid_seen:
+                mid_seen.add(mid_s)
+                all_mids.append(mid_val)
+
+        if not all_mids or not all_allowed_ns:
+            return {}
+
+        borders = self.get_borders()
+        p = T_PSIDATA.alias("p")
+        mk = T_MARKER.alias("mk")
+        group_f_expr = build_group_f_case_expr(p.c.Filtr_Freq, borders)
+        group_tch_expr = build_group_tch_case_expr(p.c.Fmax, p.c.Fmin, borders)
+        marker_subq = (
+            sa_select(mk.c.MSK)
+            .where(and_(func.trim(p.c.N) >= mk.c.Begin, func.trim(p.c.N) <= mk.c.End))
+            .order_by(mk.c.N.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+
+        psi_rows: list[dict[str, Any]] = []
+        sorted_ns = sorted(all_allowed_ns)
+        for mid_chunk in chunked(all_mids, 200):
+            where_parts: list[Any] = [
+                p.c.Measure_ID.in_(mid_chunk),
+                func.nullif(func.trim(p.c.Filtr_Freq), "").is_not(None),
+                func.abs(p.c.Filtr_Freq + literal_column("0e0")) < FILTR_FREQ_VISIBLE_THRESHOLD,
+                group_f_expr.in_(("I", "II", "III", "IV")),
+                group_tch_expr.in_(("А", "Б")),
+            ]
+            if len(sorted_ns) <= 1500:
+                where_parts.append(func.trim(p.c.N).in_(sorted_ns))
+
+            psi_stmt = (
+                sa_select(
+                    p.c.Measure_ID,
+                    p.c.MSK,
+                    p.c.N,
+                    p.c.Fmax,
+                    p.c.Fmin,
+                    p.c.Filtr_Freq,
+                    p.c.R,
+                    p.c.RR1,
+                    marker_subq.label("MarkerMSK"),
+                    group_f_expr.label("GroupF"),
+                    group_tch_expr.label("GroupTCH"),
+                )
+                .where(and_(*where_parts))
+                .order_by(p.c.Measure_ID, p.c.N)
+            )
+            psi_rows.extend(fetch_all("mysql", psi_stmt))
+
+        if not psi_rows:
+            return {}
+
+        relevant_msks: set[str] = {msk_name for _, msk_name, _, _ in msk_entries}
+        for r in psi_rows:
+            if r.get("MarkerMSK"):
+                relevant_msks.add(str(r["MarkerMSK"]))
+
+        notes_map: dict[str, str] = {}
+        for msk_chunk in chunked(sorted(relevant_msks), 500):
+            note_rows = fetch_all(
+                "mysql",
+                sa_select(T_MSK_RK.c.мскРеал.label("msk_real"), T_MSK_RK.c.Note).where(
+                    T_MSK_RK.c.мскРеал.in_(msk_chunk)
+                ),
+            )
+            for nr in note_rows:
+                if nr.get("msk_real") is not None and nr.get("Note") is not None:
+                    notes_map[str(nr["msk_real"])] = str(nr["Note"])
+
+        pools_by_nom: dict[float, list[dict[str, Any]]] = {}
+        for psi in psi_rows:
+            mid_s = str(psi.get("Measure_ID") or "")
+            n_str = str(psi.get("N") or "").strip()
+            marker_msk = str(psi.get("MarkerMSK") or "")
+            for nom_d, msk_name, allowed in mid_to_nom_msk.get(mid_s, ()):
+                if n_str not in allowed:
+                    continue
+                real_msk = marker_msk or msk_name
+                enriched = {
+                    "Measure_ID": psi.get("Measure_ID"),
+                    "MSK": real_msk,
+                    "N": psi.get("N"),
+                    "Fmax": psi.get("Fmax"),
+                    "Fmin": psi.get("Fmin"),
+                    "Filtr_Freq": psi.get("Filtr_Freq"),
+                    "R": psi.get("R"),
+                    "RR1": psi.get("RR1"),
+                    "GroupF": psi.get("GroupF"),
+                    "GroupTCH": psi.get("GroupTCH"),
+                    "Note": notes_map.get(real_msk),
+                }
+                pools_by_nom.setdefault(nom_d, []).append(enriched)
+
+        return pools_by_nom
+
+    def match_nominals_batch(
+        self,
+        filter_type: str | int,
+        slots: list[dict[str, str]],
+        reserved_keys: set[tuple[str, str]],
+    ) -> list[dict[str, Any]]:
+        """Пакетный подбор пар сразу для списка позиций комплекта без циклов SQL.
+
+        Возвращает список результатов для каждого слота:
+          {"position": pos, "freq": freq_str, "pair": [res1, res2] | []}
+        и сразу пополняет reserved_keys.
+        """
+        target_noms = [_fmt_nominal_value(s["Freq"]) for s in slots if s.get("Freq")]
+        pools = self.preload_pools_for_type(filter_type, target_noms)
+        borders = self.get_borders()
+
+        results: list[dict[str, Any]] = []
+        for slot in slots:
+            pos = str(slot.get("Position") or "")
+            freq_str = str(slot.get("Freq") or "")
+            if not freq_str:
+                continue
+            nom_d = _fmt_nominal_value(freq_str)
+            pool = pools.get(nom_d, [])
+            pair = self.match_pair_from_pool(pool, borders=borders, reserved_keys=reserved_keys)
+            if len(pair) == 2:
+                reserved_keys.add(_res_key(pair[0]))
+                reserved_keys.add(_res_key(pair[1]))
+            results.append({"position": pos, "freq": freq_str, "pair": pair})
+        return results
+
+    def get_join_blocks(
+        self,
+        filter_type: str | int,
+        nominal: str | float,
+        reserved_keys: set[tuple[str, str]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Подбор пары резонаторов заданного номинала (пакетно, с учётом reserved_keys)."""
+        nom_d = _fmt_nominal_value(nominal)
+        pools = self.preload_pools_for_type(filter_type, [nom_d])
+        return self.match_pair_from_pool(pools.get(nom_d, []), reserved_keys=reserved_keys)
