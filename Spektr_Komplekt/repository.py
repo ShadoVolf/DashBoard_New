@@ -1219,31 +1219,17 @@ class SpektrRepository:
 
         borders = self.get_borders()
         _mark(f"индекс МСК/номеров (mids={len(all_mids)}, N={len(all_allowed_ns)})")
+
+        # --- Быстрый SQL psidata ---
+        # Старый вариант тормозил из‑за:
+        # 1) коррелированного scalar subquery по marker на КАЖДУЮ строку
+        # 2) CASE GroupF/GroupTCH + IN в WHERE (мешает индексам)
+        # 3) огромного IN по тысячам номеров N
+        # Теперь: простой SELECT по Measure_ID, фильтр N/групп/маркер — в Python.
         p = T_PSIDATA.alias("p")
-        mk = T_MARKER.alias("mk")
-        group_f_expr = build_group_f_case_expr(p.c.Filtr_Freq, borders)
-        group_tch_expr = build_group_tch_case_expr(p.c.Fmax, p.c.Fmin, borders)
-        marker_subq = (
-            sa_select(mk.c.MSK)
-            .where(and_(func.trim(p.c.N) >= mk.c.Begin, func.trim(p.c.N) <= mk.c.End))
-            .order_by(mk.c.N.desc())
-            .limit(1)
-            .scalar_subquery()
-        )
-
-        psi_rows: list[dict[str, Any]] = []
-        sorted_ns = sorted(all_allowed_ns)
-        for mid_chunk in chunked(all_mids, 200):
-            where_parts: list[Any] = [
-                p.c.Measure_ID.in_(mid_chunk),
-                func.nullif(func.trim(p.c.Filtr_Freq), "").is_not(None),
-                func.abs(p.c.Filtr_Freq + literal_column("0e0")) < FILTR_FREQ_VISIBLE_THRESHOLD,
-                group_f_expr.in_(("I", "II", "III", "IV")),
-                group_tch_expr.in_(("А", "Б")),
-            ]
-            if len(sorted_ns) <= 1500:
-                where_parts.append(func.trim(p.c.N).in_(sorted_ns))
-
+        psi_raw: list[dict[str, Any]] = []
+        # Крупнее чанки — меньше round-trip; без ORDER BY (сортировка не нужна для пула)
+        for mid_chunk in chunked(all_mids, 800):
             psi_stmt = (
                 sa_select(
                     p.c.Measure_ID,
@@ -1254,16 +1240,84 @@ class SpektrRepository:
                     p.c.Filtr_Freq,
                     p.c.R,
                     p.c.RR1,
-                    marker_subq.label("MarkerMSK"),
-                    group_f_expr.label("GroupF"),
-                    group_tch_expr.label("GroupTCH"),
                 )
-                .where(and_(*where_parts))
-                .order_by(p.c.Measure_ID, p.c.N)
+                .where(
+                    and_(
+                        p.c.Measure_ID.in_(mid_chunk),
+                        p.c.Filtr_Freq.is_not(None),
+                        p.c.Filtr_Freq != "",
+                    )
+                )
             )
-            psi_rows.extend(fetch_all("mysql", psi_stmt))
+            psi_raw.extend(fetch_all("mysql", psi_stmt))
+        _mark(f"SQL psidata raw ({len(psi_raw)} строк)")
 
-        _mark(f"SQL psidata ({len(psi_rows)} строк)")
+        # Маркеры одним запросом (вместо correlated subquery)
+        marker_rows = fetch_all(
+            "mysql",
+            sa_select(
+                T_MARKER.c.MSK,
+                T_MARKER.c.Begin,
+                T_MARKER.c.End,
+                T_MARKER.c.N,
+            ).order_by(T_MARKER.c.N.desc()),
+        )
+        _mark(f"SQL marker ({len(marker_rows)} строк)")
+        marker_cache: dict[str, str] = {}
+
+        def _resolve_marker(n_val: Any) -> str:
+            n_str = str(n_val or "").strip()
+            if not n_str:
+                return ""
+            cached = marker_cache.get(n_str)
+            if cached is not None:
+                return cached
+            found = ""
+            for mk in marker_rows:
+                b = str(mk.get("Begin") or "").strip()
+                e = str(mk.get("End") or "").strip()
+                if b and e and b <= n_str <= e:
+                    found = str(mk.get("MSK") or "").strip()
+                    break
+            marker_cache[n_str] = found
+            return found
+
+        # Фильтрация + классификация групп в Python
+        psi_rows: list[dict[str, Any]] = []
+        skipped_ff = 0
+        skipped_n = 0
+        skipped_grp = 0
+        for row in psi_raw:
+            mid_s = str(row.get("Measure_ID") or "")
+            n_str = str(row.get("N") or "").strip()
+            # Отсекаем номера, которых нет ни в одной Spektr_MSK.Numbers для этого Measure_ID
+            entries = mid_to_nom_msk.get(mid_s)
+            if not entries:
+                continue
+            if not any(n_str in allowed for _, _, allowed in entries):
+                skipped_n += 1
+                continue
+            try:
+                ff = float(row.get("Filtr_Freq"))
+            except (TypeError, ValueError):
+                skipped_ff += 1
+                continue
+            if abs(ff) >= FILTR_FREQ_VISIBLE_THRESHOLD:
+                skipped_ff += 1
+                continue
+            gf, gt = self.classify_block_group(row, borders)
+            if gf not in ("I", "II", "III", "IV") or gt not in ("А", "Б"):
+                skipped_grp += 1
+                continue
+            row = dict(row)
+            row["N"] = n_str
+            row["GroupF"] = gf
+            row["GroupTCH"] = gt
+            row["MarkerMSK"] = _resolve_marker(n_str)
+            psi_rows.append(row)
+        _mark(
+            f"фильтр/группы Python (ok={len(psi_rows)}, skip N={skipped_n}, ff={skipped_ff}, grp={skipped_grp})"
+        )
         if not psi_rows:
             return {}
 
