@@ -617,16 +617,29 @@ class SpektrModuleController:
 
     def _bootstrap_initial_data(self) -> None:
         def _worker() -> None:
+            err = None
+            types: list[str] = ["Все"]
             try:
-                types = self.repo.get_spektr_list()
-                if dpg.does_item_exist("sp_type_cmb"):
-                    dpg.configure_item("sp_type_cmb", items=types)
-                    dpg.set_value("sp_type_cmb", "Все")
-                self.refresh_msk_list(test_rq=False)
-                self.append_log("Модуль Комплектация Спектр готов к работе", "OK")
+                types = self.repo.get_spektr_list() or ["Все"]
             except Exception as exc:
-                self.append_log(f"Ошибка инициализации БД: {exc}", "ERR")
+                err = exc
                 traceback.print_exc()
+
+            def _finish() -> None:
+                if err is not None:
+                    self.append_log(f"Ошибка инициализации БД: {err}", "ERR")
+                if dpg.does_item_exist("sp_type_cmb"):
+                    try:
+                        dpg.configure_item("sp_type_cmb", items=types)
+                        dpg.set_value("sp_type_cmb", "Все")
+                    except Exception:
+                        pass
+                # Список МСК после готовности UI
+                self.refresh_msk_list(test_rq=False)
+                if err is None:
+                    self.append_log("Модуль Комплектация Спектр готов к работе", "OK")
+
+            self._run_on_ui(_finish)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -642,7 +655,7 @@ class SpektrModuleController:
         return counts
 
     def _schedule_msk_table_render(self) -> None:
-        """Планирует перерисовку таблицы на следующий кадр (безопасно из worker/callback)."""
+        """Планирует перерисовку таблицы через UI-очередь (безопасно из worker/callback)."""
         if self._msk_render_scheduled:
             return
         self._msk_render_scheduled = True
@@ -651,13 +664,8 @@ class SpektrModuleController:
             self._msk_render_scheduled = False
             self._render_msk_table()
 
-        try:
-            # UI DearPyGui нельзя трогать из фонового потока и опасно
-            # удалять таблицу прямо внутри обработчика клика по её строке.
-            dpg.set_frame_callback(dpg.get_frame_count() + 1, _run)
-        except Exception:
-            self._msk_render_scheduled = False
-            self._render_msk_table()
+        # Не используем set_frame_callback здесь: его перетирает UI-pump.
+        self._run_on_ui(_run)
 
     def _render_msk_table(self) -> None:
         host = "sp_msk_table_host"
@@ -792,22 +800,15 @@ class SpektrModuleController:
                         pass
                     self._render_msk_table()
 
-                try:
-                    dpg.set_frame_callback(dpg.get_frame_count() + 1, _apply_ui)
-                except Exception:
-                    _apply_ui()
+                self._run_on_ui(_apply_ui)
             except Exception as exc:
-                # append_log трогает UI — тоже через кадр
                 msg = f"Ошибка загрузки списка МСК: {exc}"
                 traceback.print_exc()
 
                 def _log_err() -> None:
                     self.append_log(msg, "ERR")
 
-                try:
-                    dpg.set_frame_callback(dpg.get_frame_count() + 1, _log_err)
-                except Exception:
-                    print(f"[Spektr_Komplekt] {msg}")
+                self._run_on_ui(_log_err)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -997,11 +998,7 @@ class SpektrModuleController:
         """Поставить fn в очередь UI (безопасно из worker)."""
         self._ui_queue.put(fn)
         self._ensure_ui_pump()
-        # На случай если frame callback не крутится — пробуем слить сразу
-        try:
-            self._drain_ui_queue()
-        except Exception:
-            pass
+        # Не вызываем _drain_ui_queue() из worker — только pump на UI-кадрах.
 
 
     @staticmethod
@@ -2226,7 +2223,8 @@ class SpektrModuleController:
         link_max_to: str | None = None,
     ) -> None:
         with dpg.group(horizontal=True):
-            dpg.add_text(title, width=230)
+            # add_text не поддерживает width — выравниваем подпись пробелами
+            dpg.add_text(f"{title:<32}")
             dpg.add_input_float(
                 tag=tag_min,
                 default_value=float(val_min),
