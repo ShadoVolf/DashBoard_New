@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import time
+
 from datetime import datetime
 from typing import Any
 
@@ -1145,14 +1147,26 @@ class SpektrRepository:
         self,
         filter_type: str | int,
         target_nominals: list[float] | None = None,
+        profile: list[tuple[str, float]] | None = None,
     ) -> dict[float, list[dict[str, Any]]]:
         """Векторизованная предзагрузка пула резонаторов: фильтрация и классификация GroupF/GroupTCH в SQL."""
+        t_prev = time.perf_counter()
+
+        def _mark(name: str) -> None:
+            nonlocal t_prev
+            if profile is None:
+                return
+            now = time.perf_counter()
+            profile.append((name, (now - t_prev) * 1000.0))
+            t_prev = now
+
         freq_rows = self.get_freq_list(filter_type)
         freq_set = (
             {_fmt_nominal_value(x) for x in target_nominals}
             if target_nominals is not None
             else {_fmt_nominal_value(r["Freq"]) for r in freq_rows if r.get("Freq") is not None}
         )
+        _mark("список частот типа")
         if not freq_set:
             return {}
 
@@ -1175,6 +1189,7 @@ class SpektrRepository:
             .order_by(T_SPEKTR_MSK.c.MSK_ID)
         )
         selected_msks = fetch_all("mysql", msk_stmt)
+        _mark(f"SQL Spektr_MSK ({len(selected_msks)} строк)")
         if not selected_msks:
             return {}
 
@@ -1203,6 +1218,7 @@ class SpektrRepository:
             return {}
 
         borders = self.get_borders()
+        _mark(f"индекс МСК/номеров (mids={len(all_mids)}, N={len(all_allowed_ns)})")
         p = T_PSIDATA.alias("p")
         mk = T_MARKER.alias("mk")
         group_f_expr = build_group_f_case_expr(p.c.Filtr_Freq, borders)
@@ -1247,6 +1263,7 @@ class SpektrRepository:
             )
             psi_rows.extend(fetch_all("mysql", psi_stmt))
 
+        _mark(f"SQL psidata ({len(psi_rows)} строк)")
         if not psi_rows:
             return {}
 
@@ -1266,6 +1283,7 @@ class SpektrRepository:
             for nr in note_rows:
                 if nr.get("msk_real") is not None and nr.get("Note") is not None:
                     notes_map[str(nr["msk_real"])] = str(nr["Note"])
+        _mark(f"заметки МСК ({len(notes_map)} шт.)")
 
         pools_by_nom: dict[float, list[dict[str, Any]]] = {}
         for psi in psi_rows:
@@ -1291,6 +1309,7 @@ class SpektrRepository:
                 }
                 pools_by_nom.setdefault(nom_d, []).append(enriched)
 
+        _mark(f"сборка пулов ({len(pools_by_nom)} номиналов)")
         return pools_by_nom
 
     def match_nominals_batch(
@@ -1298,18 +1317,48 @@ class SpektrRepository:
         filter_type: str | int,
         slots: list[dict[str, str]],
         reserved_keys: set[tuple[str, str]],
+        profile: list[tuple[str, float]] | None = None,
     ) -> list[dict[str, Any]]:
         """Пакетный подбор пар сразу для списка позиций комплекта без циклов SQL.
 
         Возвращает список результатов для каждого слота:
           {"position": pos, "freq": freq_str, "pair": [res1, res2] | []}
         и сразу пополняет reserved_keys.
+
+        profile — опциональный список (шаг, мс) для разбивки времени.
         """
+        t_prev = time.perf_counter()
+
+        def _mark(name: str) -> None:
+            nonlocal t_prev
+            if profile is None:
+                return
+            now = time.perf_counter()
+            profile.append((name, (now - t_prev) * 1000.0))
+            t_prev = now
+
         target_noms = [_fmt_nominal_value(s["Freq"]) for s in slots if s.get("Freq")]
-        pools = self.preload_pools_for_type(filter_type, target_noms)
+        _mark("подготовка списка номиналов")
+
+        preload_profile: list[tuple[str, float]] = []
+        pools = self.preload_pools_for_type(
+            filter_type, target_noms, profile=preload_profile
+        )
+        if profile is not None:
+            # Детальные шаги пула уже содержат полное время предзагрузки
+            for step_name, step_ms in preload_profile:
+                profile.append((f"пул: {step_name}", step_ms))
+            # сдвигаем t_prev, чтобы следующий _mark не дублировал время пула
+            t_prev = time.perf_counter()
+        else:
+            _mark("предзагрузка пулов")
+
         borders = self.get_borders()
+        _mark("загрузка границ отбраковки")
 
         results: list[dict[str, Any]] = []
+        empty_pool = 0
+        matched = 0
         for slot in slots:
             pos = str(slot.get("Position") or "")
             freq_str = str(slot.get("Freq") or "")
@@ -1317,11 +1366,26 @@ class SpektrRepository:
                 continue
             nom_d = _fmt_nominal_value(freq_str)
             pool = pools.get(nom_d, [])
+            if not pool:
+                empty_pool += 1
             pair = self.match_pair_from_pool(pool, borders=borders, reserved_keys=reserved_keys)
             if len(pair) == 2:
                 reserved_keys.add(_res_key(pair[0]))
                 reserved_keys.add(_res_key(pair[1]))
+                matched += 1
             results.append({"position": pos, "freq": freq_str, "pair": pair})
+        _mark(f"подбор пар по слотам ({len(slots)} поз., пустых пулов {empty_pool}, пар {matched})")
+
+        if profile is not None:
+            pool_sizes = sorted((len(v) for v in pools.values()), reverse=True)
+            total_res = sum(pool_sizes)
+            top = ", ".join(str(x) for x in pool_sizes[:5]) if pool_sizes else "—"
+            profile.append(
+                (
+                    f"сводка пулов: номиналов={len(pools)}, резонаторов={total_res}, top размеров=[{top}]",
+                    0.0,
+                )
+            )
         return results
 
     def get_join_blocks(
