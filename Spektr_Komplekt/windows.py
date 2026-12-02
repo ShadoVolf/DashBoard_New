@@ -2033,8 +2033,48 @@ class SpektrModuleController:
             dpg.configure_item(WINDOW_FREQ_TAG, width=size[0], height=size[1], pos=list(pos), show=True)
             dpg.focus_item(WINDOW_FREQ_TAG)
 
+        if not dpg.does_item_exist("sp_freq_win_handlers"):
+            with dpg.item_handler_registry(tag="sp_freq_win_handlers"):
+                dpg.add_item_resize_handler(callback=self._on_freq_window_resized)
+        try:
+            dpg.bind_item_handler_registry(WINDOW_FREQ_TAG, "sp_freq_win_handlers")
+        except Exception:
+            pass
+
         _register_window(WINDOW_FREQ_TAG, "Список частот (Спектр)", self.open_freq_window)
+        self._schedule_freq_listbox_fit()
         self._load_freq_list_async(ftype)
+
+    def _schedule_freq_listbox_fit(self) -> None:
+        """Подгонка listbox по фактической геометрии — через 2 кадра, когда окно
+        уже отрисовано и DPG возвращает реальные размеры."""
+        try:
+            dpg.set_frame_callback(dpg.get_frame_count() + 2, self._fit_freq_listbox)
+        except Exception:
+            self._run_on_ui(self._fit_freq_listbox)
+
+    def _fit_freq_listbox(self) -> None:
+        """Заполняет listbox частот по всей высоте окна: число видимых строк
+        вычисляется из фактической высоты строки, а не из примерной оценки."""
+        if not (dpg.does_item_exist(WINDOW_FREQ_TAG) and dpg.does_item_exist("sp_freq_listbox")):
+            return
+        try:
+            cur_items = max(1, int(dpg.get_configuration("sp_freq_listbox").get("num_items") or 12))
+            lb_height = dpg.get_item_height("sp_freq_listbox")
+            if lb_height <= 0:
+                return
+            item_h = lb_height / cur_items
+            win_h = dpg.get_item_height(WINDOW_FREQ_TAG)
+            win_y = dpg.get_item_pos(WINDOW_FREQ_TAG)[1]
+            top_gap = dpg.get_item_rect_min("sp_freq_listbox")[1] - win_y
+            new_items = max(1, int((win_h - top_gap - 10) // item_h))
+            if new_items != cur_items:
+                dpg.configure_item("sp_freq_listbox", num_items=new_items)
+        except Exception:
+            pass
+
+    def _on_freq_window_resized(self, *args, **kwargs) -> None:
+        self._fit_freq_listbox()
 
     def _load_freq_list_async(self, ftype: str) -> None:
         def _worker() -> None:
