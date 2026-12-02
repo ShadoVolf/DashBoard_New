@@ -27,6 +27,11 @@ except ImportError as _e:
     print(f"[Knowledge] module not available: {_e}")
     create_knowledge_window = None
 
+try:
+    from Spektr_Komplekt import create_spektr_komplekt_window
+except ImportError as _e:
+    print(f"[Spektr_Komplekt] module not available: {_e}")
+    create_spektr_komplekt_window = None
 
 
 def _open_settings(sender=None, app_data=None, user_data=None):
@@ -38,7 +43,6 @@ def _open_settings(sender=None, app_data=None, user_data=None):
         create_settings_window(dpg_ctx)
     except Exception as e:
         print(f'[Settings] open error: {e}')
-
 
 
 # Создание главного меню
@@ -125,6 +129,13 @@ def create_main_menu(dpg):
                     callback=lambda: create_knowledge_window(),
                     tag="Knowledge_Menu",
                 )
+            if create_spektr_komplekt_window is not None:
+                dpg.add_menu_item(
+                    label="Комплектация Спектр",
+                    callback=show_spektr_komplekt,
+                    tag="SpektrKomplekt_Menu",
+                    user_data=dpg,
+                )
             with dpg.menu(label="Утилиты", tag='Measure_Utils_Menu'):
                 dpg.add_menu_item(label="Добавление АЧХ",
                                   callback=show_spur_add_window,
@@ -178,9 +189,23 @@ def create_main_menu(dpg):
                 callback=lambda: console_manager.toggle_console(),
             )
 
+
 # =========================================================================
 # Callbacks
 # =========================================================================
+
+def show_spektr_komplekt(sender=None, data=None, dpg=None):
+    """Открыть окно модуля «Комплектация Спектр»."""
+    if create_spektr_komplekt_window is None:
+        print("[Spektr_Komplekt] module not loaded")
+        return
+    try:
+        create_spektr_komplekt_window(dpg)
+    except Exception as e:
+        print(f"[Spektr_Komplekt] error: {e}")
+        import traceback
+        traceback.print_exc()
+
 
 def show_pairs_window(sender=None, data=None, dpg=None):
     """Открыть окно «Формирование пар резонаторов»."""
