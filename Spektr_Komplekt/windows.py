@@ -271,13 +271,109 @@ class SpektrModuleController:
         except Exception:
             pass
 
-    def _on_main_window_closed(self) -> None:
+    def _on_main_window_closed(self, sender=None, app_data=None, user_data=None) -> None:
         """Сбрасывает блокировку собранных резонаторов при закрытии модуля."""
         count = len(self.reserved_keys)
         self.reserved_keys.clear()
         self.komplekt = None
         if count > 0:
             print(f"[Spektr_Komplekt] Модуль закрыт, снята бронь с {count} резонаторов")
+
+    def _cleanup_main_window_items(self) -> None:
+        """Удаляет главное окно и связанные теги после сбоя создания UI."""
+        tags = [
+            WINDOW_MAIN_TAG,
+            "sp_msk_context_popup",
+            "sp_msk_panel",
+            "sp_msk_table_host",
+            "sp_komplekt_panel",
+            "sp_log_panel",
+            "sp_main_br_tabs",
+            "sp_type_cmb",
+            "sp_komplekt_type_lbl",
+            "sp_edt_id",
+            "sp_edt_serial",
+            "sp_chk_blank",
+            "sp_edt_search",
+            "sp_btn_search_prev",
+            "sp_btn_search_next",
+            "sp_cnt_msk",
+            "sp_cnt_res",
+            "sp_cnt_nom",
+            "sp_cnt_reserved",
+            "sp_lbl_nom_code",
+            "sp_btn_work",
+            "sp_btn_work_empty",
+            "sp_btn_clear_lock",
+            "sp_ind_status",
+            "sp_ind_ok",
+            "sp_ind_warn",
+            "sp_ind_err",
+            "sp_ind_unused",
+            "sp_kmpl_progress",
+            "sp_kmpl_mode_btn",
+            "sp_log_filter_cmb",
+            "sp_log_last",
+            "sp_log_text",
+        ]
+        for br_idx in range(1, 5):
+            tags.append(f"sp_main_br_container_{br_idx}")
+        # Сначала дочерние, затем корень
+        for tag in reversed(tags):
+            if dpg.does_item_exist(tag):
+                try:
+                    dpg.delete_item(tag)
+                except Exception:
+                    pass
+        # Сброс возможного «залипшего» container stack после SystemError
+        for _ in range(16):
+            try:
+                dpg.pop_container_stack()
+            except Exception:
+                break
+
+    def _ensure_msk_context_popup(self) -> None:
+        """Создаёт контекстное меню МСК вне вложенных child_window (безопасно для container stack)."""
+        if dpg.does_item_exist("sp_msk_context_popup"):
+            return
+        with dpg.window(
+            popup=True,
+            show=False,
+            tag="sp_msk_context_popup",
+            autosize=True,
+        ):
+            dpg.add_menu_item(label="Открыть данные ПСИ", callback=self._on_open_selected_msk)
+            dpg.add_menu_item(label="Добавить МСК", callback=self.open_add_msk_window)
+            dpg.add_menu_item(label="Удалить выбранную МСК", callback=self._on_delete_selected_msk)
+            dpg.add_separator()
+            dpg.add_menu_item(
+                label="Обновить список МСК",
+                callback=lambda: self.refresh_msk_list(test_rq=False),
+            )
+            dpg.add_menu_item(
+                label="Очистить пустые и проверить RQ",
+                callback=lambda: self.refresh_msk_list(test_rq=True),
+            )
+        # ПКМ по области таблицы МСК
+        if dpg.does_item_exist("sp_msk_table_host"):
+            if not dpg.does_item_exist("sp_msk_host_handlers"):
+                with dpg.item_handler_registry(tag="sp_msk_host_handlers"):
+                    dpg.add_item_clicked_handler(
+                        button=dpg.mvMouseButton_Right,
+                        callback=self._on_msk_host_right_click,
+                    )
+            try:
+                dpg.bind_item_handler_registry("sp_msk_table_host", "sp_msk_host_handlers")
+            except Exception:
+                pass
+
+    def _on_msk_host_right_click(self, sender=None, app_data=None, user_data=None) -> None:
+        """Показывает контекстное меню при ПКМ по области списка МСК."""
+        if dpg.does_item_exist("sp_msk_context_popup"):
+            try:
+                dpg.configure_item("sp_msk_context_popup", show=True)
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------
     # Главное адаптивное окно (SelectMSKForm + встроенный KomplektFrame)
@@ -296,6 +392,10 @@ class SpektrModuleController:
 
         dims = self._compute_layout_dims()
 
+        # На случай предыдущего частично созданного UI (теги без главного окна)
+        if (not dpg.does_item_exist(WINDOW_MAIN_TAG)) and dpg.does_item_exist("sp_type_cmb"):
+            self._cleanup_main_window_items()
+
         # Общий реестр обработчиков для строк таблицы МСК (правый клик + двойной клик)
         if not dpg.does_item_exist("sp_msk_row_handlers"):
             with dpg.item_handler_registry(tag="sp_msk_row_handlers"):
@@ -308,203 +408,194 @@ class SpektrModuleController:
                     callback=self._on_msk_row_double_click,
                 )
 
-        with dpg.window(
-            label="Комплектация фильтров Спектр",
-            tag=WINDOW_MAIN_TAG,
-            width=dims["win_w"],
-            height=dims["win_h"],
-            pos=list(dims["pos"]),
-            no_collapse=True,
-            on_close=self._on_main_window_closed,
-        ):
-            # Строка 1: параметры комплекта (достаточные ширины, без обрезания)
-            with dpg.group(horizontal=True):
-                dpg.add_text("Тип фильтра:")
-                dpg.add_combo(
-                    items=["Все"],
-                    default_value="Все",
-                    tag="sp_type_cmb",
-                    width=95,
-                    callback=self._on_type_changed,
-                )
-                dpg.add_button(label="Новый / Сброс", width=130, callback=self._on_new_komplekt)
-                dpg.add_spacer(width=8)
-                dpg.add_text("Тип:")
-                dpg.add_text("--", tag="sp_komplekt_type_lbl", color=COLOR_TEXT_INFO)
-                dpg.add_spacer(width=8)
-                dpg.add_text("ID:")
-                dpg.add_input_text(tag="sp_edt_id", width=75, readonly=True)
-                dpg.add_spacer(width=8)
-                dpg.add_text("Серийный No.:")
-                dpg.add_input_text(
-                    tag="sp_edt_serial",
-                    width=145,
-                    callback=self._on_serial_changed,
-                )
-                dpg.add_spacer(width=8)
-                dpg.add_checkbox(
-                    label="Пустые МСК",
-                    tag="sp_chk_blank",
-                    default_value=False,
-                    callback=lambda: self.refresh_msk_list(test_rq=False),
-                )
+        try:
+            with dpg.window(
+                label="Комплектация фильтров Спектр",
+                tag=WINDOW_MAIN_TAG,
+                width=dims["win_w"],
+                height=dims["win_h"],
+                pos=list(dims["pos"]),
+                no_collapse=True,
+                on_close=self._on_main_window_closed,
+            ):
+                # Строка 1: параметры комплекта (достаточные ширины, без обрезания)
+                with dpg.group(horizontal=True):
+                    dpg.add_text("Тип фильтра:")
+                    dpg.add_combo(
+                        items=["Все"],
+                        default_value="Все",
+                        tag="sp_type_cmb",
+                        width=95,
+                        callback=self._on_type_changed,
+                    )
+                    dpg.add_button(label="Новый / Сброс", width=130, callback=self._on_new_komplekt)
+                    dpg.add_spacer(width=8)
+                    dpg.add_text("Тип:")
+                    dpg.add_text("--", tag="sp_komplekt_type_lbl", color=COLOR_TEXT_INFO)
+                    dpg.add_spacer(width=8)
+                    dpg.add_text("ID:")
+                    dpg.add_input_text(tag="sp_edt_id", width=75, readonly=True)
+                    dpg.add_spacer(width=8)
+                    dpg.add_text("Серийный No.:")
+                    dpg.add_input_text(
+                        tag="sp_edt_serial",
+                        width=145,
+                        callback=self._on_serial_changed,
+                    )
+                    dpg.add_spacer(width=8)
+                    dpg.add_checkbox(
+                        label="Пустые МСК",
+                        tag="sp_chk_blank",
+                        default_value=False,
+                        callback=lambda: self.refresh_msk_list(test_rq=False),
+                    )
 
-            # Строка 2: поиск и сводные счётчики
-            with dpg.group(horizontal=True):
-                dpg.add_text("Поиск МСК:")
-                dpg.add_input_text(
-                    tag="sp_edt_search",
-                    width=200,
-                    on_enter=True,
-                    callback=self._on_search_msk,
-                )
-                dpg.add_button(label="Найти", width=70, callback=self._on_search_msk)
-                dpg.add_button(label="<", tag="sp_btn_search_prev", width=30, callback=self._on_search_prev, enabled=False)
-                dpg.add_button(label=">", tag="sp_btn_search_next", width=30, callback=self._on_search_next, enabled=False)
-                dpg.add_spacer(width=14)
-                dpg.add_text("МСК: 0", tag="sp_cnt_msk")
-                dpg.add_text("| Рез.: 0", tag="sp_cnt_res")
-                dpg.add_text("| Ном.: 0", tag="sp_cnt_nom")
-                dpg.add_text("| Бронь: 0", tag="sp_cnt_reserved", color=COLOR_TEXT_WARN)
-                dpg.add_spacer(width=14)
-                dpg.add_text("Код:", color=COLOR_TEXT_MUTED)
-                dpg.add_text("-", tag="sp_lbl_nom_code", color=(253, 224, 71))
+                # Строка 2: поиск и сводные счётчики
+                with dpg.group(horizontal=True):
+                    dpg.add_text("Поиск МСК:")
+                    dpg.add_input_text(
+                        tag="sp_edt_search",
+                        width=200,
+                        on_enter=True,
+                        callback=self._on_search_msk,
+                    )
+                    dpg.add_button(label="Найти", width=70, callback=self._on_search_msk)
+                    dpg.add_button(label="<", tag="sp_btn_search_prev", width=30, callback=self._on_search_prev, enabled=False)
+                    dpg.add_button(label=">", tag="sp_btn_search_next", width=30, callback=self._on_search_next, enabled=False)
+                    dpg.add_spacer(width=14)
+                    dpg.add_text("МСК: 0", tag="sp_cnt_msk")
+                    dpg.add_text("| Рез.: 0", tag="sp_cnt_res")
+                    dpg.add_text("| Ном.: 0", tag="sp_cnt_nom")
+                    dpg.add_text("| Бронь: 0", tag="sp_cnt_reserved", color=COLOR_TEXT_WARN)
+                    dpg.add_spacer(width=14)
+                    dpg.add_text("Код:", color=COLOR_TEXT_MUTED)
+                    dpg.add_text("-", tag="sp_lbl_nom_code", color=(253, 224, 71))
 
-            dpg.add_separator()
+                dpg.add_separator()
 
-            # Средняя рабочая зона: слева таблица МСК + ПКМ-меню, справа индикатор и блоки комплекта
-            with dpg.group(horizontal=True):
+                # Средняя рабочая зона: слева таблица МСК + ПКМ-меню, справа индикатор и блоки комплекта
+                with dpg.group(horizontal=True):
+                    with dpg.child_window(
+                        tag="sp_msk_panel",
+                        width=dims["left_w"],
+                        height=dims["body_h"],
+                        border=True,
+                    ):
+                        with dpg.group(horizontal=True):
+                            dpg.add_text("Список МСК (ПКМ - действия, 2x клик - ПСИ)", color=COLOR_TEXT_INFO)
+                        dpg.add_separator()
+                        with dpg.child_window(
+                            tag="sp_msk_table_host",
+                            width=-1,
+                            height=-1,
+                            border=False,
+                        ):
+                            dpg.add_text("Загрузка списка МСК...", color=COLOR_TEXT_MUTED)
+
+
+                    with dpg.child_window(
+                        tag="sp_komplekt_panel",
+                        width=-1,
+                        height=dims["body_h"],
+                        border=True,
+                    ):
+                        # Панель действий комплекта (ровные 2 ряда кнопок с читаемыми подписями)
+                        with dpg.group(horizontal=True):
+                            dpg.add_button(label="Подобрать", tag="sp_btn_work", width=110, callback=self._on_work_full)
+                            dpg.add_button(label="Доподбор", tag="sp_btn_work_empty", width=105, callback=self._on_work_empty)
+                            dpg.add_button(label="Сброс брони", tag="sp_btn_clear_lock", width=115, callback=self._on_clear_reservations)
+                            dpg.add_button(label="Сохранить", width=100, callback=self._on_save_komplekt)
+                            dpg.add_button(label="Загрузить", width=100, callback=self.open_load_window)
+                            dpg.add_button(label="Удалить", width=90, callback=self._on_delete_komplekt)
+
+                        with dpg.group(horizontal=True):
+                            dpg.add_button(label="Печать PDF", width=110, callback=self._on_export_pdf)
+                            dpg.add_button(label="Excel", width=80, callback=self._on_export_excel)
+                            dpg.add_button(label="Списать RQ", width=105, callback=self._on_write_rq)
+                            dpg.add_button(label="Отм. RQ", width=90, callback=self._on_cancel_rq)
+                            dpg.add_button(label="Архив МСК", width=105, callback=self.open_archive_window)
+                            dpg.add_button(label="Настройки", width=100, callback=self.open_options_window)
+                            dpg.add_button(label="Частоты", width=90, callback=self.open_freq_window)
+
+                        dpg.add_separator()
+
+                        # Улучшенный визуальный блок индикации комплекта
+                        with dpg.group(horizontal=True):
+                            dpg.add_text("Индикация комплекта:", color=COLOR_TEXT_INFO)
+                            dpg.add_text("Не создан", tag="sp_ind_status", color=COLOR_TEXT_MUTED)
+                            dpg.add_spacer(width=12)
+                            dpg.add_text("OK: 0", tag="sp_ind_ok", color=COLOR_TEXT_OK)
+                            dpg.add_text("| 1/2: 0", tag="sp_ind_warn", color=COLOR_TEXT_WARN)
+                            dpg.add_text("| Пусто: 0", tag="sp_ind_err", color=COLOR_TEXT_ERR)
+                            dpg.add_text("| Не исп.: 0", tag="sp_ind_unused", color=COLOR_TEXT_MUTED)
+                        with dpg.group(horizontal=True):
+                            dpg.add_progress_bar(
+                                tag="sp_kmpl_progress",
+                                default_value=0.0,
+                                overlay="0 / 0 (0%)",
+                                width=-290,
+                            )
+                            dpg.add_button(
+                                label="Вид: Cп / МСК",
+                                tag="sp_kmpl_mode_btn",
+                                width=135,
+                                callback=self._on_toggle_komplekt_mode,
+                            )
+                            dpg.add_button(
+                                label="Отдельное окно",
+                                width=140,
+                                callback=self.open_komplekt_window,
+                            )
+
+                        dpg.add_separator()
+
+                        with dpg.tab_bar(tag="sp_main_br_tabs"):
+                            for br_idx in range(1, 5):
+                                with dpg.tab(label=f"БР-{br_idx}"):
+                                    with dpg.child_window(
+                                        tag=f"sp_main_br_container_{br_idx}",
+                                        width=-1,
+                                        height=-1,
+                                        border=False,
+                                    ):
+                                        dpg.add_text(
+                                            "Создайте или загрузите комплект для отображения позиций.",
+                                            color=COLOR_TEXT_MUTED,
+                                        )
+
+                # Компактная нижняя панель журнала
                 with dpg.child_window(
-                    tag="sp_msk_panel",
-                    width=dims["left_w"],
-                    height=dims["body_h"],
+                    tag="sp_log_panel",
+                    width=-1,
+                    height=dims["log_h"],
                     border=True,
                 ):
                     with dpg.group(horizontal=True):
-                        dpg.add_text("Список МСК (ПКМ - действия, 2x клик - ПСИ)", color=COLOR_TEXT_INFO)
-                    dpg.add_separator()
-                    with dpg.child_window(
-                        tag="sp_msk_table_host",
+                        dpg.add_text("Журнал:", color=COLOR_TEXT_INFO)
+                        dpg.add_combo(
+                            items=["Все", "Важные"],
+                            default_value="Все",
+                            tag="sp_log_filter_cmb",
+                            width=95,
+                            callback=self._on_log_filter_changed,
+                        )
+                        dpg.add_button(label="Очистить", width=85, callback=self._on_clear_log)
+                        dpg.add_spacer(width=10)
+                        dpg.add_text("Инициализация...", tag="sp_log_last", color=COLOR_TEXT_MUTED)
+                    dpg.add_input_text(
+                        tag="sp_log_text",
+                        multiline=True,
+                        readonly=True,
                         width=-1,
                         height=-1,
-                        border=False,
-                    ):
-                        dpg.add_text("Загрузка списка МСК...", color=COLOR_TEXT_MUTED)
-
-                    with dpg.popup(
-                        parent="sp_msk_table_host",
-                        mousebutton=dpg.mvMouseButton_Right,
-                        tag="sp_msk_context_popup",
-                    ):
-                        dpg.add_menu_item(label="Открыть данные ПСИ", callback=self._on_open_selected_msk)
-                        dpg.add_menu_item(label="Добавить МСК", callback=self.open_add_msk_window)
-                        dpg.add_menu_item(label="Удалить выбранную МСК", callback=self._on_delete_selected_msk)
-                        dpg.add_separator()
-                        dpg.add_menu_item(
-                            label="Обновить список МСК",
-                            callback=lambda: self.refresh_msk_list(test_rq=False),
-                        )
-                        dpg.add_menu_item(
-                            label="Очистить пустые и проверить RQ",
-                            callback=lambda: self.refresh_msk_list(test_rq=True),
-                        )
-
-                with dpg.child_window(
-                    tag="sp_komplekt_panel",
-                    width=-1,
-                    height=dims["body_h"],
-                    border=True,
-                ):
-                    # Панель действий комплекта (ровные 2 ряда кнопок с читаемыми подписями)
-                    with dpg.group(horizontal=True):
-                        dpg.add_button(label="Подобрать", tag="sp_btn_work", width=110, callback=self._on_work_full)
-                        dpg.add_button(label="Доподбор", tag="sp_btn_work_empty", width=105, callback=self._on_work_empty)
-                        dpg.add_button(label="Сброс брони", tag="sp_btn_clear_lock", width=115, callback=self._on_clear_reservations)
-                        dpg.add_button(label="Сохранить", width=100, callback=self._on_save_komplekt)
-                        dpg.add_button(label="Загрузить", width=100, callback=self.open_load_window)
-                        dpg.add_button(label="Удалить", width=90, callback=self._on_delete_komplekt)
-
-                    with dpg.group(horizontal=True):
-                        dpg.add_button(label="Печать PDF", width=110, callback=self._on_export_pdf)
-                        dpg.add_button(label="Excel", width=80, callback=self._on_export_excel)
-                        dpg.add_button(label="Списать RQ", width=105, callback=self._on_write_rq)
-                        dpg.add_button(label="Отм. RQ", width=90, callback=self._on_cancel_rq)
-                        dpg.add_button(label="Архив МСК", width=105, callback=self.open_archive_window)
-                        dpg.add_button(label="Настройки", width=100, callback=self.open_options_window)
-                        dpg.add_button(label="Частоты", width=90, callback=self.open_freq_window)
-
-                    dpg.add_separator()
-
-                    # Улучшенный визуальный блок индикации комплекта
-                    with dpg.group(horizontal=True):
-                        dpg.add_text("Индикация комплекта:", color=COLOR_TEXT_INFO)
-                        dpg.add_text("Не создан", tag="sp_ind_status", color=COLOR_TEXT_MUTED)
-                        dpg.add_spacer(width=12)
-                        dpg.add_text("OK: 0", tag="sp_ind_ok", color=COLOR_TEXT_OK)
-                        dpg.add_text("| 1/2: 0", tag="sp_ind_warn", color=COLOR_TEXT_WARN)
-                        dpg.add_text("| Пусто: 0", tag="sp_ind_err", color=COLOR_TEXT_ERR)
-                        dpg.add_text("| Не исп.: 0", tag="sp_ind_unused", color=COLOR_TEXT_MUTED)
-                    with dpg.group(horizontal=True):
-                        dpg.add_progress_bar(
-                            tag="sp_kmpl_progress",
-                            default_value=0.0,
-                            overlay="0 / 0 (0%)",
-                            width=-290,
-                        )
-                        dpg.add_button(
-                            label="Вид: Cп / МСК",
-                            tag="sp_kmpl_mode_btn",
-                            width=135,
-                            callback=self._on_toggle_komplekt_mode,
-                        )
-                        dpg.add_button(
-                            label="Отдельное окно",
-                            width=140,
-                            callback=self.open_komplekt_window,
-                        )
-
-                    dpg.add_separator()
-
-                    with dpg.tab_bar(tag="sp_main_br_tabs"):
-                        for br_idx in range(1, 5):
-                            with dpg.tab(label=f"БР-{br_idx}"):
-                                with dpg.child_window(
-                                    tag=f"sp_main_br_container_{br_idx}",
-                                    width=-1,
-                                    height=-1,
-                                    border=False,
-                                ):
-                                    dpg.add_text(
-                                        "Создайте или загрузите комплект для отображения позиций.",
-                                        color=COLOR_TEXT_MUTED,
-                                    )
-
-            # Компактная нижняя панель журнала
-            with dpg.child_window(
-                tag="sp_log_panel",
-                width=-1,
-                height=dims["log_h"],
-                border=True,
-            ):
-                with dpg.group(horizontal=True):
-                    dpg.add_text("Журнал:", color=COLOR_TEXT_INFO)
-                    dpg.add_combo(
-                        items=["Все", "Важные"],
-                        default_value="Все",
-                        tag="sp_log_filter_cmb",
-                        width=95,
-                        callback=self._on_log_filter_changed,
                     )
-                    dpg.add_button(label="Очистить", width=85, callback=self._on_clear_log)
-                    dpg.add_spacer(width=10)
-                    dpg.add_text("Инициализация...", tag="sp_log_last", color=COLOR_TEXT_MUTED)
-                dpg.add_input_text(
-                    tag="sp_log_text",
-                    multiline=True,
-                    readonly=True,
-                    width=-1,
-                    height=-1,
-                )
+        except Exception:
+            traceback.print_exc()
+            self._cleanup_main_window_items()
+            raise
+
+        # Контекстное меню создаём ВНЕ with dpg.window / child_window — иначе SystemError pop_container_stack
+        self._ensure_msk_context_popup()
 
         _register_window(WINDOW_MAIN_TAG, "Комплектация Спектр", create_spektr_komplekt_window)
         self._ensure_resize_hook()
@@ -668,6 +759,11 @@ class SpektrModuleController:
         if idx is not None:
             self._select_msk_index(int(idx))
             self._render_msk_table()
+        if dpg.does_item_exist("sp_msk_context_popup"):
+            try:
+                dpg.configure_item("sp_msk_context_popup", show=True)
+            except Exception:
+                pass
 
     def _on_msk_row_double_click(self, sender=None, app_data=None) -> None:
         item_id = app_data[1] if isinstance(app_data, (list, tuple)) and len(app_data) > 1 else app_data
