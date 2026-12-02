@@ -316,6 +316,26 @@ class SpektrRepository:
             )
         return rows
 
+    def get_freq_available_counts(self) -> dict[float, int]:
+        """Количество доступных резонаторов (Spektr_MSK.Count > 0) по каждому номиналу, кГц."""
+        rows = fetch_all(
+            "mysql",
+            """
+            SELECT ROUND(Nominal + 0e0, 3) AS f, SUM(Count) AS cnt
+            FROM Spektr_MSK
+            WHERE Nominal IS NOT NULL AND Count > 0
+            GROUP BY ROUND(Nominal + 0e0, 3)
+            """,
+        )
+        counts: dict[float, int] = {}
+        for row in rows:
+            try:
+                key = _fmt_nominal_value(row.get("f"))
+            except (TypeError, ValueError):
+                continue
+            counts[key] = int(row.get("cnt") or 0)
+        return counts
+
     def load_cn_data(self) -> list[dict[str, Any]]:
         return fetch_all("mysql", "SELECT F, Cn FROM Spektr_Cn ORDER BY F")
 

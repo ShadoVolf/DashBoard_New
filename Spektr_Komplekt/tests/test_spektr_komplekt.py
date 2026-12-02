@@ -109,6 +109,20 @@ class TestSpektrKomplektLogic(unittest.TestCase):
             except ImportError:
                 pass
 
+    def test_get_freq_available_counts_aggregates_nominals(self) -> None:
+        with patch(
+            "Spektr_Komplekt.repository.fetch_all",
+            return_value=[
+                {"f": 45000.0, "cnt": 7},
+                {"f": 45500.25, "cnt": 3},
+                {"f": 46000.5, "cnt": None},
+            ],
+        ):
+            counts = self.repo.get_freq_available_counts()
+        self.assertEqual(counts[45000.0], 7)
+        self.assertEqual(counts[45500.25], 3)
+        self.assertEqual(counts[46000.5], 0)
+
     def test_archive_query_avoids_date_format_bind_bug(self) -> None:
         rq = SpektrRQService()
         rq._tracking_tables_ready = True
