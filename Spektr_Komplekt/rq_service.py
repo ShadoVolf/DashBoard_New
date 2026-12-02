@@ -52,13 +52,14 @@ T_SPEKTR_RQ_LOG = table(
     column("CreatedAt"),
 )
 
+# Реальная схема MySQL (как на стенде):
+#   ID INT PK AI, MSK VARCHAR(30), Close DATETIME
+# Колонок CloseDate / Status / Operator в таблице нет.
 T_SPEKTR_MSK_ARCHIVE = table(
     "Spektr_MSK_Archive",
     column("ID"),
     column("MSK"),
-    column("CloseDate"),
-    column("Status"),
-    column("Operator"),
+    column("Close"),
 )
 
 T_SPEKTR_LOG = table(
@@ -256,10 +257,8 @@ class SpektrRQService:
             """
             CREATE TABLE IF NOT EXISTS Spektr_MSK_Archive (
                 ID INT AUTO_INCREMENT PRIMARY KEY,
-                MSK VARCHAR(64) NOT NULL,
-                CloseDate DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                Status VARCHAR(32) NOT NULL DEFAULT 'CLOSED',
-                Operator VARCHAR(128),
+                MSK VARCHAR(30) DEFAULT NULL,
+                `Close` DATETIME DEFAULT NULL,
                 INDEX idx_spektr_msk_arch (MSK)
             )
             """,
@@ -457,9 +456,7 @@ class SpektrRQService:
             self._ensure_rq_tracking_tables()
             rows = fetch_all(
                 "mysql",
-                sa_select(T_SPEKTR_MSK_ARCHIVE.c.MSK)
-                .distinct()
-                .where(T_SPEKTR_MSK_ARCHIVE.c.Status == "CLOSED"),
+                sa_select(T_SPEKTR_MSK_ARCHIVE.c.MSK).distinct(),
             )
             return {str(r["MSK"]).strip() for r in rows if r.get("MSK")}
         except Exception:
@@ -510,9 +507,7 @@ class SpektrRQService:
                 if msk not in already_closed:
                     archive_rows.append({
                         "MSK": msk,
-                        "CloseDate": now_dt,
-                        "Status": "CLOSED",
-                        "Operator": operator,
+                        "Close": now_dt,
                     })
                     already_closed.add(msk)
                 result[msk] = True
@@ -535,12 +530,12 @@ class SpektrRQService:
             self._ensure_rq_tracking_tables()
             row = fetch_one(
                 "mysql",
-                sa_select(T_SPEKTR_MSK_ARCHIVE.c.Status)
+                sa_select(T_SPEKTR_MSK_ARCHIVE.c.ID)
                 .where(T_SPEKTR_MSK_ARCHIVE.c.MSK == str(msk_real).strip())
                 .order_by(T_SPEKTR_MSK_ARCHIVE.c.ID.desc())
                 .limit(1),
             )
-            return bool(row and str(row.get("Status")) == "CLOSED")
+            return bool(row and row.get("ID") is not None)
         except Exception:
             return False
 
@@ -572,16 +567,14 @@ class SpektrRQService:
             try:
                 with mysql_tx() as conn:
                     for msk_chunk in chunked(unique_reopen, 500):
+                        # В реальной схеме нет Status — восстановление = удаление записи из архива
                         execute_stmt(
                             "mysql",
-                            sa_update(T_SPEKTR_MSK_ARCHIVE)
-                            .where(
-                                and_(
-                                    T_SPEKTR_MSK_ARCHIVE.c.Status == "CLOSED",
-                                    T_SPEKTR_MSK_ARCHIVE.c.MSK.in_(msk_chunk),
-                                )
-                            )
-                            .values(Status="REOPENED"),
+                            expand_sql(
+                                "DELETE FROM Spektr_MSK_Archive WHERE MSK IN :msk_list",
+                                "msk_list",
+                            ),
+                            {"msk_list": msk_chunk},
                             conn=conn,
                         )
                 self.log_batch_to_db(
@@ -610,15 +603,16 @@ class SpektrRQService:
             if len(e_dt) == 10:
                 e_dt = f"{e_dt} 00:00:00"
 
+            # Реальная таблица: ID, MSK, `Close` (без Status/Operator/CloseDate)
             rows = fetch_all(
                 "mysql",
                 """
-                SELECT MSK, CloseDate, COALESCE(Operator, '') AS Operator
+                SELECT MSK, `Close` AS CloseDate
                 FROM Spektr_MSK_Archive
-                WHERE Status = 'CLOSED'
-                  AND CloseDate >= :begin_dt
-                  AND CloseDate < :end_dt
-                ORDER BY CloseDate DESC
+                WHERE `Close` IS NOT NULL
+                  AND `Close` >= :begin_dt
+                  AND `Close` < :end_dt
+                ORDER BY `Close` DESC
                 """,
                 {"begin_dt": b_dt, "end_dt": e_dt},
             )
@@ -626,7 +620,7 @@ class SpektrRQService:
                 {
                     "MSK": str(r.get("MSK") or ""),
                     "Close": _fmt_dt(r.get("CloseDate")),
-                    "Operator": str(r.get("Operator") or ""),
+                    "Operator": "",  # колонки Operator в таблице нет
                 }
                 for r in rows
             ]
