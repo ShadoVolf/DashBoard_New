@@ -290,8 +290,10 @@ def export_komplekt_to_pdf(
         "SpektrTitle",
         parent=styles["Title"],
         fontName=bold_font,
-        fontSize=14,
-        leading=17,
+        fontSize=13,
+        leading=15,
+        spaceBefore=0,
+        spaceAfter=0,
         textColor=colors.HexColor("#0F172A"),
         alignment=0,
     )
@@ -299,16 +301,20 @@ def export_komplekt_to_pdf(
         "SpektrSub",
         parent=styles["Normal"],
         fontName=reg_font,
-        fontSize=9,
-        leading=12,
+        fontSize=8.5,
+        leading=11,
+        spaceBefore=0,
+        spaceAfter=0,
         textColor=colors.HexColor("#334155"),
     )
     section_style = ParagraphStyle(
         "SpektrSec",
         parent=styles["Heading3"],
         fontName=bold_font,
-        fontSize=10,
-        leading=13,
+        fontSize=8.5,
+        leading=10,
+        spaceBefore=0,
+        spaceAfter=0,
         textColor=colors.HexColor("#1E3A8A"),
     )
 
@@ -321,10 +327,10 @@ def export_komplekt_to_pdf(
     doc = SimpleDocTemplate(
         file_path,
         pagesize=landscape(A4),
-        leftMargin=18,
-        rightMargin=18,
-        topMargin=16,
-        bottomMargin=16,
+        leftMargin=14,
+        rightMargin=14,
+        topMargin=12,
+        bottomMargin=12,
     )
 
     story: list[Any] = [
@@ -332,87 +338,44 @@ def export_komplekt_to_pdf(
             f"Ведомость комплектации фильтров Спектр (Тип {komplekt.type})",
             title_style,
         ),
-        Spacer(1, 3),
+        Spacer(1, 2),
         Paragraph(
             f"ID комплекта: {kid_label}   |   Серийный No.: {serial_label}   |   Оператор: {user_name}   |   Дата: {now_str}",
             subtitle_style,
         ),
-        Spacer(1, 8),
+        Spacer(1, 4),
     ]
 
-    # Сводная цветная полоса готовности
-    summary_data = [
-        ["Активных позиций", "Укомплектовано (OK)", "Неполная пара (1/2)", "Пустых", "Не исп.", "Всего резонаторов"],
-        [
-            str(stats["total"]),
-            str(stats["ok"]),
-            str(stats["partial"]),
-            str(stats["empty"]),
-            str(stats["unused"]),
-            f"{stats['resonators']} шт.",
-        ],
-    ]
-    summary_tbl = Table(summary_data, colWidths=[125, 145, 145, 95, 95, 130])
-    summary_tbl.setStyle(
-        TableStyle([
-            ("FONTNAME", (0, 0), (-1, 0), bold_font),
-            ("FONTNAME", (0, 1), (-1, 1), bold_font),
-            ("FONTSIZE", (0, 0), (-1, -1), 8.5),
-            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1E293B")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("BACKGROUND", (0, 1), (0, 1), colors.HexColor("#EFF6FF")),
-            ("BACKGROUND", (1, 1), (1, 1), colors.HexColor("#DCFCE7")),
-            ("TEXTCOLOR", (1, 1), (1, 1), colors.HexColor("#166534")),
-            ("BACKGROUND", (2, 1), (2, 1), colors.HexColor("#FEF3C7")),
-            ("TEXTCOLOR", (2, 1), (2, 1), colors.HexColor("#92400E")),
-            ("BACKGROUND", (3, 1), (3, 1), colors.HexColor("#FEE2E2")),
-            ("TEXTCOLOR", (3, 1), (3, 1), colors.HexColor("#991B1B")),
-            ("BACKGROUND", (4, 1), (4, 1), colors.HexColor("#F1F5F9")),
-            ("BACKGROUND", (5, 1), (5, 1), colors.HexColor("#DBEAFE")),
-            ("TEXTCOLOR", (5, 1), (5, 1), colors.HexColor("#1E40AF")),
-            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
-            ("TOPPADDING", (0, 0), (-1, -1), 4),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-        ])
-    )
-    story.append(summary_tbl)
-    story.append(Spacer(1, 10))
-
-    col_widths = [42, 62, 68, 48, 86, 46, 68, 48, 86, 46, 55]
+    # Все 4 блока БР-1..БР-4 на одном листе: компактные строки, без f,кГц и Гр.1/Гр.2
+    col_widths = [36, 92, 52, 150, 92, 52, 150, 70]
     headers = [
         "Поз.",
-        "f, кГц",
         "Рез. 1",
         "Cп1, пФ",
         "МСК 1",
-        "Гр.1",
         "Рез. 2",
         "Cп2, пФ",
         "МСК 2",
-        "Гр.2",
         "Статус",
     ]
 
     for br_idx in range(1, 5):
-        if br_idx == 3:
-            story.append(PageBreak())
         story.append(Paragraph(f"Блок БР-{br_idx}", section_style))
-        story.append(Spacer(1, 3))
+        story.append(Spacer(1, 0))
 
         table_rows = [headers]
         row_styles: list[tuple[Any, ...]] = [
             ("FONTNAME", (0, 0), (-1, 0), bold_font),
             ("FONTNAME", (0, 1), (-1, -1), reg_font),
-            ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+            ("FONTSIZE", (0, 0), (-1, -1), 7),
+            ("LEADING", (0, 0), (-1, -1), 8),
             ("ALIGN", (0, 0), (-1, -1), "CENTER"),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
             ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#94A3B8")),
-            ("TOPPADDING", (0, 0), (-1, -1), 2.5),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+            ("TOPPADDING", (0, 0), (-1, -1), 0.7),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0.7),
         ]
 
         br_slots = komplekt.get_br(br_idx)
@@ -441,15 +404,12 @@ def export_komplekt_to_pdf(
 
             row_vals = [
                 pos if exists else f"{pos} (-)",
-                str(slot.get("Freq") or ""),
                 str(b1.get("N") or "") if b1 else "",
                 str(b1.get("Cn") or "") if b1 else "",
                 str(b1.get("MSK") or "") if b1 else "",
-                f"{b1.get('GroupF', '')}/{b1.get('GroupTCH', '')}" if b1 else "",
                 str(b2.get("N") or "") if b2 else "",
                 str(b2.get("Cn") or "") if b2 else "",
                 str(b2.get("MSK") or "") if b2 else "",
-                f"{b2.get('GroupF', '')}/{b2.get('GroupTCH', '')}" if b2 else "",
                 status_text,
             ]
             table_rows.append(row_vals)
@@ -460,39 +420,102 @@ def export_komplekt_to_pdf(
         br_tbl = Table(table_rows, colWidths=col_widths, repeatRows=1)
         br_tbl.setStyle(TableStyle(row_styles))
         story.append(br_tbl)
-        story.append(Spacer(1, 8))
+        story.append(Spacer(1, 3))
 
-    # Сводка списания по МСК
+    # Сводка: один лист, несколько колонок, по строке на каждый резонатор
+    # (No. / номер резонатора / номер МСК, без колонки "Количество")
     msk_map = komplekt.get_msk_list()
     if msk_map:
+        story.append(PageBreak())
         story.append(Paragraph("Сводка задействованных МСК", section_style))
         story.append(Spacer(1, 3))
-        msk_rows = [["No.", "МСК", "Количество, шт.", "Номера резонаторов"]]
-        for idx, info in enumerate(msk_map.values(), start=1):
-            msk_rows.append([
-                str(idx),
-                str(info.get("MSK") or ""),
-                str(int(round(float(info.get("Count") or 0)))),
-                str(info.get("Numbers") or ""),
-            ])
-        msk_tbl = Table(msk_rows, colWidths=[35, 110, 95, 520], repeatRows=1)
-        msk_tbl.setStyle(
+
+        summary_data = [
+            ["Активных позиций", "Укомплектовано (OK)", "Неполная пара (1/2)", "Пустых", "Не исп.", "Всего резонаторов"],
+            [
+                str(stats["total"]),
+                str(stats["ok"]),
+                str(stats["partial"]),
+                str(stats["empty"]),
+                str(stats["unused"]),
+                f"{stats['resonators']} шт.",
+            ],
+        ]
+        summary_tbl = Table(summary_data, colWidths=[125, 145, 145, 95, 95, 130])
+        summary_tbl.setStyle(
             TableStyle([
                 ("FONTNAME", (0, 0), (-1, 0), bold_font),
+                ("FONTNAME", (0, 1), (-1, 1), bold_font),
+                ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1E293B")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("BACKGROUND", (0, 1), (0, 1), colors.HexColor("#EFF6FF")),
+                ("BACKGROUND", (1, 1), (1, 1), colors.HexColor("#DCFCE7")),
+                ("TEXTCOLOR", (1, 1), (1, 1), colors.HexColor("#166534")),
+                ("BACKGROUND", (2, 1), (2, 1), colors.HexColor("#FEF3C7")),
+                ("TEXTCOLOR", (2, 1), (2, 1), colors.HexColor("#92400E")),
+                ("BACKGROUND", (3, 1), (3, 1), colors.HexColor("#FEE2E2")),
+                ("TEXTCOLOR", (3, 1), (3, 1), colors.HexColor("#991B1B")),
+                ("BACKGROUND", (4, 1), (4, 1), colors.HexColor("#F1F5F9")),
+                ("BACKGROUND", (5, 1), (5, 1), colors.HexColor("#DBEAFE")),
+                ("TEXTCOLOR", (5, 1), (5, 1), colors.HexColor("#1E40AF")),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ])
+        )
+        story.append(summary_tbl)
+        story.append(Spacer(1, 10))
+
+        resonators: list[tuple[str, str]] = []
+        for info in msk_map.values():
+            msk_name = str(info.get("MSK") or "")
+            for n_str in str(info.get("Numbers") or "").split(","):
+                n_clean = n_str.strip()
+                if n_clean:
+                    resonators.append((n_clean, msk_name))
+
+        if resonators:
+            n_cols = 3
+            chunk = (len(resonators) + n_cols - 1) // n_cols
+            group_headers = ("No.", "Резонатор", "МСК")
+            head_row: list[str] = []
+            for _ in range(n_cols):
+                head_row.extend(group_headers)
+            grid: list[list[str]] = [head_row]
+            for r_off in range(chunk):
+                row: list[str] = []
+                for c in range(n_cols):
+                    flat_idx = c * chunk + r_off
+                    if flat_idx < len(resonators):
+                        n_str, msk_name = resonators[flat_idx]
+                        row.extend([str(flat_idx + 1), n_str, msk_name])
+                    else:
+                        row.extend(["", "", ""])
+                grid.append(row)
+
+            group_widths = [32, 95, 135]
+            msk_tbl = Table(grid, colWidths=group_widths * n_cols, repeatRows=1)
+            msk_style: list[tuple[Any, ...]] = [
+                ("FONTNAME", (0, 0), (-1, 0), bold_font),
                 ("FONTNAME", (0, 1), (-1, -1), reg_font),
-                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                ("FONTSIZE", (0, 0), (-1, -1), 7.5),
                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#334155")),
                 ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
-                ("ALIGN", (0, 0), (2, -1), "CENTER"),
-                ("ALIGN", (3, 1), (3, -1), "LEFT"),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                 ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
-                ("TOPPADDING", (0, 0), (-1, -1), 3),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-            ])
-        )
-        story.append(msk_tbl)
+                ("TOPPADDING", (0, 0), (-1, -1), 2),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+            ]
+            for c in range(n_cols):
+                msk_col = c * 3 + 2
+                msk_style.append(("ALIGN", (msk_col, 1), (msk_col, -1), "LEFT"))
+            msk_tbl.setStyle(TableStyle(msk_style))
+            story.append(msk_tbl)
 
     doc.build(story)
     if open_after:

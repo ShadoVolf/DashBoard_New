@@ -109,6 +109,99 @@ class TestSpektrKomplektLogic(unittest.TestCase):
             except ImportError:
                 pass
 
+    def test_get_freq_available_counts_aggregates_nominals(self) -> None:
+        with patch(
+            "Spektr_Komplekt.repository.fetch_all",
+            return_value=[
+                {"f": 45000.0, "cnt": 7},
+                {"f": 45500.25, "cnt": 3},
+                {"f": 46000.5, "cnt": None},
+            ],
+        ):
+            counts = self.repo.get_freq_available_counts()
+        self.assertEqual(counts[45000.0], 7)
+        self.assertEqual(counts[45500.25], 3)
+        self.assertEqual(counts[46000.5], 0)
+
+    def test_load_msk_list_uses_ref_table_for_filtered_query(self) -> None:
+        self.repo._msk_ref_populated = True
+        state = {"base_sql": "", "ref_queries": 0}
+        base_rows = [
+            {"MSK": "M1", "MSK_ID": "1", "Nominal": 45000.0, "Count": 5, "Numbers": "", "Measure_ID": "10"},
+            {"MSK": "M2", "MSK_ID": "2", "Nominal": 45000.0, "Count": 3, "Numbers": "", "Measure_ID": "11"},
+        ]
+
+        def fake_fetch_all(_kind, stmt, params=None, conn=None):
+            sql = str(stmt)
+            if "Spektr_Blocks" in sql:
+                return [{"Freq": 45000.0, "Position": "1"}]
+            if "Spektr_MSK_Ref" in sql:
+                state["ref_queries"] += 1
+                return [{"MSK": "M2"}, {"MSK": "M1"}]
+            state["base_sql"] = sql
+            return base_rows
+
+        with patch("Spektr_Komplekt.repository.fetch_all", side_effect=fake_fetch_all), patch.object(
+            SpektrRepository, "_get_blocks_pos", return_value={}
+        ):
+            res = self.repo.load_msk_list(filter_type="1", freq=None, show_blank=False)
+
+        self.assertEqual(state["ref_queries"], 1)
+        self.assertNotIn("ROUND", state["base_sql"].upper())
+        self.assertIn('"MSK" IN', state["base_sql"].upper())
+        self.assertEqual(res["counts"]["MSK"], 2)
+        self.assertEqual([item["msk"] for item in res["items"]], ["M1", "M2"])
+        self.assertIsInstance(res["elapsed_ms"], int)
+
+    def test_load_msk_list_falls_back_without_ref(self) -> None:
+        state = {"base_sql": ""}
+
+        def fake_fetch_all(_kind, stmt, params=None, conn=None):
+            sql = str(stmt)
+            if "Spektr_Blocks" in sql:
+                return [{"Freq": 45000.0, "Position": "1"}]
+            state["base_sql"] = sql
+            return [
+                {"MSK": "M1", "MSK_ID": "1", "Nominal": 45000.0, "Count": 5, "Numbers": "", "Measure_ID": "10"}
+            ]
+
+        with patch("Spektr_Komplekt.repository.fetch_all", side_effect=fake_fetch_all), patch.object(
+            SpektrRepository, "_get_blocks_pos", return_value={}
+        ):
+            res = self.repo.load_msk_list(filter_type="1", freq=None, show_blank=False)
+
+        self.assertIn("ROUND", state["base_sql"].upper())
+        self.assertEqual(res["counts"]["MSK"], 1)
+
+    def test_refresh_msk_ref_rebuilds_via_server_side_sql(self) -> None:
+        executed: list[str] = []
+        with patch(
+            "Spektr_Komplekt.repository.execute_stmt",
+            side_effect=lambda _kind, stmt, params=None, conn=None: executed.append(str(stmt)) or 0,
+        ), patch("Spektr_Komplekt.repository.mysql_tx") as mock_tx:
+            mock_conn = mock_tx.return_value.__enter__.return_value
+            mock_conn.execute.side_effect = lambda stmt, *a, **k: executed.append(str(stmt))
+            self.repo.refresh_msk_ref()
+
+        self.assertTrue(self.repo._msk_ref_populated)
+        joined = "\n".join(executed)
+        self.assertIn("CREATE TABLE IF NOT EXISTS Spektr_MSK_Ref", joined)
+        self.assertIn("DELETE FROM Spektr_MSK_Ref", joined)
+        self.assertIn("INSERT INTO Spektr_MSK_Ref", joined)
+        self.assertIn("ROUND(Nominal", joined)
+
+    def test_schedule_msk_ref_refresh_single_flight(self) -> None:
+        self.repo._msk_ref_lock.acquire()
+        try:
+            with patch("Spektr_Komplekt.repository.threading.Thread") as mock_thread:
+                self.repo.schedule_msk_ref_refresh()
+                mock_thread.assert_not_called()
+        finally:
+            self.repo._msk_ref_lock.release()
+        with patch("Spektr_Komplekt.repository.threading.Thread") as mock_thread:
+            self.repo.schedule_msk_ref_refresh()
+            mock_thread.assert_called_once()
+
     def test_archive_query_avoids_date_format_bind_bug(self) -> None:
         rq = SpektrRQService()
         rq._tracking_tables_ready = True
