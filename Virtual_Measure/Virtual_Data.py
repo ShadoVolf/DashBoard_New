@@ -297,7 +297,6 @@ def get_machines_for_type(type_name: str) -> pd.DataFrame:
 def build_machine_info(row) -> dict:
     return {
         'MachineType':       _machines_type_to_psidata(row.get('Type')),
-
         'Machine_Serial':    _safe_str(row.get('Serial_N')),
         'Machine_Call_Date': _safe_str(row.get('Call_Date')),
         'Machine_ID':        _safe_str(row.get('ID')),
