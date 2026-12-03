@@ -20,6 +20,10 @@
       статистический выброс;
     * создаётся новая запись в psi_measure_id;
     * все psidata-строки помечаются Virtual_Data = 1;
+    * Status пишется как 'Годен'/'Брак', Version — из текущей
+      программы (Update.py), Date/Time/DateR — текущие дата/время,
+      MakeDate — по дате маркировки (как в Protocol_Manager);
+      если резонатора в маркировке нет, MakeDate не заполняется;
     * psidatatemp сохраняется без этого флага;
     * пишется запись в журнал virtual_measure_log; если были
       коррекции — они сохраняются в колонке Corrections.
@@ -34,9 +38,15 @@ import pandas as pd
 from sqlalchemy import create_engine, text
 
 from Archive_View.Archive_Data import load_spc_map_for_archive, load_specification
-from Options import get_connection_string
+from Options import (get_connection_string, get_current_date,
+                     get_current_datetime, get_current_time)
 
 import traceback
+
+try:
+    from Update import version_ as PROGRAM_VERSION
+except Exception:
+    PROGRAM_VERSION = None
 
 try:
     from Authorization.Login import LoginUser
@@ -243,7 +253,10 @@ def get_machine_types() -> list:
             "SELECT DISTINCT `Type` FROM machines "
             "WHERE `Function`='Measure' AND `Type` IS NOT NULL "
             "ORDER BY `Type`", _engine())
-        return df['Type'].dropna().astype(str).tolist()
+        types = df['Type'].dropna().astype(str).tolist()
+        # Возвращаем имена в нотации psidata (W2200), как они хранятся
+        # в psidata и отображаются пользователю.
+        return [_machines_type_to_psidata(t) for t in types]
     except Exception as e:
         print(f"[Virtual] machine types error: {e}")
         return []
@@ -253,6 +266,15 @@ _PSIDATA_TO_MACHINES = {
     'W2200':   'Saunders',
     'CNA-300': 'Transat',
 }
+
+# Обратная карта: имя в таблице machines -> имя в нотации psidata.
+_MACHINES_TO_PSIDATA = {v: k for k, v in _PSIDATA_TO_MACHINES.items()}
+
+
+def _machines_type_to_psidata(type_name) -> str:
+    """Имя типа установки в нотации psidata (Saunders -> W2200)."""
+    s = _safe_str(type_name)
+    return _MACHINES_TO_PSIDATA.get(s, s)
 
 
 def get_machines_for_type(type_name: str) -> pd.DataFrame:
@@ -274,13 +296,31 @@ def get_machines_for_type(type_name: str) -> pd.DataFrame:
 
 def build_machine_info(row) -> dict:
     return {
-        'MachineType':       _safe_str(row.get('Type')),
+        'MachineType':       _machines_type_to_psidata(row.get('Type')),
+
         'Machine_Serial':    _safe_str(row.get('Serial_N')),
         'Machine_Call_Date': _safe_str(row.get('Call_Date')),
         'Machine_ID':        _safe_str(row.get('ID')),
         'M_Type':            int(_safe_float(row.get('M_Type')) or 0),
         'PoverKa':           1 if _safe_float(row.get('PoverKa')) else 0,
     }
+
+
+def get_marker_date_for_number(number):
+    """Дата изготовления по маркировке (как в Protocol_Manager).
+
+    Возвращает 'ММ.ГГГГ' (или 'ДД.ММ.ГГГГ' из msk_rk) либо None,
+    если резонатора в маркировке нет.
+    """
+    if number is None or str(number).strip() == '':
+        return None
+    try:
+        from Protocol_Manager.Protocol_MarkerDates import (
+            find_marker_date_for_number)
+        return find_marker_date_for_number(number)
+    except Exception as e:
+        print(f"[Virtual] marker date error for '{number}': {e}")
+        return None
 
 
 # ============================================================================
@@ -966,6 +1006,24 @@ def generate_virtual_data(
         new_psidata['Operator']     = operator
         new_psidata['Virtual_Data'] = 1
 
+        # ---- Дата/время/версия текущего замера ----
+        # Version берём из текущей программы (Update.py),
+        # Date/Time/DateR — текущие дата и время.
+        if 'Date' in new_psidata:
+            new_psidata['Date'] = get_current_date()
+        if 'Time' in new_psidata:
+            new_psidata['Time'] = get_current_time()
+        if 'DateR' in new_psidata:
+            new_psidata['DateR'] = get_current_datetime()
+        if 'Version' in new_psidata and PROGRAM_VERSION:
+            new_psidata['Version'] = PROGRAM_VERSION
+
+        # ---- MakeDate по дате маркировки (как в Protocol_Manager) ----
+        # Если резонатора в маркировке нет — MakeDate не добавляем.
+        marker_date = get_marker_date_for_number(n)
+        if marker_date and 'MakeDate' in new_psidata:
+            new_psidata['MakeDate'] = marker_date
+
         if machine_info:
             for key in ('MachineType', 'Machine_Serial',
                         'Machine_Call_Date', 'Machine_ID',
@@ -1113,7 +1171,7 @@ def generate_virtual_data(
         per_field   = _compute_per_field_status_df(df_check, param_ranges)
 
         for i, ok in enumerate(ok_series.tolist()):
-            psidata_rows[i]['Status']  = 1 if ok else 0
+            psidata_rows[i]['Status']  = 'Годен' if ok else 'Брак'
             psidata_rows[i]['Status2'] = 'Good' if ok else 'Bad'
 
         for i in range(len(psidata_rows)):
@@ -1248,6 +1306,15 @@ def save_virtual_measure(measure_id, psidata_rows, temp_rows,
 
     eng = _engine()
     n_psi, n_temp = 0, 0
+
+    # Гарантируем наличие колонки MakeDate в psidata
+    # (как в Protocol_Manager).
+    try:
+        from Protocol_Manager.Protocol_MarkerDates import (
+            _ensure_makedate_column)
+        _ensure_makedate_column(eng)
+    except Exception as e:
+        print(f"[Virtual] ensure MakeDate column: {e}")
 
     _tick(10, 'Подготовка структуры psidata...')
     try:
