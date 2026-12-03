@@ -1,8 +1,10 @@
 """Слой БД модуля «Автообработка протоколов».
 
 Таблицы (создаются автоматически при первом запуске):
-  * auto_protocol_jobs — общий журнал заданий (все операторы);
-  * auto_protocol_log  — полный лог работы режима от всех операторов.
+  * auto_protocol_jobs         — общий журнал заданий (все операторы);
+  * auto_protocol_log          — полный лог работы режима от всех операторов;
+  * auto_protocol_circle_types — справочник типов кругов (круг, количество
+                                 позиций, позиция под нагрузочную ёмкость).
 
 Подключение — через Options.get_connection_string() (как во всём проекте).
 Все запросы выполняются с bind-параметрами (защита от SQL-инъекций).
@@ -18,12 +20,39 @@ from Options import get_connection_string
 _INIT_LOCK = threading.Lock()
 _initialized = False
 
+# Ключ справочника кругов отличается от Machine_Type для части установок:
+# Saunders -> W2200, Transat -> TTS100. Для ТЧХ2200/KH7700 совпадают.
+MACHINE_TYPE_ALIASES = {
+    'Saunders': 'W2200',
+    'Transat': 'TTS100',
+}
+
+# Стартовое наполнение справочника кругов (можно править в БД):
+# круги установок ТЧХ2200/KH7700/W2200 одинаковые, для TTS-100 — свои.
+_DEFAULT_CIRCLES = (
+    # (Machine_Type, Circle_Name, Positions_Count, Load_Cap_Position)
+    ('ТЧХ2200', 'A', 24, None),
+    ('ТЧХ2200', 'B', 24, None),
+    ('ТЧХ2200', 'C', 24, None),
+    ('ТЧХ2200', 'D', 24, None),
+    ('KH7700', 'A', 24, None),
+    ('KH7700', 'B', 24, None),
+    ('KH7700', 'C', 24, None),
+    ('KH7700', 'D', 24, None),
+    ('W2200', 'A', 24, None),
+    ('W2200', 'B', 24, None),
+    ('W2200', 'C', 24, None),
+    ('W2200', 'D', 24, None),
+    ('TTS100', 'L', 12, None),
+    ('TTS100', 'U', 12, None),
+)
+
 
 # ---------------------------------------------------------------------------
 # Инициализация таблиц
 # ---------------------------------------------------------------------------
 def init_db():
-    """Создаёт таблицы журнала заданий и лога, если их ещё нет."""
+    """Создаёт таблицы журнала заданий, лога и справочника кругов."""
     global _initialized
     if _initialized:
         return
@@ -71,12 +100,55 @@ def init_db():
                 KEY `apl_ts` (`Ts`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3
             """,
+            # ------------------- справочник кругов -------------------
+            """
+            CREATE TABLE IF NOT EXISTS `auto_protocol_circle_types` (
+                `ID` INT NOT NULL AUTO_INCREMENT,
+                `Machine_Type` VARCHAR(64) NULL,
+                `Circle_Name` VARCHAR(16) NULL,
+                `Positions_Count` INT NULL,
+                `Load_Cap_Position` INT NULL,
+                PRIMARY KEY (`ID`),
+                KEY `apct_type` (`Machine_Type`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3
+            """,
         ]
         with engine.begin() as conn:
             for stmt in stmts:
                 conn.execute(text(stmt))
+            # миграция журнала заданий: новые колонки для существующих БД
+            for col_def in (
+                "`Circle_Name` VARCHAR(16) NULL",
+                "`Hide_Load_Cap` TINYINT(1) NULL",
+                "`Start_Pos` VARCHAR(16) NULL",
+                "`End_Pos` VARCHAR(16) NULL",
+                "`Control_Slots` VARCHAR(64) NULL",
+            ):
+                try:
+                    conn.execute(text(
+                        "ALTER TABLE `auto_protocol_jobs` ADD COLUMN "
+                        + col_def))
+                except Exception:
+                    pass  # колонка уже есть
+            _seed_circle_types(conn)
         engine.dispose()
         _initialized = True
+
+
+def _seed_circle_types(conn):
+    """Наполняет справочник кругов при первом запуске (если он пуст)."""
+    res = conn.execute(
+        text("SELECT COUNT(*) FROM `auto_protocol_circle_types`"))
+    cnt = int(res.scalar() or 0)
+    if cnt:
+        return
+    for machine_type, circle, count, cap in _DEFAULT_CIRCLES:
+        conn.execute(
+            text("INSERT INTO `auto_protocol_circle_types` "
+                 "(Machine_Type, Circle_Name, Positions_Count, "
+                 "Load_Cap_Position) VALUES (:mt, :cn, :pc, :cap)"),
+            {'mt': machine_type, 'cn': circle, 'pc': int(count),
+             'cap': cap})
 
 
 # ---------------------------------------------------------------------------
@@ -118,10 +190,83 @@ def list_log(limit=500, job_id=None, operator=None):
 
 
 # ---------------------------------------------------------------------------
+# Справочник кругов (auto_protocol_circle_types)
+# ---------------------------------------------------------------------------
+def _circle_key(machine_type):
+    """Приводит Machine_Type установки к ключу справочника кругов."""
+    return MACHINE_TYPE_ALIASES.get(machine_type, machine_type)
+
+
+def list_circle_types(machine_type):
+    """Список кругов для типа установки (DataFrame)."""
+    init_db()
+    engine = create_engine(str(get_connection_string()))
+    df = pd.read_sql_query(
+        text("SELECT `Circle_Name`, `Positions_Count`, `Load_Cap_Position` "
+             "FROM `auto_protocol_circle_types` WHERE `Machine_Type` = :mt "
+             "ORDER BY `Circle_Name`"),
+        engine, params={'mt': _circle_key(machine_type)})
+    engine.dispose()
+    return df
+
+
+def get_circle(machine_type, circle_name):
+    """Данные одного круга (dict) или None."""
+    init_db()
+    engine = create_engine(str(get_connection_string()))
+    df = pd.read_sql_query(
+        text("SELECT `Circle_Name`, `Positions_Count`, `Load_Cap_Position` "
+             "FROM `auto_protocol_circle_types` WHERE `Machine_Type` = :mt "
+             "AND UPPER(`Circle_Name`) = UPPER(:cn)"),
+        engine, params={'mt': _circle_key(machine_type),
+                        'cn': str(circle_name)})
+    engine.dispose()
+    if df.empty:
+        return None
+    return df.iloc[0].to_dict()
+
+
+def circle_exists(machine_type, circle_name):
+    """Проверяет наличие круга в справочнике для типа установки."""
+    return get_circle(machine_type, circle_name) is not None
+
+
+def position_label(machine_type, circle_name, number):
+    """Формирует метку позиции круга в формате установки.
+
+    Для W2200 (Saunders) позиции трёхзначные: A001...A024,
+    для остальных установок: A1...A24 / L1...L12 / U1...U12.
+    """
+    circle = str(circle_name).upper()
+    if _circle_key(machine_type) == 'W2200':
+        return f"{circle}{int(number):03d}"
+    return f"{circle}{int(number)}"
+
+
+# ---------------------------------------------------------------------------
+# Спецификации (выбор через фильтр, как в SpecEditor)
+# ---------------------------------------------------------------------------
+def list_specifications(name_filter=None, limit=200):
+    """Список имён спецификаций с фильтром по подстроке имени."""
+    engine = create_engine(str(get_connection_string()))
+    sql = "SELECT `Name` FROM `specification`"
+    params = {'lim': int(limit)}
+    if name_filter:
+        sql += " WHERE `Name` LIKE :flt"
+        params['flt'] = f"%{name_filter}%"
+    sql += " ORDER BY `Name` LIMIT :lim"
+    df = pd.read_sql_query(text(sql), engine, params=params)
+    engine.dispose()
+    return df['Name'].tolist()
+
+
+# ---------------------------------------------------------------------------
 # Задания: создание / чтение / изменение статуса
 # ---------------------------------------------------------------------------
 def create_job(operator, machine_name, machine_ip, file_name, spc_name=None,
-               numbers_str=None, output_mode='file', psi_type='ПСИ'):
+               numbers_str=None, output_mode='file', psi_type='ПСИ',
+               circle_name=None, hide_load_cap=None, start_pos=None,
+               end_pos=None, control_slots=None):
     """Создаёт задание в статусе waiting, возвращает его ID."""
     init_db()
     engine = create_engine(str(get_connection_string()))
@@ -129,19 +274,22 @@ def create_job(operator, machine_name, machine_ip, file_name, spc_name=None,
         res = conn.execute(
             text("INSERT INTO auto_protocol_jobs (Created_At, Operator, "
                  "Machine_Name, Machine_IP, File_Name, Spc_Name, Numbers_Str, "
-                 "Output_Mode, Psi_Type, Status) "
+                 "Output_Mode, Psi_Type, Circle_Name, Hide_Load_Cap, "
+                 "Start_Pos, End_Pos, Control_Slots, Status) "
                  "VALUES (:ts, :op, :mname, :mip, :fname, :spc, :nums, "
-                 ":outm, :ptype, :st)"),
+                 ":outm, :ptype, :circle, :cap, :spos, :epos, :cslots, :st)"),
             {'ts': datetime.now(), 'op': operator, 'mname': machine_name,
              'mip': machine_ip, 'fname': file_name, 'spc': spc_name,
              'nums': numbers_str, 'outm': output_mode, 'ptype': psi_type,
-             'st': 'waiting'})
+             'circle': circle_name, 'cap': hide_load_cap, 'spos': start_pos,
+             'epos': end_pos, 'cslots': control_slots, 'st': 'waiting'})
         job_id = res.lastrowid
     engine.dispose()
     log_message(f"Создано задание №{job_id}: установка '{machine_name}', "
                 f"файл '{file_name}', спецификация='{spc_name or 'авто'}', "
-                f"номера='{numbers_str or 'авто'}', вывод={output_mode}, "
-                f"тип={psi_type}", job_id, operator)
+                f"номера='{numbers_str or 'авто'}', круг='{circle_name or ''}',"
+                f" контрольные слоты='{control_slots or ''}', "
+                f"вывод={output_mode}, тип={psi_type}", job_id, operator)
     return job_id
 
 
@@ -152,7 +300,8 @@ def list_jobs(statuses=None, limit=200):
     sql = ("SELECT ID, Created_At, Operator, Machine_Name, Machine_IP, "
            "File_Name, Spc_Name, Numbers_Str, Output_Mode, Psi_Type, Status, "
            "File_ID, Measure_ID, Protocol_File, Error_Text, Started_At, "
-           "Finished_At FROM auto_protocol_jobs")
+           "Finished_At, Circle_Name, Hide_Load_Cap, Start_Pos, End_Pos, "
+           "Control_Slots FROM auto_protocol_jobs")
     params = {'lim': int(limit)}
     if statuses:
         placeholders = []
@@ -307,6 +456,18 @@ def get_machine_ip(machine_name):
     if df.empty:
         return None
     return str(df['IP'].iloc[0])
+
+
+def get_machine_type(machine_name):
+    """Возвращает тип установки (machines.Type) по её имени."""
+    engine = create_engine(str(get_connection_string()))
+    df = pd.read_sql_query(
+        text("SELECT `Type` FROM `machines` WHERE `Name` = :mname"),
+        engine, params={'mname': machine_name})
+    engine.dispose()
+    if df.empty:
+        return None
+    return str(df['Type'].iloc[0])
 
 
 def spc_exists(spc_name):

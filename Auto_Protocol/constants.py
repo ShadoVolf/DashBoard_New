@@ -7,8 +7,12 @@ MAIN_WINDOW_TAG = 'auto_protocol_window'
 NEW_JOB_GROUP_TAG = 'ap_new_job_group'
 MACHINE_COMBO_TAG = 'ap_machine_select'
 FILE_NAME_TAG = 'ap_file_name_input'
-SPC_NAME_TAG = 'ap_spc_name_input'
+SPC_FILTER_TAG = 'ap_spc_filter_input'
+SPC_COMBO_TAG = 'ap_spc_combo_select'
+SPC_REFRESH_BUTTON_TAG = 'ap_spc_refresh_button'
 NUMBERS_TAG = 'ap_numbers_input'
+NUMBERS_BUTTON_TAG = 'ap_numbers_button'
+CONTROL_SLOTS_TAG = 'ap_control_slots_input'
 OUTPUT_COMBO_TAG = 'ap_output_mode_select'
 PSI_TYPE_COMBO_TAG = 'ap_psi_type_select'
 CREATE_JOB_BUTTON_TAG = 'ap_create_job_button'
@@ -21,6 +25,24 @@ DONE_CONTAINER_TAG = 'ap_done_container'
 LOG_TABLE_TAG = 'ap_log_table'
 LOG_CONTAINER_TAG = 'ap_log_container'
 LOG_FILTER_TAG = 'ap_log_filter_input'
+
+# --- отдельная форма задания номеров (круги/позиции) ---
+NUMBERS_WINDOW_TAG = 'ap_numbers_window'
+NUM_CIRCLE_COMBO_TAG = 'ap_num_circle_select'
+NUM_CAP_CHECK_TAG = 'ap_num_hide_cap_check'
+NUM_START_COMBO_TAG = 'ap_num_start_select'
+NUM_END_COMBO_TAG = 'ap_num_end_select'
+NUM_FIRST_INPUT_TAG = 'ap_num_first_input'
+NUM_FILL_BUTTON_TAG = 'ap_num_fill_button'
+NUM_CLEAR_BUTTON_TAG = 'ap_num_clear_button'
+NUM_SAVE_BUTTON_TAG = 'ap_num_save_button'
+NUM_TABLE_TAG = 'ap_num_table'
+NUM_CONTAINER_TAG = 'ap_num_container'
+NUM_STATUS_TAG = 'ap_num_status'
+NUM_INFO_TEXT_TAG = 'ap_num_info_text'
+
+# Значение пустого выбора спецификации в combo (означает авто-подбор)
+SPC_AUTO_ITEM = 'Авто-подбор'
 
 # --------------------------------------------------------------------------
 # Статусы заданий (значения колонки Status в auto_protocol_jobs)
@@ -60,9 +82,13 @@ OUTPUT_MODES_UI = {
 # Прочее
 # --------------------------------------------------------------------------
 POLL_INTERVAL_SEC = 30      # период опроса БД на появление файлов, сек
-PROGRAM_TYPE = 'AutoProtocol ver 1.0'   # метка модуля для записей в логе
+PROGRAM_TYPE = 'AutoProtocol ver 1.1'   # метка модуля для записей в логе
 MAX_LOG_ROWS = 500          # сколько строк журнала показывать в UI
 MAX_JOB_ROWS = 200          # сколько заданий показывать в каждой вкладке
+MAX_SPC_ITEMS = 200         # максимум спецификаций в списке фильтра
+
+# Метка контрольного образца (как в Temperature_Measure: МСК == 'K.O.')
+CONTROL_MSK = 'K.O.'
 
 # Колонки таблицы результатов, передаваемые в prepare_print_func
 # (порядок соответствует распаковке кортежа в Measure_windows)
