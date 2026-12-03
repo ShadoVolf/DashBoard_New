@@ -16,6 +16,8 @@ import pandas as pd
 
 from .constants import MAD_K, OUTLIER_MARKER, OUTLIER_PARAMS
 
+from . import learning as toc_learning
+
 ProgressCb = Optional[Callable[[float, str], None]]
 
 _ABS_FLOOR = {
@@ -195,28 +197,130 @@ def _cross_is_bad(
         return False
     med, _, thr = _mad_threshold(peer_vals)
     floor = _ABS_FLOOR.get(param, 1.0)
+    fv = float(v)
+
+    # Esli est' "nizkij" klaster (bez skachka) - vse chto vyshe nego sil'no = bad.
+    # Tipichnyj skachok R: odin-dva zamera s pikom, ostal'nye gladkie.
+    lo = float(np.min(peer_vals))
+    hi = float(np.max(peer_vals))
+    spread = hi - lo
+    if spread > max(floor, abs(med) * 0.02 + floor * 0.5):
+        # nizhnyaya polovina (bez pika)
+        lower = [x for x in peer_vals if x <= med]
+        ref = float(np.median(lower)) if lower else lo
+        # dopusk ot "chistogo" urovnya
+        tol = max(floor * 0.5, abs(ref) * 0.02 + floor * 0.15)
+        if fv > ref + tol:
+            return True
+
     if thr is None:
-        others = [x for x in peer_vals if abs(x - float(v)) > 1e-15]
+        others = [x for x in peer_vals if abs(x - fv) > 1e-15]
         if not others:
             return False
         omed = float(np.median(others))
         rel = abs(omed) * 0.03 + floor
-        return abs(float(v) - omed) > rel
-    thr_use = max(thr, floor)
-    if abs(float(v) - med) > thr_use:
+        return abs(fv - omed) > rel
+    thr_use = max(thr, floor * 0.75)
+    if abs(fv - med) > thr_use:
         return True
-    others = [x for x in peer_vals if abs(x - float(v)) > 1e-15]
+    others = [x for x in peer_vals if abs(x - fv) > 1e-15]
     if others:
         omed = float(np.median(others))
-        if abs(float(v) - omed) > thr_use:
+        if abs(fv - omed) > thr_use:
             return True
     return False
+
+
+def _consensus_value(
+    peers: List[Optional[float]],
+    base_v: Optional[float],
+    param: str,
+    within_bad_flags: Optional[List[bool]] = None,
+    mid_order: Optional[List[int]] = None,
+    aligned_at_i: Optional[Dict[int, Optional[float]]] = None,
+    within_bad_at_i: Optional[Dict[int, bool]] = None,
+    nn_at_i: Optional[Dict[int, float]] = None,
+) -> Tuple[Optional[float], str, List[float]]:
+    """Consensus v tochke temperatury.
+
+    Esli hot' na odnom zamere net skachka (tochka "good") - berem medianu
+    "chistogo" klastera i NE ostavlyaem base, esli base vyshe/vne klastera.
+    """
+    floor = _ABS_FLOOR.get(param, 1.0)
+
+    # sobiraem good po mid
+    good: List[float] = []
+    all_finite: List[float] = []
+    if aligned_at_i is not None:
+        for mid, v in aligned_at_i.items():
+            if v is None or v == OUTLIER_MARKER or not np.isfinite(float(v)):
+                continue
+            fv = float(v)
+            all_finite.append(fv)
+            local = bool((within_bad_at_i or {}).get(mid, False))
+            peers_list = list(aligned_at_i.values())
+            cross = _cross_is_bad(fv, peers_list, param)
+            nn = float((nn_at_i or {}).get(mid, 0.0)) >= 0.5
+            if not local and not cross and not nn:
+                good.append(fv)
+    else:
+        for v in peers:
+            if v is None or v == OUTLIER_MARKER or not np.isfinite(float(v)):
+                continue
+            all_finite.append(float(v))
+        good = list(all_finite)
+
+    if not good and not all_finite:
+        if base_v is not None and np.isfinite(float(base_v)):
+            return float(base_v), "base_only", []
+        return None, "missing", []
+
+    pool = good if good else all_finite
+    arr = np.asarray(pool, dtype=float)
+    med = float(np.median(arr))
+    lo = float(np.min(arr))
+    hi = float(np.max(arr))
+
+    # "chistyj" klaster: nizhnyaya chast' pri nalichii skachka vverh
+    if hi - lo > max(floor, abs(med) * 0.02 + floor * 0.5):
+        lower = arr[arr <= med]
+        ref = float(np.median(lower)) if lower.size else lo
+        tol = max(floor * 0.5, abs(ref) * 0.02 + floor * 0.15)
+        clean = arr[arr <= ref + tol]
+        if clean.size == 0:
+            clean = lower if lower.size else arr
+        new_v = float(np.median(clean))
+        method = "clean_cluster"
+    else:
+        new_v = med
+        method = "cross_consensus"
+        clean = arr
+
+    # base_keep TOL'KO esli base vnutri chistogo klastera
+    if (
+        base_v is not None
+        and base_v != OUTLIER_MARKER
+        and np.isfinite(float(base_v))
+    ):
+        bv = float(base_v)
+        c_lo = float(np.min(clean))
+        c_hi = float(np.max(clean))
+        # dopusk - uzkij: base ne dolzhen torchat' nad chistymi
+        if c_lo - floor * 0.1 <= bv <= c_hi + floor * 0.05:
+            if abs(bv - new_v) <= max(floor * 0.15, abs(new_v) * 0.01):
+                return bv, "base_keep", list(map(float, clean))
+        # base vyshe chistogo klastera = skachok, ubiraem
+        if bv > c_hi + max(floor * 0.1, abs(c_hi) * 0.01):
+            return new_v, "spike_removed", list(map(float, clean))
+
+    return new_v, method, list(map(float, clean))
 
 
 def _align_grid(
     series_by_mid: Dict[int, pd.DataFrame],
     param: str,
     temp_tol: float = 0.51,
+    extra_bad: Optional[Dict[int, set]] = None,
 ) -> Tuple[List[float], Dict[int, List[Optional[float]]], Dict[int, List[bool]]]:
     all_t: List[float] = []
     for df in series_by_mid.values():
@@ -268,8 +372,14 @@ def _align_grid(
                     best_i = idx
             if best_i is not None and best_d <= temp_tol:
                 used.add(best_i)
-                vals.append(best)
-                wflags.append(bool(wbad[best_i]))
+                # tocki "sboya stenda" udalayutsya so vseh krivyh zamera
+                eb = (extra_bad or {}).get(mid) or set()
+                if eb and round(float(temps[best_i]), 2) in eb:
+                    vals.append(None)
+                    wflags.append(True)
+                else:
+                    vals.append(best)
+                    wflags.append(bool(wbad[best_i]))
             else:
                 vals.append(None)
                 wflags.append(True)
@@ -358,6 +468,7 @@ def build_corrected_curve_for_number(
     prefer_mid: Optional[int] = None,
     degree: int = 2,
     nn_options: Optional[Dict[str, bool]] = None,
+    extra_bad: Optional[Dict[str, Dict[int, set]]] = None,
 ) -> Tuple[pd.DataFrame, List[Dict[str, Any]], int]:
     mids = [int(m) for m in selected_mids]
     series_by_mid: Dict[int, pd.DataFrame] = {}
@@ -372,7 +483,10 @@ def build_corrected_curve_for_number(
     aligned_all: Dict[str, Any] = {}
 
     for param in params:
-        grid, aligned, within_bad = _align_grid(series_by_mid, param)
+        eb_mid = (extra_bad or {}).get(param, {})
+        grid, aligned, within_bad = _align_grid(
+            series_by_mid, param, extra_bad=eb_mid or None
+        )
         nn_scores = _nn_outlier_scores(grid, aligned, nn_options, param=param)
         aligned_all[param] = (grid, aligned, within_bad, nn_scores)
         for mid in series_by_mid:
@@ -384,11 +498,16 @@ def build_corrected_curve_for_number(
                 if local or cross or nn or v is None:
                     bad_counts[mid] = bad_counts.get(mid, 0) + 1
 
-    ordered = sorted(
-        series_by_mid.keys(),
-        key=lambda m: (bad_counts.get(m, 10**9), 0 if m == prefer_mid else 1, m),
-    )
-    base_mid = ordered[0]
+    # Если пользователь явно указал основной замер и по нему есть данные — берём его.
+    # Иначе: меньше «плохих» точек, при равенстве — prefer_mid, затем меньший MID.
+    if prefer_mid is not None and int(prefer_mid) in series_by_mid:
+        base_mid = int(prefer_mid)
+    else:
+        ordered = sorted(
+            series_by_mid.keys(),
+            key=lambda m: (bad_counts.get(m, 10**9), 0 if m == prefer_mid else 1, m),
+        )
+        base_mid = ordered[0]
 
     all_grid: List[float] = []
     for param in params:
@@ -406,12 +525,151 @@ def build_corrected_curve_for_number(
         rows.append({"Temp": t, "N": str(number).upper(), "Measure_ID": base_mid})
     out_df = pd.DataFrame(rows)
     base_src = series_by_mid[base_mid]
+
+    # Kolonki, kotorye VSEGDA berutsya s base bez izmenenij (kak est').
+    # File pri sohranenii perepisyvaetsya na novoe imya v save_corrected_measure.
+    _BASE_PASSTHROUGH = {
+        "pos", "status", "fn",
+        "variant_1", "variant_2", "variant_3",
+        "spurr", "spur", "rc_rb", "f_int", "file",
+        # chasto vstrechayushchiesya varianty registra/napisaniya
+        "rc_rb", "rс_rb", "spur_r",
+    }
+
+    def _is_passthrough(col: str) -> bool:
+        cl = str(col).strip().lower().replace("-", "_")
+        if cl in _BASE_PASSTHROUGH:
+            return True
+        # RC_Rb / Rc_Rb / rc-rb
+        if cl.replace("_", "") in ("rcrb", "spurr"):
+            return True
+        return False
+
     extra_cols = [
         c for c in base_src.columns
         if c not in ("Temp", "N", "Measure_ID") and c not in params
     ]
     for c in extra_cols:
         out_df[c] = np.nan
+
+    # Index strok base po Temp (tochnoe + blizhajshee)
+    base_by_t: Dict[float, Any] = {}
+    base_temps_list: List[Tuple[float, Any]] = []
+    if "Temp" in base_src.columns:
+        for _, row in base_src.iterrows():
+            try:
+                tv = round(float(row["Temp"]), 4)
+            except (TypeError, ValueError):
+                continue
+            base_by_t[tv] = row
+            base_temps_list.append((tv, row))
+
+    def _base_row_at(t: float):
+        key = round(float(t), 4)
+        if key in base_by_t:
+            return base_by_t[key]
+        if not base_temps_list:
+            return None
+        best = min(base_temps_list, key=lambda x: abs(x[0] - key))
+        if abs(best[0] - key) <= 0.51:
+            return best[1]
+        return None
+
+    # 1) passthrough-kolonki: STROGO s base, bez float/spec
+    for i, t in enumerate(out_grid):
+        brow = _base_row_at(t)
+        if brow is None:
+            continue
+        for c in extra_cols:
+            if not _is_passthrough(c):
+                continue
+            if c not in brow.index:
+                continue
+            val = brow.get(c)
+            try:
+                if val is None or (isinstance(val, float) and not np.isfinite(val)):
+                    continue
+                if pd.isna(val):
+                    continue
+            except (TypeError, ValueError):
+                pass
+            out_df.at[i, c] = val
+
+    # 2) Ostal'nye extra (Q, C0, Cq, L, ...): spec -> base -> drugoj
+    other_cols = [c for c in extra_cols if not _is_passthrough(c)]
+    if other_cols and out_grid:
+        from .data import value_in_spec
+
+        limits_map = getattr(
+            build_corrected_curve_for_number, "_spec_limits", None
+        ) or {}
+        rows_by_mid_t: Dict[int, Dict[float, Any]] = {}
+        for mid, src in series_by_mid.items():
+            if "Temp" not in src.columns:
+                continue
+            bucket: Dict[float, Any] = {}
+            for _, row in src.iterrows():
+                try:
+                    bucket[round(float(row["Temp"]), 4)] = row
+                except (TypeError, ValueError):
+                    continue
+            rows_by_mid_t[mid] = bucket
+
+        for i, t in enumerate(out_grid):
+            key = round(float(t), 4)
+            for c in other_cols:
+                val = None
+                lim = limits_map.get(c) or limits_map.get(str(c).upper())
+                if lim:
+                    for mid, bucket in rows_by_mid_t.items():
+                        row = bucket.get(key)
+                        if row is None or c not in row.index:
+                            continue
+                        try:
+                            v = float(row[c])
+                        except (TypeError, ValueError):
+                            continue
+                        if (
+                            np.isfinite(v)
+                            and v != OUTLIER_MARKER
+                            and value_in_spec(v, lim)
+                        ):
+                            val = v
+                            break
+                if val is None:
+                    row = rows_by_mid_t.get(base_mid, {}).get(key)
+                    if row is not None and c in row.index:
+                        raw = row.get(c)
+                        try:
+                            v = float(raw)
+                            if np.isfinite(v) and v != OUTLIER_MARKER:
+                                val = v
+                            elif raw is not None and not (isinstance(raw, float) and pd.isna(raw)):
+                                # nechislo (stroka) - kopiruem kak est'
+                                val = raw
+                        except (TypeError, ValueError):
+                            if raw is not None:
+                                try:
+                                    if not pd.isna(raw):
+                                        val = raw
+                                except (TypeError, ValueError):
+                                    val = raw
+                if val is None:
+                    for mid, bucket in rows_by_mid_t.items():
+                        if mid == base_mid:
+                            continue
+                        row = bucket.get(key)
+                        if row is None or c not in row.index:
+                            continue
+                        try:
+                            v = float(row[c])
+                            if np.isfinite(v) and v != OUTLIER_MARKER:
+                                val = v
+                                break
+                        except (TypeError, ValueError):
+                            continue
+                if val is not None:
+                    out_df.at[i, c] = val
 
     corrections: List[Dict[str, Any]] = []
 
@@ -438,50 +696,59 @@ def build_corrected_curve_for_number(
                 continue
             i = g_index[t_ref]
             peers = [aligned[m][i] for m in aligned]
-            good: List[float] = []
-            for mid in aligned:
-                v = aligned[mid][i]
-                if v is None or v == OUTLIER_MARKER or not np.isfinite(float(v)):
-                    continue
-                local = within_bad.get(mid, [False] * len(grid))[i]
-                cross = _cross_is_bad(v, peers, param)
-                nn = False
-                if nn_scores.get(mid) and i < len(nn_scores[mid]):
-                    nn = nn_scores[mid][i] >= 0.5
-                if not local and not cross and not nn:
-                    good.append(float(v))
-
             base_v = aligned.get(base_mid, [None] * len(grid))[i] if base_mid in aligned else None
 
-            if good:
-                new_v = float(np.median(good))
-                method = "cross_consensus"
-                if (
-                    base_v is not None
-                    and base_v != OUTLIER_MARKER
-                    and np.isfinite(float(base_v))
-                    and not _cross_is_bad(base_v, peers, param)
-                    and not (within_bad.get(base_mid, [False] * len(grid))[i] if base_mid in within_bad else False)
-                    and abs(float(base_v) - new_v) <= _ABS_FLOOR.get(param, 1.0) * 0.25
-                ):
-                    new_v = float(base_v)
-                    method = "base_keep"
-                corr_vals.append(new_v)
-                bad_flags.append(False)
-                protect.append(True)
-                methods.append(method)
-                if base_v is None or abs(float(base_v) - new_v) > 1e-12:
-                    corrections.append({
-                        "mid": base_mid,
-                        "number": number,
-                        "param": param,
-                        "temp": t_ref,
-                        "old": base_v,
-                        "new": new_v,
-                        "reason": method,
-                        "n_good": len(good),
-                        "n_peers": len([p for p in peers if p is not None]),
-                    })
+            aligned_at_i = {m: aligned[m][i] for m in aligned}
+            within_bad_at_i = {
+                m: (
+                    within_bad.get(m, [False] * len(grid))[i]
+                    if i < len(within_bad.get(m, []))
+                    else False
+                )
+                for m in aligned
+            }
+            nn_at_i = {
+                m: (
+                    (nn_scores.get(m) or [0.0])[i]
+                    if i < len(nn_scores.get(m) or [])
+                    else 0.0
+                )
+                for m in aligned
+            }
+
+            new_v, method, clean = _consensus_value(
+                peers,
+                base_v,
+                param,
+                aligned_at_i=aligned_at_i,
+                within_bad_at_i=within_bad_at_i,
+                nn_at_i=nn_at_i,
+            )
+
+            if new_v is not None and method not in ("missing", "need_regression"):
+                # need_regression esli sovsem net clean/good i ostalsya tol'ko somnitel'nyj base
+                if method == "base_only":
+                    corr_vals.append(float(new_v))
+                    bad_flags.append(True)
+                    protect.append(False)
+                    methods.append("need_regression")
+                else:
+                    corr_vals.append(float(new_v))
+                    bad_flags.append(False)
+                    protect.append(True)
+                    methods.append(method)
+                    if base_v is None or abs(float(base_v) - float(new_v)) > 1e-12:
+                        corrections.append({
+                            "mid": base_mid,
+                            "number": number,
+                            "param": param,
+                            "temp": t_ref,
+                            "old": base_v,
+                            "new": float(new_v),
+                            "reason": method,
+                            "n_good": len(clean),
+                            "n_peers": len([p for p in peers if p is not None]),
+                        })
             else:
                 corr_vals.append(
                     float(base_v) if base_v is not None and np.isfinite(float(base_v)) else np.nan
@@ -496,8 +763,27 @@ def build_corrected_curve_for_number(
         protect_mask = np.asarray(protect, dtype=bool)
 
         if bad_mask.any():
-            fixed = regression_replace(temps_arr, vals_arr, bad_mask, degree=deg)
+            # TCN/seq2seq vosstanovlenie probelov vmesto poly-zapolneniya;
+            # bez modeli - interpolyaciya zamenyaet regression_replace.
+            use_tcn = bool(nn_options and nn_options.get("use_tcn_restore"))
+            fixed = None
+            reason = f"poly{deg}_fill"
+            if use_tcn:
+                try:
+                    fixed = toc_learning.tcn_restore_curve(
+                        vals_arr, bad_mask, param=param
+                    )
+                    if fixed is not None:
+                        reason = "tcn_restore"
+                except Exception as e:
+                    print(f"[TOC] tcn_restore failed: {e}", flush=True)
+                    fixed = None
+            if fixed is None:
+                fixed = regression_replace(temps_arr, vals_arr, bad_mask, degree=deg)
+                reason = f"poly{deg}_fill"
             for i in np.where(bad_mask)[0]:
+                if not np.isfinite(float(fixed[i])):
+                    continue
                 corrections.append({
                     "mid": base_mid,
                     "number": number,
@@ -505,10 +791,10 @@ def build_corrected_curve_for_number(
                     "temp": float(out_grid[i]),
                     "old": float(vals_arr[i]) if np.isfinite(vals_arr[i]) else None,
                     "new": float(fixed[i]),
-                    "reason": f"poly{deg}_fill",
+                    "reason": reason,
                 })
                 corr_vals[i] = float(fixed[i])
-                methods[i] = f"poly{deg}_fill"
+                methods[i] = reason
             vals_arr = np.asarray(corr_vals, dtype=float)
 
         # Sglazhivanie dlya F (poly3) - vsya krivaya
@@ -591,6 +877,131 @@ def detect_global_temp_failures(
     return failures
 
 
+def classify_temp_failures(
+    temps_df: pd.DataFrame,
+    measure_id: int,
+    params: Sequence[str] = OUTLIER_PARAMS,
+    min_fraction: float = 0.7,
+    sign_fraction: float = 0.8,
+    min_noise_numbers: int = 3,
+) -> List[Dict[str, Any]]:
+    """
+    Klassifikaciya sboev po patternu vseh N na odnoj T:
+      - "stand" (sboy stenda): na temperature T zametnoe otklonenie Odnogo
+        napravleniya vosproizvoditsya u >= min_fraction vseh N - takie T
+        udalayutsya so VSEH krivyh zamera i vosstanavlivayutsya model'yu;
+      - "noise" (shum): razbroshennye plohie tochki po mnogim N bez obshej T;
+      - "single" (edinichnyj rezonator): vybrosy lokalizovany v odnom N.
+    """
+    if temps_df is None or temps_df.empty:
+        return []
+    df = temps_df[temps_df["Measure_ID"] == measure_id].copy()
+    if df.empty:
+        return []
+    numbers = sorted(
+        df["N"].astype(str).str.strip().str.upper().unique().tolist()
+    )
+    n_total = len(numbers)
+    if n_total < 3:
+        return []
+    result: List[Dict[str, Any]] = []
+
+    for param in params:
+        if param not in df.columns:
+            continue
+        scatter: Dict[str, set] = {}
+        bad_gate: Dict[float, Dict[str, bool]] = {}
+        sign_gate: Dict[float, Dict[str, float]] = {}
+        for n in numbers:
+            sub = (
+                df[df["N"].astype(str).str.strip().str.upper() == str(n)]
+                .sort_values("Temp")
+            )
+            pts = [
+                (_safe_float(t), _safe_float(v))
+                for t, v in zip(sub["Temp"].tolist(), sub[param].tolist())
+            ]
+            pts = [
+                (t, v) for t, v in pts
+                if t is not None and v is not None
+                and np.isfinite(t) and np.isfinite(v)
+            ]
+            if len(pts) < 3:
+                continue
+            temps_arr = np.asarray([p[0] for p in pts], dtype=float)
+            vals_arr = np.asarray([p[1] for p in pts], dtype=float)
+            mine = set()
+            # svoi vybrosy: MAD + sosednij test (kak _within_curve_bad_mask)
+            mask_in = np.where(np.isfinite(vals_arr), vals_arr, OUTLIER_MARKER)
+            wbad = _within_curve_bad_mask(temps_arr, mask_in)
+            for i, wb in enumerate(wbad):
+                if wb:
+                    mine.add(round(float(temps_arr[i]), 2))
+            if mine:
+                scatter.setdefault(str(n), set()).update(mine)
+            # otkloneniya ot sosedej - potencialnyj "stand"
+            for i in range(1, len(pts) - 1):
+                pred = 0.5 * (vals_arr[i - 1] + vals_arr[i + 1])
+                if not np.isfinite(pred):
+                    continue
+                spread = abs(vals_arr[i - 1] - vals_arr[i + 1])
+                r = float(vals_arr[i] - pred)
+                t_r = round(float(temps_arr[i]), 2)
+                bad_gate.setdefault(t_r, {})[str(n)] = abs(r) > max(
+                    3.0 * spread, abs(pred) * 0.02 + 1e-6
+                )
+                sign_gate.setdefault(t_r, {})[str(n)] = 1.0 if r >= 0 else -1.0
+
+        stand: set = set()
+        for t_r, bgate in bad_gate.items():
+            bad_ns = [k for k, ok in bgate.items() if ok]
+            need = max(2, int(round(min_fraction * n_total)))
+            if len(bad_ns) < need:
+                continue
+            sgn = sign_gate.get(t_r, {})
+            pos = sum(1 for k in bad_ns if sgn.get(k, 0.0) > 0)
+            neg = len(bad_ns) - pos
+            dominant = max(pos, neg)
+            if len(bad_ns) and (dominant / len(bad_ns)) >= sign_fraction:
+                stand.add(t_r)
+                result.append({
+                    "mid": measure_id,
+                    "param": param,
+                    "temp": float(t_r),
+                    "class": "stand",
+                    "affected": len(bad_ns),
+                    "total": n_total,
+                    "reason": "global_temp_failure",
+                })
+
+        all_scatter = {
+            n: (s - stand) for n, s in scatter.items() if (s - stand)
+        }
+        if len(all_scatter) >= min_noise_numbers:
+            total_bad = sum(len(s) for s in all_scatter.values())
+            result.append({
+                "mid": measure_id,
+                "param": param,
+                "class": "noise",
+                "affected": len(all_scatter),
+                "total": n_total,
+                "bad_points": total_bad,
+                "reason": "noise_pattern",
+            })
+        elif len(all_scatter) == 1:
+            for n, s in all_scatter.items():
+                for t_r in sorted(s):
+                    result.append({
+                        "mid": measure_id,
+                        "param": param,
+                        "number": n,
+                        "temp": float(t_r),
+                        "class": "single",
+                        "reason": "single_resonator",
+                    })
+    return result
+
+
 def build_corrected_temps(
     temps_df: pd.DataFrame,
     selected_mids: Sequence[int],
@@ -598,10 +1009,13 @@ def build_corrected_temps(
     prefer_mid: Optional[int] = None,
     progress: ProgressCb = None,
     nn_options: Optional[Dict[str, bool]] = None,
+    spec_limits: Optional[Dict[str, Dict[str, Optional[float]]]] = None,
 ) -> Tuple[pd.DataFrame, List[Dict[str, Any]], Dict[str, Any]]:
     selected_mids = list(selected_mids)
     if not selected_mids:
         return pd.DataFrame(), [], {}
+    # limits for extra-col pick (Q, C0, Cq, L, ...)
+    build_corrected_curve_for_number._spec_limits = dict(spec_limits or {})  # type: ignore[attr-defined]
 
     def _p(pct: float, msg: str) -> None:
         if progress:
@@ -628,9 +1042,21 @@ def build_corrected_temps(
     report: Dict[str, Any] = {"per_number": {}, "global": [], "base_mid": None}
     base_votes: List[int] = []
 
-    for mid in selected_mids:
-        gfs = detect_global_temp_failures(temps_df, mid, params=params)
-        report["global"].extend(gfs)
+    # klassifikaciya sboev: stand-temperatury udalayutsya so vseh krivyh zamera
+    extra_bad: Dict[str, Dict[int, set]] = {}
+    if nn_options and nn_options.get("use_failure_classifier"):
+        for mid in selected_mids:
+            entries = classify_temp_failures(temps_df, mid, params=params)
+            report["global"].extend(entries)
+            for e in entries:
+                if e.get("class") == "stand":
+                    extra_bad.setdefault(e["param"], {}).setdefault(
+                        int(mid), set()
+                    ).add(round(float(e["temp"]), 2))
+    else:
+        for mid in selected_mids:
+            gfs = detect_global_temp_failures(temps_df, mid, params=params)
+            report["global"].extend(gfs)
 
     n_total = max(len(numbers), 1)
     for k, n in enumerate(numbers):
@@ -642,6 +1068,7 @@ def build_corrected_temps(
             params=params,
             prefer_mid=prefer_mid,
             nn_options=nn_options,
+            extra_bad=extra_bad or None,
         )
         if not part.empty:
             parts.append(part)
