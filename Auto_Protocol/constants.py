@@ -26,8 +26,9 @@ LOG_TABLE_TAG = 'ap_log_table'
 LOG_CONTAINER_TAG = 'ap_log_container'
 LOG_FILTER_TAG = 'ap_log_filter_input'
 
-# --- отдельная форма задания номеров (круги/позиции) ---
+# --- отдельная форма задания номеров (тип круга / круг / позиции) ---
 NUMBERS_WINDOW_TAG = 'ap_numbers_window'
+NUM_TYPE_COMBO_TAG = 'ap_num_type_select'
 NUM_CIRCLE_COMBO_TAG = 'ap_num_circle_select'
 NUM_CAP_CHECK_TAG = 'ap_num_hide_cap_check'
 NUM_START_COMBO_TAG = 'ap_num_start_select'
@@ -82,7 +83,7 @@ OUTPUT_MODES_UI = {
 # Прочее
 # --------------------------------------------------------------------------
 POLL_INTERVAL_SEC = 30      # период опроса БД на появление файлов, сек
-PROGRAM_TYPE = 'AutoProtocol ver 1.1'   # метка модуля для записей в логе
+PROGRAM_TYPE = 'AutoProtocol ver 1.2'   # метка модуля для записей в логе
 MAX_LOG_ROWS = 500          # сколько строк журнала показывать в UI
 MAX_JOB_ROWS = 200          # сколько заданий показывать в каждой вкладке
 MAX_SPC_ITEMS = 200         # максимум спецификаций в списке фильтра

@@ -1,10 +1,15 @@
 """Слой БД модуля «Автообработка протоколов».
 
 Таблицы (создаются автоматически при первом запуске):
-  * auto_protocol_jobs         — общий журнал заданий (все операторы);
-  * auto_protocol_log          — полный лог работы режима от всех операторов;
-  * auto_protocol_circle_types — справочник типов кругов (круг, количество
-                                 позиций, позиция под нагрузочную ёмкость).
+  * auto_protocol_jobs            — общий журнал заданий (все операторы);
+  * auto_protocol_log             — полный лог режима от всех операторов;
+  * auto_protocol_circle_type_list — справочник типов кругов (название,
+                                     количество позиций, позиция под
+                                     нагрузочную ёмкость);
+  * auto_protocol_circle_types    — круги установок: тип установки, круг,
+                                     тип круга (ссылка на справочник типов),
+                                     количество позиций, позиция под
+                                     нагрузочную ёмкость.
 
 Подключение — через Options.get_connection_string() (как во всём проекте).
 Все запросы выполняются с bind-параметрами (защита от SQL-инъекций).
@@ -27,24 +32,32 @@ MACHINE_TYPE_ALIASES = {
     'Transat': 'TTS100',
 }
 
-# Стартовое наполнение справочника кругов (можно править в БД):
+# Стартовое наполнение справочника типов кругов (можно править в БД):
+# тип круга определяет количество позиций и позицию под ёмкость.
+_DEFAULT_CIRCLE_TYPES = (
+    # (Type_Name, Positions_Count, Load_Cap_Position)
+    ('Стандартный', 24, None),   # ТЧХ2200 / KH7700 / W2200
+    ('TTS-100', 12, None),       # Transat (TTS-100)
+)
+
+# Стартовое наполнение кругов по установкам (можно править в БД):
 # круги установок ТЧХ2200/KH7700/W2200 одинаковые, для TTS-100 — свои.
 _DEFAULT_CIRCLES = (
-    # (Machine_Type, Circle_Name, Positions_Count, Load_Cap_Position)
-    ('ТЧХ2200', 'A', 24, None),
-    ('ТЧХ2200', 'B', 24, None),
-    ('ТЧХ2200', 'C', 24, None),
-    ('ТЧХ2200', 'D', 24, None),
-    ('KH7700', 'A', 24, None),
-    ('KH7700', 'B', 24, None),
-    ('KH7700', 'C', 24, None),
-    ('KH7700', 'D', 24, None),
-    ('W2200', 'A', 24, None),
-    ('W2200', 'B', 24, None),
-    ('W2200', 'C', 24, None),
-    ('W2200', 'D', 24, None),
-    ('TTS100', 'L', 12, None),
-    ('TTS100', 'U', 12, None),
+    # (Machine_Type, Circle_Name, Circle_Type)
+    ('ТЧХ2200', 'A', 'Стандартный'),
+    ('ТЧХ2200', 'B', 'Стандартный'),
+    ('ТЧХ2200', 'C', 'Стандартный'),
+    ('ТЧХ2200', 'D', 'Стандартный'),
+    ('KH7700', 'A', 'Стандартный'),
+    ('KH7700', 'B', 'Стандартный'),
+    ('KH7700', 'C', 'Стандартный'),
+    ('KH7700', 'D', 'Стандартный'),
+    ('W2200', 'A', 'Стандартный'),
+    ('W2200', 'B', 'Стандартный'),
+    ('W2200', 'C', 'Стандартный'),
+    ('W2200', 'D', 'Стандартный'),
+    ('TTS100', 'L', 'TTS-100'),
+    ('TTS100', 'U', 'TTS-100'),
 )
 
 
@@ -52,7 +65,7 @@ _DEFAULT_CIRCLES = (
 # Инициализация таблиц
 # ---------------------------------------------------------------------------
 def init_db():
-    """Создаёт таблицы журнала заданий, лога и справочника кругов."""
+    """Создаёт таблицы журнала заданий, лога и справочников кругов."""
     global _initialized
     if _initialized:
         return
@@ -100,12 +113,24 @@ def init_db():
                 KEY `apl_ts` (`Ts`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3
             """,
-            # ------------------- справочник кругов -------------------
+            # ------------------- справочник типов кругов -------------------
+            """
+            CREATE TABLE IF NOT EXISTS `auto_protocol_circle_type_list` (
+                `ID` INT NOT NULL AUTO_INCREMENT,
+                `Type_Name` VARCHAR(64) NULL,
+                `Positions_Count` INT NULL,
+                `Load_Cap_Position` INT NULL,
+                PRIMARY KEY (`ID`),
+                KEY `apctl_name` (`Type_Name`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3
+            """,
+            # ------------------- круги установок -------------------
             """
             CREATE TABLE IF NOT EXISTS `auto_protocol_circle_types` (
                 `ID` INT NOT NULL AUTO_INCREMENT,
                 `Machine_Type` VARCHAR(64) NULL,
                 `Circle_Name` VARCHAR(16) NULL,
+                `Circle_Type` VARCHAR(64) NULL,
                 `Positions_Count` INT NULL,
                 `Load_Cap_Position` INT NULL,
                 PRIMARY KEY (`ID`),
@@ -130,25 +155,54 @@ def init_db():
                         + col_def))
                 except Exception:
                     pass  # колонка уже есть
+            # миграция кругов: колонка типа круга для существующих БД
+            try:
+                conn.execute(text(
+                    "ALTER TABLE `auto_protocol_circle_types` ADD COLUMN "
+                    "`Circle_Type` VARCHAR(64) NULL"))
+            except Exception:
+                pass  # колонка уже есть
+            _seed_circle_type_list(conn)
             _seed_circle_types(conn)
         engine.dispose()
         _initialized = True
 
 
+def _seed_circle_type_list(conn):
+    """Наполняет справочник типов кругов при первом запуске (если пуст)."""
+    res = conn.execute(
+        text("SELECT COUNT(*) FROM `auto_protocol_circle_type_list`"))
+    if int(res.scalar() or 0):
+        return
+    for type_name, count, cap in _DEFAULT_CIRCLE_TYPES:
+        conn.execute(
+            text("INSERT INTO `auto_protocol_circle_type_list` "
+                 "(Type_Name, Positions_Count, Load_Cap_Position) "
+                 "VALUES (:tn, :pc, :cap)"),
+            {'tn': type_name, 'pc': int(count), 'cap': cap})
+
+
 def _seed_circle_types(conn):
-    """Наполняет справочник кругов при первом запуске (если он пуст)."""
+    """Наполняет круги установок при первом запуске (если таблица пуст)."""
     res = conn.execute(
         text("SELECT COUNT(*) FROM `auto_protocol_circle_types`"))
-    cnt = int(res.scalar() or 0)
-    if cnt:
+    if int(res.scalar() or 0):
+        # существующая установка: заполняем тип круга, если не задан
+        conn.execute(text(
+            "UPDATE `auto_protocol_circle_types` SET `Circle_Type` = "
+            "'TTS-100' WHERE `Machine_Type` = 'TTS100' AND "
+            "(`Circle_Type` IS NULL OR `Circle_Type` = '')"))
+        conn.execute(text(
+            "UPDATE `auto_protocol_circle_types` SET `Circle_Type` = "
+            "'Стандартный' WHERE (`Circle_Type` IS NULL OR "
+            "`Circle_Type` = '')"))
         return
-    for machine_type, circle, count, cap in _DEFAULT_CIRCLES:
+    for machine_type, circle, circle_type in _DEFAULT_CIRCLES:
         conn.execute(
             text("INSERT INTO `auto_protocol_circle_types` "
-                 "(Machine_Type, Circle_Name, Positions_Count, "
-                 "Load_Cap_Position) VALUES (:mt, :cn, :pc, :cap)"),
-            {'mt': machine_type, 'cn': circle, 'pc': int(count),
-             'cap': cap})
+                 "(Machine_Type, Circle_Name, Circle_Type) "
+                 "VALUES (:mt, :cn, :ct)"),
+            {'mt': machine_type, 'cn': circle, 'ct': circle_type})
 
 
 # ---------------------------------------------------------------------------
@@ -190,6 +244,36 @@ def list_log(limit=500, job_id=None, operator=None):
 
 
 # ---------------------------------------------------------------------------
+# Справочник типов кругов (auto_protocol_circle_type_list)
+# ---------------------------------------------------------------------------
+def list_circle_type_names():
+    """Список названий типов кругов из справочника."""
+    init_db()
+    engine = create_engine(str(get_connection_string()))
+    df = pd.read_sql_query(
+        text("SELECT `Type_Name` FROM `auto_protocol_circle_type_list` "
+             "ORDER BY `Type_Name`"),
+        engine)
+    engine.dispose()
+    return df['Type_Name'].astype(str).tolist()
+
+
+def get_circle_type(type_name):
+    """Данные типа круга (dict: Positions_Count, Load_Cap_Position) или None."""
+    init_db()
+    engine = create_engine(str(get_connection_string()))
+    df = pd.read_sql_query(
+        text("SELECT `Type_Name`, `Positions_Count`, `Load_Cap_Position` "
+             "FROM `auto_protocol_circle_type_list` "
+             "WHERE `Type_Name` = :tn"),
+        engine, params={'tn': str(type_name)})
+    engine.dispose()
+    if df.empty:
+        return None
+    return df.iloc[0].to_dict()
+
+
+# ---------------------------------------------------------------------------
 # Справочник кругов (auto_protocol_circle_types)
 # ---------------------------------------------------------------------------
 def _circle_key(machine_type):
@@ -197,27 +281,54 @@ def _circle_key(machine_type):
     return MACHINE_TYPE_ALIASES.get(machine_type, machine_type)
 
 
-def list_circle_types(machine_type):
-    """Список кругов для типа установки (DataFrame)."""
+def list_circle_types(machine_type, circle_type=None):
+    """Список кругов для типа установки (DataFrame).
+
+    При circle_type — только круги этого типа; количество позиций и
+    позиция под ёмкость подтягиваются из справочника типов кругов,
+    если не заданы в строке круга (COALESCE).
+    """
     init_db()
     engine = create_engine(str(get_connection_string()))
-    df = pd.read_sql_query(
-        text("SELECT `Circle_Name`, `Positions_Count`, `Load_Cap_Position` "
-             "FROM `auto_protocol_circle_types` WHERE `Machine_Type` = :mt "
-             "ORDER BY `Circle_Name`"),
-        engine, params={'mt': _circle_key(machine_type)})
+    sql = (
+        "SELECT c.`Circle_Name`, c.`Circle_Type`, "
+        "COALESCE(c.`Positions_Count`, t.`Positions_Count`) "
+        "  AS `Positions_Count`, "
+        "COALESCE(c.`Load_Cap_Position`, t.`Load_Cap_Position`) "
+        "  AS `Load_Cap_Position` "
+        "FROM `auto_protocol_circle_types` c "
+        "LEFT JOIN `auto_protocol_circle_type_list` t "
+        "  ON t.`Type_Name` = c.`Circle_Type` "
+        "WHERE c.`Machine_Type` = :mt")
+    params = {'mt': _circle_key(machine_type)}
+    if circle_type:
+        sql += " AND c.`Circle_Type` = :ct"
+        params['ct'] = str(circle_type)
+    sql += " ORDER BY c.`Circle_Name`"
+    df = pd.read_sql_query(text(sql), engine, params=params)
     engine.dispose()
     return df
 
 
 def get_circle(machine_type, circle_name):
-    """Данные одного круга (dict) или None."""
+    """Данные одного круга (dict) или None.
+
+    Количество позиций и позиция под ёмкость берутся из строки круга,
+    а при отсутствии — из связанного типа круга (COALESCE).
+    """
     init_db()
     engine = create_engine(str(get_connection_string()))
     df = pd.read_sql_query(
-        text("SELECT `Circle_Name`, `Positions_Count`, `Load_Cap_Position` "
-             "FROM `auto_protocol_circle_types` WHERE `Machine_Type` = :mt "
-             "AND UPPER(`Circle_Name`) = UPPER(:cn)"),
+        text("SELECT c.`Circle_Name`, c.`Circle_Type`, "
+             "COALESCE(c.`Positions_Count`, t.`Positions_Count`) "
+             "  AS `Positions_Count`, "
+             "COALESCE(c.`Load_Cap_Position`, t.`Load_Cap_Position`) "
+             "  AS `Load_Cap_Position` "
+             "FROM `auto_protocol_circle_types` c "
+             "LEFT JOIN `auto_protocol_circle_type_list` t "
+             "  ON t.`Type_Name` = c.`Circle_Type` "
+             "WHERE c.`Machine_Type` = :mt "
+             "AND UPPER(c.`Circle_Name`) = UPPER(:cn)"),
         engine, params={'mt': _circle_key(machine_type),
                         'cn': str(circle_name)})
     engine.dispose()
