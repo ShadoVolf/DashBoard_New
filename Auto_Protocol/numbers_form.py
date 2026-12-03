@@ -3,18 +3,22 @@
 По образцу окна «Выбор номеров» модуля Temperature_Measure
 (Windows_units/Measure_Number_Window.py), но для отложенного задания:
 файл данных ещё не загружен, поэтому структура круга берётся из БД
-(таблица auto_protocol_circle_types).
+(справочники auto_protocol_circle_type_list и auto_protocol_circle_types).
 
 Порядок работы:
   1. Оператор выбирает установку в форме нового задания и нажимает
      «Задать номера...»;
-  2. В открывшейся форме выбирает круг (из справочника кругов по типу
-     установки) и, при необходимости, ставит галочку «С нагрузочной
-     ёмкостью» — тогда позиция под ёмкость не показывается;
+  2. В открывшейся форме выбирает ТИП КРУГА (из справочника типов),
+     затем круг (из кругов этого типа для данной установки) и, при
+     необходимости, ставит галочку «С нагрузочной ёмкостью» — тогда
+     позиция под ёмкость не показывается;
   3. Задаёт номера: заполнение диапазона позиций (Начало/Конец/Номер)
      или ручной ввод в таблице;
   4. «Сохранить» переносит первый номер в форму нового задания,
      выбор круга и границ запоминается для создаваемого задания.
+
+Размеры элементов (combo, поля ввода, таблица) вычисляются от размера
+окна формы: форма занимает большую часть экрана, элементы её заполняют.
 
 Форма не использует MEASURE_DATA (состояние ручного модуля не
 затрагивается): все данные хранятся в локальном состоянии модуля.
@@ -33,12 +37,15 @@ from Auto_Protocol import db
 _STATE = {
     'machine': None,
     'machine_type': None,
+    'circle_type': None,
     'circle': None,
     'hide_cap': False,
     'cap_position': None,
     'df': pd.DataFrame(columns=['Positions', 'Numbers']),
     'start_pos': None,
     'end_pos': None,
+    # размеры элементов, вычисляемые от размера окна формы
+    'ui': {'combo_w': 260, 'input_w': 260, 'cell_w': 260},
 }
 
 
@@ -56,6 +63,7 @@ def open_numbers_form(dpg, machine):
     _STATE.update({
         'machine': machine,
         'machine_type': machine_type,
+        'circle_type': None,
         'circle': None,
         'hide_cap': False,
         'cap_position': None,
@@ -68,39 +76,51 @@ def open_numbers_form(dpg, machine):
         dpg.delete_item(C.NUMBERS_WINDOW_TAG)
 
     pos, size = _dialog_rect()
+    # масштаб элементов от ширины окна формы
+    _STATE['ui'] = {
+        'combo_w': max(140, int(size[0] * 0.30)),
+        'input_w': max(140, int(size[0] * 0.30)),
+        'cell_w': max(140, int(size[0] * 0.32)),
+    }
 
     with dpg.window(label="Задание номеров", width=size[0], height=size[1],
                     pos=pos, tag=C.NUMBERS_WINDOW_TAG, no_collapse=True):
         dpg.add_text(f"Установка: {machine} (тип {machine_type})",
                      tag=C.NUM_INFO_TEXT_TAG)
-        dpg.add_text("Выберите круг, при необходимости отметьте позицию "
-                     "под нагрузочную ёмкость")
+        dpg.add_text("Выберите тип круга и круг; при необходимости отметьте "
+                     "позицию под нагрузочную ёмкость")
         with dpg.group(horizontal=True):
-            circles_df = db.list_circle_types(machine_type)
-            circle_names = (circles_df['Circle_Name'].astype(str).tolist()
-                            if not circles_df.empty else [])
-            if not circle_names:
-                circle_names = ['']
-            dpg.add_combo(circle_names, label='Круг',
-                          tag=C.NUM_CIRCLE_COMBO_TAG, width=90,
-                          default_value=circle_names[0],
+            type_names = db.list_circle_type_names()
+            if not type_names:
+                type_names = ['']
+            dpg.add_combo(type_names, label='Тип круга',
+                          tag=C.NUM_TYPE_COMBO_TAG,
+                          width=_STATE['ui']['combo_w'],
+                          default_value=type_names[0],
+                          callback=on_type_changed, user_data=dpg)
+            dpg.add_combo([], label='Круг', tag=C.NUM_CIRCLE_COMBO_TAG,
+                          width=_STATE['ui']['combo_w'],
+                          default_value='',
                           callback=on_circle_changed, user_data=dpg)
             dpg.add_checkbox(label='С нагрузочной ёмкостью',
                              tag=C.NUM_CAP_CHECK_TAG,
                              callback=on_cap_toggled, user_data=dpg)
         dpg.add_separator()
-        with dpg.group(tag=C.NUM_CONTAINER_TAG):
+        # таблица позиций растягивается на всю оставшуюся высоту формы
+        with dpg.child_window(tag=C.NUM_CONTAINER_TAG, height=-1,
+                              border=False):
             _rebuild_table(dpg)
         dpg.add_separator()
         with dpg.group(horizontal=True):
             dpg.add_combo([], label='Начало', tag=C.NUM_START_COMBO_TAG,
-                          width=90, default_value='')
+                          width=_STATE['ui']['combo_w'], default_value='')
             dpg.add_combo([], label='Конец', tag=C.NUM_END_COMBO_TAG,
-                          width=90, default_value='')
-            dpg.add_input_text(label='Номер', width=100,
+                          width=_STATE['ui']['combo_w'], default_value='')
+            dpg.add_input_text(label='Номер',
+                               width=_STATE['ui']['input_w'],
                                tag=C.NUM_FIRST_INPUT_TAG, on_enter=True,
                                callback=on_fill_range, user_data=dpg)
-            dpg.add_button(label='<<<', width=40,
+            dpg.add_button(label='<<<', width=50,
                            callback=on_fill_range, user_data=dpg)
         dpg.add_separator()
         dpg.add_text('', tag=C.NUM_STATUS_TAG, color=(255, 210, 60))
@@ -110,9 +130,9 @@ def open_numbers_form(dpg, machine):
             dpg.add_button(label='Очистить', tag=C.NUM_CLEAR_BUTTON_TAG,
                            callback=on_clear, user_data=dpg)
 
-    # выбор круга по умолчанию -> заполнение таблицы позиций
+    # выбор типа и круга по умолчанию -> заполнение таблицы позиций
     try:
-        on_circle_changed(None, circle_names[0], dpg)
+        on_type_changed(None, type_names[0], dpg)
     except Exception:
         traceback.print_exc()
 
@@ -127,11 +147,11 @@ def _dialog_rect():
     """Размер формы от размера экрана (как в Temperature_Measure)."""
     try:
         from Temperature_Measure import _layout
-        return _layout.dialog_rect(fraction_w=0.34, fraction_h=0.72,
-                                   min_w=460, min_h=520,
-                                   max_w=640, max_h=1000)
+        return _layout.dialog_rect(fraction_w=0.55, fraction_h=0.92,
+                                   min_w=560, min_h=640,
+                                   max_w=1100, max_h=1400)
     except Exception:
-        return (200, 100), (460, 620)
+        return (120, 40), (700, 700)
 
 
 # ===========================================================================
@@ -144,7 +164,7 @@ def _pos_number(pos):
 
 
 def _circle_row():
-    """Данные выбранного круга из справочника (dict) или None."""
+    """Данные выбранного круга (dict, с COALESCE по типу круга) или None."""
     circle = _STATE.get('circle')
     if not circle or not _STATE.get('machine_type'):
         return None
@@ -169,6 +189,29 @@ def _set_status(text, error=False):
         print(f"[Auto_Protocol/numbers] {text}")
 
 
+def on_type_changed(sender, app_data, dpg):
+    """При смене типа круга перезаполняет список кругов и таблицу."""
+    circle_type = (dpg.get_value(C.NUM_TYPE_COMBO_TAG) or '').strip()
+    _STATE['circle_type'] = circle_type or None
+
+    circles_df = db.list_circle_types(_STATE['machine_type'],
+                                      circle_type or None)
+    circle_names = (circles_df['Circle_Name'].astype(str).tolist()
+                    if not circles_df.empty else [])
+    if not circle_names:
+        circle_names = ['']
+        _set_status(f"Для типа круга '{circle_type}' на установке "
+                    f"{_STATE['machine_type']} нет кругов в справочнике "
+                    f"auto_protocol_circle_types", error=True)
+    try:
+        if dpg.does_item_exist(C.NUM_CIRCLE_COMBO_TAG):
+            dpg.configure_item(C.NUM_CIRCLE_COMBO_TAG, items=circle_names,
+                               default_value=circle_names[0])
+    except Exception:
+        traceback.print_exc()
+    on_circle_changed(None, circle_names[0], dpg)
+
+
 def on_circle_changed(sender, app_data, dpg):
     """Пересоздаёт таблицу позиций при смене круга."""
     circle = (dpg.get_value(C.NUM_CIRCLE_COMBO_TAG) or '').strip()
@@ -179,8 +222,9 @@ def on_circle_changed(sender, app_data, dpg):
     circle_row = _circle_row()
     if circle_row is None:
         _STATE['df'] = pd.DataFrame(columns=['Positions', 'Numbers'])
-        _set_status(f"Круг '{circle}' не найден в справочнике "
-                    f"auto_protocol_circle_types", error=True)
+        if circle:
+            _set_status(f"Круг '{circle}' не найден в справочнике "
+                        f"auto_protocol_circle_types", error=True)
         _rebuild_table(dpg)
         _refresh_bound_combos(dpg)
         return
@@ -210,22 +254,27 @@ def on_cap_toggled(sender, app_data, dpg):
 
 
 def _rebuild_table(dpg):
-    """Пересоздаёт таблицу позиций/номеров внутри контейнера формы."""
+    """Пересоздаёт таблицу позиций/номеров внутри контейнера формы.
+
+    Таблица растягивается на всю доступную высоту контейнера
+    (height=-1), ширины колонок задаются от ширины окна формы.
+    """
     if dpg.does_item_exist(C.NUM_TABLE_TAG):
         dpg.delete_item(C.NUM_TABLE_TAG)
 
+    cell_w = _STATE['ui']['cell_w']
     with dpg.table(parent=C.NUM_CONTAINER_TAG,
                    tag=C.NUM_TABLE_TAG, header_row=True,
                    borders_innerH=True, borders_outerH=True,
                    borders_innerV=True, borders_outerV=True,
-                   scrollX=False, scrollY=True, height=280,
+                   scrollX=False, scrollY=True, height=-1,
                    policy=dpg.mvTable_SizingFixedFit):
         dpg.add_table_column(label='N', width_fixed=True,
-                             init_width_or_weight=40)
+                             init_width_or_weight=50)
         dpg.add_table_column(label='Позиция', width_fixed=True,
-                             init_width_or_weight=90)
+                             init_width_or_weight=110)
         dpg.add_table_column(label='Номер', width_fixed=True,
-                             init_width_or_weight=120)
+                             init_width_or_weight=cell_w + 30)
 
         df = _STATE['df']
         visible = set(_visible_positions())
@@ -241,7 +290,7 @@ def _rebuild_table(dpg):
                 dpg.add_text(str(shown))
                 dpg.add_text(pos)
                 dpg.add_input_text(
-                    tag=f"ap_num_cell_{row_idx}", width=110,
+                    tag=f"ap_num_cell_{row_idx}", width=cell_w,
                     default_value=value, on_enter=True,
                     callback=on_cell_changed,
                     user_data=(row_idx, pos))
@@ -364,7 +413,8 @@ def on_save(sender, app_data, dpg):
     # статус в главном окне (ленивый импорт против циклической зависимости)
     try:
         from Auto_Protocol import ui
-        ui._set_status(dpg, f"Номера заданы: круг {_STATE['circle']}, "
+        ui._set_status(dpg, f"Номера заданы: круг {_STATE['circle']} "
+                            f"(тип {_STATE['circle_type']}), "
                             f"первый номер {first_number}, "
                             f"позиций {len(numbers)}")
     except Exception:
@@ -381,6 +431,7 @@ def get_selection():
         return None
     return {
         'circle': _STATE['circle'],
+        'circle_type': _STATE.get('circle_type'),
         'hide_cap': bool(_STATE.get('hide_cap')),
         'start_pos': _STATE.get('start_pos'),
         'end_pos': _STATE.get('end_pos'),
@@ -393,6 +444,7 @@ def reset():
     _STATE.update({
         'machine': None,
         'machine_type': None,
+        'circle_type': None,
         'circle': None,
         'hide_cap': False,
         'cap_position': None,

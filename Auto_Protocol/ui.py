@@ -6,13 +6,14 @@
   * «Журнал»            — полный лог режима по всем операторам.
 
 Размер и позиция окна считаются от клиентской области вьюпорта
-(Temperature_Measure._layout), а не от жёстких пикселей.
+(Temperature_Measure._layout) и занимают почти весь экран.
 
 Выбор спецификации выполняется через фильтр, как в SpecEditor:
 подстрока поиска + кнопка «Обновить» + список спецификаций.
 
 Номера задаются в отдельной форме (numbers_form) с предварительным
-выбором круга из справочника auto_protocol_circle_types.
+выбором типа круга и круга из справочников auto_protocol_circle_type_list
+и auto_protocol_circle_types.
 
 Окно регистрируется в window_manager и попадает в меню «Окна».
 При создании первого окна запускается фоновый монитор (контроллер
@@ -55,14 +56,17 @@ def _s(value, default=''):
 #                       Создание окна (idempotent)
 # ===========================================================================
 def _window_rect():
-    """Прямоугольник главного окна по размеру экрана (вьюпорта)."""
+    """Прямоугольник главного окна по размеру экрана (вьюпорта).
+
+    Форма занимает почти весь экран: небольшие отступы по краям.
+    """
     try:
         from Temperature_Measure import _layout
-        return _layout.dialog_rect(fraction_w=0.74, fraction_h=0.92,
-                                   min_w=980, min_h=620,
-                                   max_w=1920, max_h=1200)
+        return _layout.dialog_rect(fraction_w=0.97, fraction_h=0.97,
+                                   min_w=1000, min_h=640,
+                                   max_w=3840, max_h=2160)
     except Exception:
-        return (80, 60), (1050, 640)
+        return (20, 20), (1400, 900)
 
 
 def create_auto_protocol_window(dpg=None):
@@ -230,7 +234,7 @@ def on_spc_filter_refresh(sender, app_data, user_data):
 #                          Создание задания
 # ===========================================================================
 def on_open_numbers_form(sender, data, dpg):
-    """Открывает отдельную форму задания номеров с выбором круга."""
+    """Открывает отдельную форму задания номеров с выбором типа круга."""
     try:
         machine = dpg.get_value(C.MACHINE_COMBO_TAG)
         numbers_form.open_numbers_form(dpg, machine)
