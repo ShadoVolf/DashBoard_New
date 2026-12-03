@@ -1,4 +1,4 @@
-"""Автоматический конвейер обработки задания модулем «Автообработка».
+"""Автоматический конвейер обработки задания модулю «Автообработка».
 
 Полностью переиспользует пайплайн модуля обработки температурных
 измерений (Temperature_Measure) без его модификации:
@@ -8,14 +8,26 @@
   3. спецификация                — заданная оператором либо авто-подбор
                                     (build_spc_combo_list, как в ручном режиме);
   4. номера                      — заданный оператором начальный номер либо
-                                    T0001 (fill_numbers);
-  5. МСК                         — автоматически generate_msk_name();
-  6. process_measure             — обработка температурного интервала;
-  7. prepare_print_func          — сохранение результатов в БД (psidata /
+                                    T0001; при выбранном круге номера
+                                    назначаются по позициям круга из
+                                    справочника auto_protocol_circle_types
+                                    (позиция под нагрузочную ёмкость
+                                    пропускается, если стоит галочка);
+  5. контрольные образцы (K.O.)  — слоты, отмеченные в задании
+                                    (Control_Slots), обрабатываются по
+                                    логике Control_RK модуля
+                                    Temperature_Measure: МСК = 'K.O.',
+                                    тип датчика T/RK по номиналу,
+                                    номера из таблицы control_rk,
+                                    спецификация контрольного образца;
+  6. МСК                         — автоматически generate_msk_name()
+                                    (кроме контрольных образцов);
+  7. process_measure             — обработка температурного интервала;
+  8. prepare_print_func          — сохранение результатов в БД (psidata /
                                     psidatatemp / psidata_spur);
-  8. Report.create_protocol /
+  9. Report.create_protocol /
      Report.generate_pdf         — генерация PDF-протоколов;
-  9. вывод                       — сохранение файла и/или печать (open_pdf).
+ 10. вывод                       — сохранение файла и/или печать (open_pdf).
 
 На время обработки делается снимок состояния MEASURE_DATA (глобальное
 состояние ручного модуля) и подменяется оператор задания в LoginUser;
@@ -23,8 +35,11 @@
 (есть необработанные результаты), задание откладывается до следующего
 цикла опроса.
 """
+import re
 import traceback
 from datetime import datetime
+
+import pandas as pd
 
 from Temperature_Measure.measure_data_class import MEASURE_DATA
 from Temperature_Measure.Analyze_Data import (load_measure_file_data,
@@ -37,6 +52,7 @@ from Temperature_Measure.Load_Data import (fill_numbers, load_numbers_list,
                                            test_numbers_dataframe,
                                            generate_msk_name,
                                            get_resonator_spc_psi_data)
+from Temperature_Measure import Control_RK
 from Temperature_Measure.Make_Measure import process_measure
 from Temperature_Measure import Report
 from Authorization.Login import LoginUser
@@ -103,6 +119,72 @@ def _restore_operator(old_login):
 
 
 # ---------------------------------------------------------------------------
+# Вспомогательные функции задания номеров и контрольных слотов
+# ---------------------------------------------------------------------------
+def _truthy(value):
+    """NaN/None -> False; 1/'1'/True -> True."""
+    if value is None:
+        return False
+    try:
+        if pd.isna(value):
+            return False
+    except Exception:
+        pass
+    return str(value).strip() in ('1', 'True', 'true', 'TRUE', 'yes')
+
+
+def _clean(value):
+    """NaN/None -> None, остальное -> непустая строка или None."""
+    if value is None:
+        return None
+    try:
+        if pd.isna(value):
+            return None
+    except Exception:
+        pass
+    text = str(value).strip()
+    return text or None
+
+
+def _parse_control_slots(job):
+    """Контрольные слоты задания: строка '1,3' -> {'1', '3'}."""
+    raw = job.get('Control_Slots')
+    if raw is None:
+        return set()
+    try:
+        if pd.isna(raw):
+            return set()
+    except Exception:
+        pass
+    out = set()
+    for part in re.split(r'[,;\s]+', str(raw).strip()):
+        if part.isdigit():
+            out.add(str(int(part)))
+    return out
+
+
+def _norm_pos(pos):
+    """Нормализация позиции: 'A001' -> 'A1' (как load_numbers_list)."""
+    pos = str(pos)
+    match = re.match(r'^([A-Za-z]+)(\d+)$', pos)
+    if match:
+        return match.group(1).upper() + str(int(match.group(2)))
+    return pos
+
+
+def _pos_circle(pos):
+    """Буквенная часть позиции ('A12' -> 'A', 'L03' -> 'L')."""
+    match = re.match(r'^([A-Za-z]+)', str(pos))
+    return match.group(1).upper() if match else ''
+
+
+def _pos_number(pos):
+    """Числовая часть позиции ('A12' -> 12)."""
+    match = re.match(r'^[A-Za-z]+(\d+)$', str(pos))
+    return int(match.group(1)) if match else None
+
+
+# ---------------------------------------------------------------------------
 # Основная точка входа
 # ---------------------------------------------------------------------------
 def run_job(job, found_file):
@@ -113,8 +195,9 @@ def run_job(job, found_file):
     """
     job_id = job['ID']
     operator = job['Operator']
-    psi_type = job['Psi_Type'] or 'ПСИ'
-    output_mode = job['Output_Mode'] or C.OUT_FILE
+    psi_type = _clean(job.get('Psi_Type')) or 'ПСИ'
+    output_mode = _clean(job.get('Output_Mode')) or C.OUT_FILE
+    control_slots = _parse_control_slots(job)
 
     # --- защита: ручной модуль занят (есть незавершённая обработка) ---
     if MEASURE_DATA.measure_data or MEASURE_DATA.slot_count:
@@ -153,13 +236,21 @@ def run_job(job, found_file):
         MEASURE_DATA.slot_count = len(file_data)
         db.log_message(f"Задание №{job_id}: слотов (партий) в файле: "
                        f"{len(file_data)}", job_id, operator)
+        if control_slots:
+            db.log_message(f"Задание №{job_id}: контрольные слоты (K.O.): "
+                           f"{', '.join(sorted(control_slots))}",
+                           job_id, operator)
 
         # --- 2. Обработка всех слотов ---------------------------------------
         ok_slots, fail_slots = [], []
         for index, row in file_data.iterrows():
             slot = str(index + 1)
             try:
-                _process_slot(job, slot, row, psi_type)
+                if slot in control_slots:
+                    _process_control_slot(job, slot, row, psi_type,
+                                          machine_type)
+                else:
+                    _process_slot(job, slot, row, psi_type, machine_type)
                 ok_slots.append(slot)
                 db.log_message(f"Задание №{job_id}: слот {slot} обработан",
                                job_id, operator)
@@ -200,12 +291,13 @@ def run_job(job, found_file):
 # ---------------------------------------------------------------------------
 # Обработка одного слота (партии)
 # ---------------------------------------------------------------------------
-def _process_slot(job, slot, row, psi_type):
+def _process_slot(job, slot, row, psi_type, machine_type):
     job_id = job['ID']
 
     # --- спецификация: задана оператором либо авто-подбор ---
-    if job['Spc_Name']:
-        spc_name = job['Spc_Name']
+    job_spc = _clean(job.get('Spc_Name'))
+    if job_spc:
+        spc_name = job_spc
     else:
         spc_list = build_spc_combo_list(row)
         if not spc_list or spc_list[0] in ('Нет', '', None):
@@ -219,12 +311,8 @@ def _process_slot(job, slot, row, psi_type):
     db.log_message(f"Задание №{job_id}: слот {slot}, спецификация "
                    f"'{spc_name}'", job_id, job['Operator'])
 
-    # --- номера: заданный начальный номер либо T0001 ---
-    df_sorted = load_numbers_list(slot)
-    pos_list = df_sorted['Positions'].to_list()
-    first_number = (job['Numbers_Str'] or 'T0001').strip() or 'T0001'
-    fill_numbers(pos_list[0], pos_list[-1], first_number, slot)
-    test_numbers_dataframe(slot)
+    # --- номера: по кругу из задания либо по всем позициям ---
+    _apply_numbers(job, slot, machine_type)
 
     # --- МСК: автоматическая генерация ---
     msk = generate_msk_name()
@@ -236,12 +324,159 @@ def _process_slot(job, slot, row, psi_type):
     process_measure(slot)
 
 
+def _apply_numbers(job, slot, machine_type):
+    """Назначает номера слоту по заданию.
+
+    Без круга (как раньше): заполнение от первой до последней позиции
+    файла от начального номера (Numbers_Str) или T0001.
+
+    С кругом: позиции берутся из файла по выбранному кругу
+    (справочник auto_protocol_circle_types); позиция под нагрузочную
+    ёмкость исключается, если в задании стоит Hide_Load_Cap; границы
+    Start_Pos/End_Pos сужают диапазон (ручное задание номеров).
+    """
+    job_id = job['ID']
+    df_sorted = load_numbers_list(slot)
+    pos_list = df_sorted['Positions'].to_list()
+
+    circle = _clean(job.get('Circle_Name'))
+    circle = circle.upper() if circle else None
+
+    if circle:
+        circle_pos = [p for p in pos_list
+                      if _pos_circle(p) == circle]
+        if not circle_pos:
+            raise ValueError(f"В файле нет позиций круга '{circle}' "
+                             f"(слот {slot})")
+
+        if _truthy(job.get('Hide_Load_Cap')):
+            circle_row = db.get_circle(machine_type, circle)
+            cap = None
+            if circle_row is not None:
+                cap_raw = circle_row.get('Load_Cap_Position')
+                if cap_raw is not None and not pd.isna(cap_raw):
+                    cap = int(cap_raw)
+            if cap is not None:
+                circle_pos = [p for p in circle_pos
+                              if _pos_number(p) != cap]
+                db.log_message(
+                    f"Задание №{job_id}: слот {slot}, круг {circle}: "
+                    f"позиция под нагрузочную ёмкость ({circle}{cap}) "
+                    f"исключена", job_id, job['Operator'])
+            else:
+                db.log_message(
+                    f"Задание №{job_id}: слот {slot}, круг {circle}: "
+                    f"в справочнике нет позиции под ёмкость — "
+                    f"исключать нечего", job_id, job['Operator'],
+                    level='WARN')
+
+        if not circle_pos:
+            raise ValueError(f"Все позиции круга '{circle}' исключены "
+                             f"(слот {slot})")
+
+        # границы ручного задания номеров (Start_Pos/End_Pos)
+        start_pos = _clean(job.get('Start_Pos'))
+        end_pos = _clean(job.get('End_Pos'))
+        norm = [_norm_pos(p) for p in circle_pos]
+        try:
+            i1 = norm.index(_norm_pos(start_pos)) if start_pos else 0
+            i2 = norm.index(_norm_pos(end_pos)) if end_pos else \
+                len(circle_pos) - 1
+            if i1 > i2:
+                i1, i2 = i2, i1
+            circle_pos = circle_pos[i1:i2 + 1]
+        except ValueError:
+            db.log_message(
+                f"Задание №{job_id}: слот {slot}: границы номеров "
+                f"({start_pos}..{end_pos}) не найдены в файле — "
+                f"используется весь круг {circle}", job_id, job['Operator'],
+                level='WARN')
+
+        pos_list = circle_pos
+        db.log_message(
+            f"Задание №{job_id}: слот {slot}, круг {circle}: "
+            f"позиции {_norm_pos(pos_list[0])}.."
+            f"{_norm_pos(pos_list[-1])} ({len(pos_list)} шт.)",
+            job_id, job['Operator'])
+
+    first_number = _clean(job.get('Numbers_Str')) or 'T0001'
+    fill_numbers(pos_list[0], pos_list[-1], first_number, slot)
+    test_numbers_dataframe(slot)
+
+
+def _process_control_slot(job, slot, row, psi_type, machine_type):
+    """Обработка слота с контрольным образцом (K.O.).
+
+    Логика повторяет ручной режим Temperature_Measure:
+    Control_RK.load_control_rk (МСК = 'K.O.', тип датчика по номиналу,
+    авто-подбор спецификаций контрольного образца) и окно задания
+    номеров в режиме K.O. (номера из таблицы control_rk).
+    """
+    job_id = job['ID']
+    operator = job['Operator']
+
+    # МСК = K.O. (контрольный образец)
+    MEASURE_DATA.add_msk(slot, C.CONTROL_MSK)
+
+    # тип контрольного датчика по номиналу (как в Control_RK.load_control_rk)
+    m_data = MEASURE_DATA.get_setupnum_data(slot)
+    nominal = float(m_data['Номинал'])
+    if 21910000 < nominal < 22070000:
+        control_type = 'T'
+    else:
+        control_type = 'RK'
+    MEASURE_DATA.set_control_type(slot, control_type)
+    db.log_message(f"Задание №{job_id}: слот {slot} — контрольный образец "
+                   f"(K.O.), тип датчика {control_type}, номинал "
+                   f"{nominal:.0f} Гц", job_id, operator)
+
+    # номера контрольных образцов из БД (control_rk)
+    numbers_list, numbers_df = Control_RK.load_control_rk_numbers(slot)
+    if not numbers_list:
+        raise ValueError("Не найдены номера контрольных образцов в БД "
+                         f"(control_rk, тип {control_type}, номинал "
+                         f"{nominal / 1e6:.3f} МГц)")
+
+    df = load_numbers_list(slot)
+    if len(numbers_list) < len(df):
+        raise ValueError(f"В control_rk меньше номеров ({len(numbers_list)}), "
+                         f"чем позиций ({len(df)})")
+    for i, idx in enumerate(df.index):
+        df.at[idx, 'Numbers'] = numbers_list[i]
+    MEASURE_DATA.set_numbers_list(slot, df)
+    db.log_message(f"Задание №{job_id}: слот {slot}, номера контрольных "
+                   f"образцов: {', '.join(numbers_list[:len(df)])}",
+                   job_id, operator)
+
+    # спецификация контрольного образца: по номерам из БД,
+    # иначе авто-подбор по номиналу (find_control_spec)
+    spc_name = Control_RK.is_numbers_in_db(slot)
+    if spc_name is None:
+        spc_list = Control_RK.find_control_spec(nominal)
+        spc_name = spc_list[0] if spc_list else None
+    if spc_name is None:
+        raise ValueError("Не найдена спецификация контрольного образца "
+                         f"(номинал {nominal:.0f} Гц)")
+    spc_data = get_resonator_spc_psi_data(spc_name)
+    if spc_data is None or spc_data.empty:
+        raise ValueError(f"Спецификация '{spc_name}' не найдена")
+    MEASURE_DATA.delete_spc_slot(slot)
+    MEASURE_DATA.add_spc_to_list(slot, spc_data)
+    db.log_message(f"Задание №{job_id}: слот {slot}, спецификация "
+                   f"контрольного образца '{spc_name}'", job_id, operator)
+
+    # МСК не генерируется (K.O.); обработка с коррекцией по эталону
+    process_measure(slot)
+
+
 # ---------------------------------------------------------------------------
 # Сохранение результатов и вывод протоколов
 # ---------------------------------------------------------------------------
 def _save_and_print(job, psi_type, output_mode):
     """Для каждого обработанного слота: сохранение в БД + PDF + вывод.
 
+    Слоты контрольных образцов (МСК = 'K.O.') в БД и протоколы
+    не выводятся — их результаты используются только для коррекции.
     Возвращает список путей созданных файлов протоколов.
     """
     job_id = job['ID']
@@ -254,6 +489,15 @@ def _save_and_print(job, psi_type, output_mode):
     for value in results:
         slot = value['Slot']
         file_slot = value['File_Slot']
+
+        # контрольный образец: сохранение/печать не выполняются
+        if MEASURE_DATA.get_msk(file_slot) == C.CONTROL_MSK:
+            db.log_message(
+                f"Задание №{job_id}: слот {slot} — контрольный образец "
+                f"(K.O.), сохранение и протокол не выполняются",
+                job_id, operator)
+            continue
+
         if psi_type == 'ПСИ':
             data = value['Psi_Data']
             data_status = value['Psi_Data_Status']
