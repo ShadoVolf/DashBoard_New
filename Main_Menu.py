@@ -28,10 +28,11 @@ except ImportError as _e:
     create_knowledge_window = None
 
 try:
-    from Spektr_Komplekt import create_spektr_komplekt_window
+    from Auto_Protocol import create_auto_protocol_window
 except ImportError as _e:
-    print(f"[Spektr_Komplekt] module not available: {_e}")
-    create_spektr_komplekt_window = None
+    print(f"[Auto_Protocol] module not available: {_e}")
+    create_auto_protocol_window = None
+
 
 
 def _open_settings(sender=None, app_data=None, user_data=None):
@@ -43,6 +44,7 @@ def _open_settings(sender=None, app_data=None, user_data=None):
         create_settings_window(dpg_ctx)
     except Exception as e:
         print(f'[Settings] open error: {e}')
+
 
 
 # Создание главного меню
@@ -117,6 +119,12 @@ def create_main_menu(dpg):
             dpg.add_menu_item(label="Измерения электрических параметров",
                               callback=show_measure_dashboard,
                               tag='Measure_M', user_data=dpg)
+            if create_auto_protocol_window is not None:
+                dpg.add_menu_item(
+                    label="Автообработка протоколов (ожидание файлов)",
+                    callback=show_auto_protocol,
+                    tag='AutoProtocol_Menu'
+                )
             if create_virtual_measure_window is not None:
                 dpg.add_menu_item(
                     label="Виртуальный замер",
@@ -128,13 +136,6 @@ def create_main_menu(dpg):
                     label="Точность настройки Спектр",
                     callback=lambda: create_knowledge_window(),
                     tag="Knowledge_Menu",
-                )
-            if create_spektr_komplekt_window is not None:
-                dpg.add_menu_item(
-                    label="Комплектация Спектр",
-                    callback=show_spektr_komplekt,
-                    tag="SpektrKomplekt_Menu",
-                    user_data=dpg,
                 )
             with dpg.menu(label="Утилиты", tag='Measure_Utils_Menu'):
                 dpg.add_menu_item(label="Добавление АЧХ",
@@ -189,23 +190,9 @@ def create_main_menu(dpg):
                 callback=lambda: console_manager.toggle_console(),
             )
 
-
 # =========================================================================
 # Callbacks
 # =========================================================================
-
-def show_spektr_komplekt(sender=None, data=None, dpg=None):
-    """Открыть окно модуля «Комплектация Спектр»."""
-    if create_spektr_komplekt_window is None:
-        print("[Spektr_Komplekt] module not loaded")
-        return
-    try:
-        create_spektr_komplekt_window(dpg)
-    except Exception as e:
-        print(f"[Spektr_Komplekt] error: {e}")
-        import traceback
-        traceback.print_exc()
-
 
 def show_pairs_window(sender=None, data=None, dpg=None):
     """Открыть окно «Формирование пар резонаторов»."""
@@ -286,6 +273,19 @@ def show_temp_profile(sender, data, dpg):
 
 def show_measure_dashboard(sender, data, dpg):
     create_main_measure_windows(dpg)
+
+
+def show_auto_protocol(sender=None, data=None):
+    """Открыть окно «Автообработка протоколов (ожидание файлов)»."""
+    if create_auto_protocol_window is None:
+        print("[Auto_Protocol] module not loaded")
+        return
+    try:
+        create_auto_protocol_window()
+    except Exception as e:
+        print(f"[Auto_Protocol] error: {e}")
+        import traceback
+        traceback.print_exc()
 
 
 def show_rt_tech_dashboard(sender, data, dpg):
