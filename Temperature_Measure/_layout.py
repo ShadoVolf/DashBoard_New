@@ -19,7 +19,7 @@ import dearpygui.dearpygui as dpg
 
 
 MENU_OFFSET = 30
-MARGIN = 8
+MARGIN = 12
 
 
 def screen_size():
@@ -55,8 +55,8 @@ def compute_main_layout():
     avail_h = max(sh - top - MARGIN, 500)
     avail_w = max(sw - MARGIN * 3, 800)
 
-    left_w = max(340, int(sw * 0.22))
-    mid_w = max(500, avail_w - left_w)
+    left_w = max(400, min(480, int(sw * 0.26)))
+    mid_w = max(520, avail_w - left_w)
 
     proc_h = max(280, int(avail_h * 0.45))
     res_h = max(280, avail_h - proc_h - MARGIN)
@@ -99,6 +99,14 @@ def dialog_rect(fraction_w=0.6, fraction_h=0.6,
     x = max(10, (sw - w) // 2)
     y = max(10, (sh - h) // 2)
     return (x, y), (w, h)
+
+
+def list_rows(reserved=260, row_px=24):
+    """Сколько строк списка помещается под шапкой окна."""
+    _, sh = screen_size()
+    top = MENU_OFFSET + MARGIN
+    avail = max(sh - top - MARGIN - reserved, 220)
+    return max(10, int(avail / row_px))
 
 
 def center_on_screen(tag, width=None, height=None):

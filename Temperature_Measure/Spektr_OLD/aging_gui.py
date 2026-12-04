@@ -6,6 +6,7 @@ import pandas as pd
 import dearpygui.dearpygui as dpg
 
 from Temperature_Measure import _layout
+from Temperature_Measure import _theme
 from Temperature_Measure.Spektr_OLD.aging_logic import (
     compute_aging, load_old_by_id, load_old_id_meta,
     search_measure_ids_by_number_partial,
@@ -75,7 +76,11 @@ class AgingWindow:
                 dpg.add_button(label='Закрыть', tag='aging_btn_close',
                                callback=self.on_close, width=100, height=30)
             dpg.add_progress_bar(tag='aging_progress',
-                                 default_value=0.0, width=-1, height=8)
+                                 default_value=0.0, width=-1, height=10)
+
+        _theme.bind(self.window_tag)
+        _theme.bind_primary('aging_btn_calc')
+        _theme.bind_progress('aging_progress')
 
     def _build_form(self):
         dpg.add_text('Расчёт старения резонаторов',

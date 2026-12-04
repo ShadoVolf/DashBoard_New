@@ -7,6 +7,7 @@ import pandas as pd
 
 from Pictures.Theme_View.Load_Themes import load_themes
 from Temperature_Measure import _layout
+from Temperature_Measure import _theme
 from Temperature_Measure.Protokol_join.Join_Measure_Data import (
     process_measure_ids_with_copy,
     search_msk_by_partial,
@@ -95,8 +96,14 @@ def create_join_data_windows(dpg):
         dpg.add_progress_bar(tag="join_data_progress",
                              default_value=0.0, width=-1, height=10)
 
-    dpg.bind_item_theme('join_data_start_button', 'Use_button_theme_rt_3')
-    dpg.bind_item_theme("join_data_progress", 'progress_bar_theme')
+    try:
+        dpg.bind_item_theme('join_data_start_button', 'Use_button_theme_rt_3')
+        dpg.bind_item_theme("join_data_progress", 'progress_bar_theme')
+    except Exception:
+        pass
+    _theme.bind('join_data_window')
+    _theme.bind_primary('join_data_start_button')
+    _theme.bind_progress('join_data_progress')
 
     fill_interface_data(dpg)
     _layout.center_on_screen('join_data_window')

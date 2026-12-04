@@ -4,16 +4,20 @@ from sqlalchemy import create_engine
 
 from Options import get_connection_string
 from Temperature_Measure import _layout
+from Temperature_Measure import _theme
 
 
 def apply_cell_color(row_data, column):
     if column in ['Status', 'Positions', 'Numbers']:
-        return ([255, 255, 0, 255] if row_data.get('Status') == 'Брак'
-                else [255, 255, 255, 255])
+        if row_data.get('Status') == 'Брак':
+            return _theme.BAD_RGB
+        if row_data.get('Status') == 'Годен':
+            return _theme.OK_RGB
+        return _theme.TEXT_RGB
     status_col = f"{column}_status"
     if status_col in row_data:
-        return [255, 0, 0, 255] if not row_data[status_col] else [255, 255, 255, 255]
-    return [255, 255, 255, 255]
+        return _theme.BAD_RGB if not row_data[status_col] else _theme.TEXT_RGB
+    return _theme.TEXT_RGB
 
 
 def create_measure_table_window(dpg, data, data_status: pd.DataFrame,
@@ -59,9 +63,22 @@ def create_measure_table_window(dpg, data, data_status: pd.DataFrame,
     with dpg.window(label="Таблица измерений", width=size[0],
                     height=size[1], pos=pos,
                     tag='measure_data_table_window'):
-        with dpg.table(header_row=True, resizable=True,
+        good = 0
+        bad = 0
+        if 'Status' in merged_data.columns:
+            good = int((merged_data['Status'] == 'Годен').sum())
+            bad = int((merged_data['Status'] == 'Брак').sum())
+        with dpg.group(horizontal=True):
+            dpg.add_text(f"Всего  {len(merged_data)}", color=_theme.MUTED_RGB)
+            dpg.add_text(f"Годных  {good}", color=_theme.OK_RGB)
+            dpg.add_text(f"Брак  {bad}",
+                         color=_theme.BAD_RGB if bad else _theme.MUTED_RGB)
+        _theme.hint("Красным отмечены параметры вне допуска.")
+        with dpg.table(header_row=True, resizable=True, row_background=True,
                        borders_innerH=True, borders_outerH=True,
-                       borders_innerV=True, tag='measure_data_table'):
+                       borders_innerV=True, tag='measure_data_table',
+                       scrollY=True, scrollX=True, height=-1,
+                       freeze_rows=1):
             for col_info in displayed_columns:
                 dpg.add_table_column(label=col_info['display'])
 
@@ -72,6 +89,7 @@ def create_measure_table_window(dpg, data, data_status: pd.DataFrame,
                         color = apply_cell_color(row.to_dict(),
                                                   col_info['original'])
                         dpg.add_text(str(cell_value), color=color)
+    _theme.bind('measure_data_table_window')
 
 
 def create_spc_table_window(dpg, spc, spc_map, main_pos=None,
@@ -97,11 +115,17 @@ def create_spc_table_window(dpg, spc, spc_map, main_pos=None,
         norms_x = max(10, sw - norms_w - 10)
         norms_y = 60
 
+    if dpg.does_item_exist('measure_norms_window'):
+        dpg.delete_item('measure_norms_window')
+
     with dpg.window(label="Нормы параметров",
                     width=norms_w, height=norms_h,
-                    pos=(norms_x, norms_y)):
+                    pos=(norms_x, norms_y),
+                    tag='measure_norms_window'):
+        _theme.section("Допуски")
         with dpg.table(header_row=True, borders_innerH=True,
-                       borders_outerH=True, borders_innerV=True):
+                       borders_outerH=True, borders_innerV=True,
+                       row_background=True, scrollY=True, height=-1):
             header_translations = {'Parameter': 'Параметр',
                                     'Max': 'Макс', 'Min': 'Мин'}
             for column in spc_display.columns:
@@ -118,6 +142,7 @@ def create_spc_table_window(dpg, spc, spc_map, main_pos=None,
                                           else f"{cell_value:.0f}")
                         else:
                             cell_value = str(cell_value)
-                        color = ([0, 255, 0, 255] if col == 'Parameter'
-                                 else [255, 0, 0, 255])
+                        color = (_theme.ACCENT_RGB if col == 'Parameter'
+                                 else _theme.TEXT_RGB)
                         dpg.add_text(cell_value, color=color)
+    _theme.bind('measure_norms_window')

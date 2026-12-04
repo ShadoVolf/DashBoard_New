@@ -1,6 +1,7 @@
 from tabulate import tabulate
 
 from Temperature_Measure import _layout
+from Temperature_Measure import _theme
 from Statistik.Operations import get_resonator_types, get_msk
 from Temperature_Measure.Load_Data import (
     get_resonator_spc_psi_data, check_serial_numbers, test_spcecification,
@@ -30,63 +31,60 @@ def create_set_msk_windows(sender, dpg):
 
     with dpg.window(label="Выбор МСК", width=size[0], height=size[1],
                     pos=pos, tag='msk_select_window'):
-        dpg.add_text("Выбор МСК")
-        with dpg.group(height=40, horizontal=False):
+        _theme.section("Подбор по номенклатуре")
+        with dpg.group(horizontal=False):
             dpg.add_combo(rq_types, user_data=dpg,
                           callback=get_nominal_spc_callback,
                           tag='nom_type_resonator_select_msk',
-                          label='Тип', default_value=rq_types[0])
+                          label='Тип', default_value=rq_types[0], width=-1)
             dpg.add_combo([], user_data=dpg, callback=get_nom_spc_callback,
                           tag='nom_nominal_resonator_select_msk',
-                          label='Номинал')
+                          label='Номинал', width=-1)
             dpg.add_combo([], user_data=dpg, callback=get_msk_list_callback,
                           tag='nom_resonator_select_msk',
-                          default_value='Нет', label='Номенклатура')
+                          default_value='Нет', label='Номенклатура', width=-1)
             dpg.add_combo([], user_data=dpg, callback=get_msk_info,
                           tag='msk_resonator_select_msk',
-                          default_value='Нет', label='МСК')
-        dpg.add_separator()
-        dpg.add_separator()
-        with dpg.group(height=40, horizontal=True):
-            with dpg.group(height=40, width=150, horizontal=False):
-                dpg.add_text("Штрих код МСК")
+                          default_value='Нет', label='МСК', width=-1)
+        _theme.section("Код, имя и суффикс")
+        with dpg.group(horizontal=True):
+            with dpg.group(width=160):
+                dpg.add_text("Штрихкод МСК", color=_theme.MUTED_RGB)
                 dpg.add_input_text(tag='bar_code_text', decimal=True,
-                                   width=150, callback=bar_code_callback,
+                                   width=-1, callback=bar_code_callback,
                                    user_data=dpg)
-            with dpg.group(height=40, width=150, horizontal=False):
-                dpg.add_text("МСК")
-                dpg.add_input_text(tag='msk_name_text', width=150,
+            with dpg.group(width=160):
+                dpg.add_text("МСК", color=_theme.MUTED_RGB)
+                dpg.add_input_text(tag='msk_name_text', width=-1,
                                    callback=bar_code_callback, user_data=dpg)
-            with dpg.group(height=40, width=150, horizontal=False):
-                dpg.add_text("Авто_Суффикс")
+            with dpg.group(width=140):
+                dpg.add_text("Автосуффикс", color=_theme.MUTED_RGB)
                 dpg.add_text('---', tag='msk_auto_sufix_text')
-            with dpg.group(height=40, width=150, horizontal=False):
-                dpg.add_text("Суффикс МСК")
+            with dpg.group(width=160):
+                dpg.add_text("Суффикс МСК", color=_theme.MUTED_RGB)
                 dpg.add_combo(get_msk_suffix_list(), user_data=dpg,
-                              tag='suffix_msk', default_value='Нет', width=150)
+                              tag='suffix_msk', default_value='Нет', width=-1)
                 with dpg.popup('suffix_msk', min_size=[80, 30]):
                     dpg.add_selectable(label="добавить",
                                        callback=show_msk_sufix_input_window,
                                        user_data=dpg, tag='suffix_add')
 
-        dpg.add_separator()
-        dpg.add_separator()
-        with dpg.group(height=40, width=250, horizontal=True):
-            dpg.add_text("Контроль номинальной частоты")
+        _theme.section("Проверки")
+        with dpg.group(horizontal=True):
+            dpg.add_text("Номинал")
             dpg.add_text("Нет", tag='nominal_control_text',
-                         color=[255, 0, 0])
-        with dpg.group(height=40, width=250, horizontal=True):
-            dpg.add_text("Контроль заданных спецификаций")
-            dpg.add_text("Нет", tag='spc_control_text', color=[255, 0, 0])
-        with dpg.group(height=40, width=250, horizontal=True):
-            dpg.add_text("Контроль заданных номеров")
-            dpg.add_text("Нет", tag='numbers_control_text', color=[255, 0, 0])
+                         color=_theme.BAD_RGB)
+            dpg.add_spacer(width=16)
+            dpg.add_text("Спецификации")
+            dpg.add_text("Нет", tag='spc_control_text', color=_theme.BAD_RGB)
+            dpg.add_spacer(width=16)
+            dpg.add_text("Номера")
+            dpg.add_text("Нет", tag='numbers_control_text', color=_theme.BAD_RGB)
+        dpg.add_spacer(height=4)
+        dpg.add_button(label='Сохранить', user_data=dpg, width=160, height=30,
+                       tag='msk_save_button', callback=test_msk_data)
         dpg.add_separator()
-        dpg.add_separator()
-        dpg.add_button(label='Сохранить', user_data=dpg, callback=test_msk_data)
-        dpg.add_separator()
-        dpg.add_separator()
-        with dpg.group(height=40, horizontal=True, tag='msk_table_group'):
+        with dpg.group(horizontal=True, tag='msk_table_group'):
             with dpg.table(
                     header_row=True, borders_innerH=True,
                     borders_outerH=True, borders_innerV=True,
@@ -113,6 +111,8 @@ def create_set_msk_windows(sender, dpg):
                     dpg.configure_item('bar_code_text', default_value=msk_id)
                     bar_code_callback('', msk_id, dpg)
                     test_msk(dpg)
+    _theme.bind('msk_select_window')
+    _theme.bind_primary('msk_save_button')
 
 
 def rebuild_msk_table(data, dpg):
@@ -207,32 +207,32 @@ def test_msk(dpg):
     test_nom_status = test_nominal_freq(msk_str, slot)
     if test_nom_status == 'OK':
         dpg.configure_item('nominal_control_text', default_value=test_nom_status,
-                           color=[0, 128, 0])
+                           color=_theme.OK_RGB)
     elif test_nom_status == 'Не полное соответствие':
         dpg.configure_item('nominal_control_text', default_value=test_nom_status,
-                           color=[255, 255, 0])
+                           color=_theme.WARN_RGB)
     else:
         dpg.configure_item('nominal_control_text', default_value=test_nom_status,
-                           color=[255, 0, 0])
+                           color=_theme.BAD_RGB)
 
     test_spc_status = test_spcecification(slot=slot)
     if test_spc_status == 'OK':
         dpg.configure_item('spc_control_text', default_value=test_spc_status,
-                           color=[0, 128, 0])
+                           color=_theme.OK_RGB)
     elif test_spc_status == 'OK (Интервал избыточен)':
         dpg.configure_item('spc_control_text', default_value=test_spc_status,
-                           color=[255, 255, 0])
+                           color=_theme.WARN_RGB)
     else:
         dpg.configure_item('spc_control_text', default_value=test_spc_status,
-                           color=[255, 0, 0])
+                           color=_theme.BAD_RGB)
 
     test_numbers_status, result_df_num = check_serial_numbers(slot, msk_str)
     if test_numbers_status == 'OK':
         dpg.configure_item('numbers_control_text',
-                           default_value=test_numbers_status, color=[0, 128, 0])
+                           default_value=test_numbers_status, color=_theme.OK_RGB)
     else:
         dpg.configure_item('numbers_control_text',
-                           default_value=test_numbers_status, color=[255, 0, 0])
+                           default_value=test_numbers_status, color=_theme.BAD_RGB)
         print("\nНесоответствующие позиции:")
         print(tabulate(result_df_num, headers='keys', tablefmt='grid',
                        showindex=False))

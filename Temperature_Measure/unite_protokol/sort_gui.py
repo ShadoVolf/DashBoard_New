@@ -1,4 +1,4 @@
-"""Интерфейс модуля совмещения протоколов (стандартная тёмная тема)."""
+"""Интерфейс модуля совмещения протоколов."""
 import threading
 import traceback
 from datetime import datetime
@@ -7,6 +7,7 @@ import pandas as pd
 import dearpygui.dearpygui as dpg
 
 from Temperature_Measure import _layout
+from Temperature_Measure import _theme
 
 from Temperature_Measure.unite_protokol.sort_logic import (
     load_resonator_types, load_specifications,
@@ -73,29 +74,10 @@ def _form_table(tag: str):
 #                  Стандартная тёмная тема DearPyGui
 # ---------------------------------------------------------------------------
 def _apply_standard_dark_theme(tag_window: str) -> None:
-    tag = "sort_std_dark_theme"
-    if not dpg.does_item_exist(tag):
-        with dpg.theme(tag=tag):
-            with dpg.theme_component(dpg.mvAll):
-                dpg.add_theme_color(dpg.mvThemeCol_WindowBg, (30, 30, 30))
-                dpg.add_theme_color(dpg.mvThemeCol_ChildBg, (26, 26, 26))
-                dpg.add_theme_color(dpg.mvThemeCol_PopupBg, (32, 32, 32))
-                dpg.add_theme_color(dpg.mvThemeCol_Border, (90, 90, 90))
-                dpg.add_theme_color(dpg.mvThemeCol_FrameBg, (55, 55, 55))
-                dpg.add_theme_color(dpg.mvThemeCol_FrameBgHovered, (75, 75, 75))
-                dpg.add_theme_color(dpg.mvThemeCol_FrameBgActive, (95, 95, 95))
-                dpg.add_theme_color(dpg.mvThemeCol_TitleBg, (20, 20, 20))
-                dpg.add_theme_color(dpg.mvThemeCol_TitleBgActive, (45, 45, 45))
-                dpg.add_theme_color(dpg.mvThemeCol_Button, (65, 65, 65))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (85, 85, 85))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (105, 105, 105))
-                dpg.add_theme_color(dpg.mvThemeCol_Header, (55, 55, 55))
-                dpg.add_theme_color(dpg.mvThemeCol_HeaderHovered, (75, 75, 75))
-                dpg.add_theme_color(dpg.mvThemeCol_HeaderActive, (95, 95, 95))
-                dpg.add_theme_color(dpg.mvThemeCol_Text, (230, 230, 230))
-                dpg.add_theme_color(dpg.mvThemeCol_TextDisabled, (150, 150, 150))
-                dpg.add_theme_color(dpg.mvThemeCol_Separator, (90, 90, 90))
-    dpg.bind_item_theme(tag_window, tag)
+    """Совместимость: раньше здесь была отдельная серая тема."""
+    _theme.bind(tag_window)
+    _theme.bind_primary("btnMerge")
+    _theme.bind_progress("progress")
 
 def _load_spc_map_for_ui(spc_name: str, psi_type: str):
     """Нормы для отображения в UI по типу протокола.
