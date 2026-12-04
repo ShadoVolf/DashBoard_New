@@ -17,8 +17,8 @@ except ImportError:
 
 def open_spec_preview(title, df, spc_name, tag="spec_preview_window",
                       note=None):
-    """Открывает окно просмотра: слева — данные по спецификации,
-    справа — нормы (Max/Min). Если спецификация не задана или не
+    """Открывает окно просмотра: слева - данные по спецификации,
+    справа - нормы (Max/Min). Если спецификация не задана или не
     совпала ни одна колонка, показываются все колонки без норм."""
     if dpg.does_item_exist(tag):
         dpg.delete_item(tag)
@@ -56,7 +56,7 @@ def open_spec_preview(title, df, spc_name, tag="spec_preview_window",
             dpg.add_text(note, color=(150, 150, 150))
         dpg.add_text(
             f"Строк: {len(mapped)}   |   Спецификация: "
-            f"{spc_name or '—'}",
+            f"{spc_name or '-'}",
             color=(180, 180, 180),
         )
         dpg.add_separator()

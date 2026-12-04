@@ -1,10 +1,10 @@
-"""Окна модуля «Измерения параметров».
+"""Окна модуля "Измерения параметров".
 
 Содержит:
   * создание трёх основных окон (файл / обработка / результаты);
   * утилитные окна (АЧХ, объединение протоколов, совмещение протоколов,
-    старение), которые открываются из меню «Измерения → Утилиты»
-    и автоматически попадают в меню «Окна» через window_manager.
+    старение), которые открываются из меню "Измерения -> Утилиты"
+    и автоматически попадают в меню "Окна" через window_manager.
 """
 import locale
 
@@ -54,7 +54,7 @@ locale.setlocale(locale.LC_ALL, 'ru_RU.UTF-8')
 
 
 # ============================================================================
-#                      Основные окна модуля «Измерения»
+#                      Основные окна модуля "Измерения"
 # ============================================================================
 def create_main_measure_windows(dpg):
     create_themes(dpg)
@@ -73,7 +73,7 @@ def create_main_measure_windows(dpg):
                 dpg.configure_item(tag, show=True)
             except Exception:
                 pass
-    _register_measure_windows(dpg)          # ← вместо configure_windows_menu
+    _register_measure_windows(dpg)          # <- вместо configure_windows_menu
     _layout.init()
 
 def create_main_measure_windows_1(dpg):
@@ -90,7 +90,7 @@ def close_all_windows(sender, data, dpg):
                 'sort_result_window', 'join_data_window', 'aging_window'):
         if dpg.does_item_exist(tag):
             dpg.delete_item(tag)
-    _register_measure_windows(dpg)          # ← обновить «Окна»
+    _register_measure_windows(dpg)          # <- обновить "Окна"
 
 def close_all_windows_1(sender, data, dpg):
     for tag in ('select_measure_file_windows', 'measure_window',
@@ -103,8 +103,8 @@ def _register_measure_windows(dpg):
     """Регистрирует ВСЕ окна модуля Измерений в window_manager.
 
     По аналогии с модулем Архив: единая точка регистрации + rebuild_menu.
-    Регистрируем и основные, и утилитные окна — тогда после первого
-    открытия модуля «Окна» уже показывает их все.
+    Регистрируем и основные, и утилитные окна - тогда после первого
+    открытия модуля "Окна" уже показывает их все.
     """
     try:
         from window_manager import register, rebuild_menu
@@ -164,10 +164,10 @@ def open_stat_result_window(dpg):
 
 
 def configure_windows_menu(dpg):
-    """Пересоздать пункт меню «Окна» для основных окон модуля.
+    """Пересоздать пункт меню "Окна" для основных окон модуля.
 
     Утилитные окна (АЧХ / объединение / совмещение / старение)
-    добавляются в это меню автоматически через window_manager —
+    добавляются в это меню автоматически через window_manager -
     при вызове rebuild_menu() ниже.
     """
     if dpg.does_item_exist('Windows_Menu'):
@@ -187,7 +187,7 @@ def configure_windows_menu(dpg):
                               callback=close_all_windows, user_data=dpg)
 
     # Восстанавливаем пункты утилитных окон, если они уже были
-    # зарегистрированы (через «Измерения → Утилиты» или через «Окна»).
+    # зарегистрированы (через "Измерения -> Утилиты" или через "Окна").
     try:
         from window_manager import rebuild_menu
         rebuild_menu()
@@ -201,8 +201,8 @@ def configure_windows_menu(dpg):
 def _register_utils_with_window_manager(dpg):
     """Зарегистрировать окна утилит в глобальном window_manager.
 
-    После register() вызывается rebuild_menu() — окна появятся
-    в меню «Окна» наряду с «Архив БД» и другими модулями.
+    После register() вызывается rebuild_menu() - окна появятся
+    в меню "Окна" наряду с "Архив БД" и другими модулями.
     """
     try:
         from window_manager import register, rebuild_menu
@@ -224,7 +224,7 @@ def _register_utils_with_window_manager(dpg):
 
 
 def open_spur_add_measure_window(dpg):
-    """Открыть/показать окно «Добавление АЧХ» (idempotent)."""
+    """Открыть/показать окно "Добавление АЧХ" (idempotent)."""
     tag = 'spur_add_measure_window'
     if dpg.does_item_exist(tag):
         dpg.configure_item(tag, show=True)
@@ -239,7 +239,7 @@ def open_spur_add_measure_window(dpg):
 
 
 def open_join_data_window(dpg):
-    """Открыть/показать окно «Объединение протоколов» (idempotent)."""
+    """Открыть/показать окно "Объединение протоколов" (idempotent)."""
     tag = 'join_data_window'
     if dpg.does_item_exist(tag):
         dpg.configure_item(tag, show=True)
@@ -254,7 +254,7 @@ def open_join_data_window(dpg):
 
 
 def open_unite_protokol_window(dpg):
-    """Открыть/показать окно «Совмещение протоколов» (idempotent)."""
+    """Открыть/показать окно "Совмещение протоколов" (idempotent)."""
     tag = 'sort_result_window'
     if dpg.does_item_exist(tag):
         dpg.configure_item(tag, show=True)
@@ -270,7 +270,7 @@ def open_unite_protokol_window(dpg):
 
 
 def open_aging_window(dpg):
-    """Открыть/показать окно «Старение (Спектр)» (idempotent)."""
+    """Открыть/показать окно "Старение (Спектр)" (idempotent)."""
     tag = 'aging_window'
     if dpg.does_item_exist(tag):
         dpg.configure_item(tag, show=True)
@@ -309,7 +309,7 @@ def center_window(dpg, name_window):
 
 
 def create_themes(dpg):
-    """Кнопки «можно запускать» / «уже сделано» и общая тема модуля."""
+    """Кнопки "можно запускать" / "уже сделано" и общая тема модуля."""
     _theme.ensure()
 
 
@@ -324,7 +324,7 @@ def create_stat_result_window(dpg):
         with dpg.group(horizontal=True):
             dpg.add_text("ИТОГ", color=_theme.ACCENT_RGB)
             dpg.add_text(
-                "Таблица  ·  сохранить в базу  ·  печать протокола",
+                "Таблица - сохранить в базу - печать протокола",
                 color=_theme.MUTED_RGB,
             )
         dpg.add_separator()
@@ -339,7 +339,7 @@ def create_select_file_window(dpg):
                     width=size[0], height=size[1], pos=pos,
                     tag='select_measure_file_windows'):
         _theme.section("Файл измерений")
-        _theme.hint("Enter по ID — быстрый переход. Или выберите из списка.")
+        _theme.hint("Enter по ID - быстрый переход. Или выберите из списка.")
         dpg.add_input_text(
             hint="ID файла и Enter",
             on_enter=True, callback='',
@@ -373,7 +373,7 @@ def create_select_file_window(dpg):
             tag='file_select_open_button',
             callback=_open_selected_file, user_data=dpg,
         )
-        _theme.hint("ПКМ по строке списка — то же действие.")
+        _theme.hint("ПКМ по строке списка - то же действие.")
     _theme.bind('select_measure_file_windows')
     _theme.bind_primary('file_select_open_button')
     try:
@@ -518,7 +518,7 @@ def get_file_inf(sender, data, dpg):
                     dpg.add_text(str(row['Temp']) + ' Шаг ' + str(row['Temp_Step']))
                 dpg.add_text(row['CL_Metod'])
                 dpg.add_text(row['CL_Value'])
-                # fast/legacy по настройке «Быстрый поиск спецификаций»
+                # fast/legacy по настройке "Быстрый поиск спецификаций"
                 spc_list = build_spc_combo_list(row)
                 dpg.add_combo(spc_list, user_data=dpg,
                               tag='spc_' + str(count) + 'select', width=270,
@@ -707,7 +707,7 @@ def update_result_table(dpg):
                    horizontal=False, width=-1):
         if len(data) == 0:
             dpg.add_text(
-                "Пока пусто. Откройте файл и нажмите «ПУСК» в строке программы.",
+                'Пока пусто. Откройте файл и нажмите "ПУСК" в строке программы.',
                 color=_theme.MUTED_RGB, wrap=-1,
             )
         try:

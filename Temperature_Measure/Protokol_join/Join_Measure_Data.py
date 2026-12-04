@@ -36,7 +36,7 @@ _INTERVAL_RE = re.compile(
 
 
 def _normalize_number(n):
-    """'XL0001' → 'XL1', 'lk4737' → 'LK4737', 123 → '123'."""
+    """'XL0001' -> 'XL1', 'lk4737' -> 'LK4737', 123 -> '123'."""
     if n is None:
         return ''
     s = str(n).strip().upper()
@@ -50,7 +50,7 @@ def _normalize_number(n):
 def _parse_numbers_filter(text):
     """Разобрать 'XL0001, XL0005-XL0025' в (set нормализованных строк, warnings).
 
-    Возвращает (None, []) если строка пустая — это значит «фильтр не задан».
+    Возвращает (None, []) если строка пустая - это значит "фильтр не задан".
     """
     if not text or not str(text).strip():
         return None, []
@@ -85,12 +85,12 @@ def _parse_numbers_filter(text):
 
     return result, warnings
 # ============================================================================
-#  Логирование загрузки/разборки данных — всегда в консоль + в лог-файл
+#  Логирование загрузки/разборки данных - всегда в консоль + в лог-файл
 # ============================================================================
 def _log_load(msg):
     """Гарантированный вывод в консоль + дублирование в app.log.
 
-    print идёт в sys.__stdout__ — это ОРИГИНАЛЬНЫЙ stdout, он не
+    print идёт в sys.__stdout__ - это ОРИГИНАЛЬНЫЙ stdout, он не
     перехватывается, даже когда в фоновом потоке выполняется
     sys.stdout = StringIO(). Поэтому диагностика загрузки видна
     оператору вживую.
@@ -122,7 +122,7 @@ def _log_df(title, df, max_rows=50):
     try:
         table = tabulate(
             df_show, headers='keys', tablefmt='grid',
-            showindex=False, missingval='—',
+            showindex=False, missingval='-',
         )
     except Exception as e:
         table = f"<tabulate error: {e}>\n{df_show.to_string()}"
@@ -131,7 +131,7 @@ def _log_df(title, df, max_rows=50):
 
 # ---------------------------------------------------------------------------
 # Fallback-колонки psidata (аналог _PARAM_FALLBACKS в Archive_Data).
-# Ключ — Parameter_Name из spc_map_table, значение — реальная колонка psidata.
+# Ключ - Parameter_Name из spc_map_table, значение - реальная колонка psidata.
 # Для Rmax-Rmin исторические записи хранят значение в RR1, а колонка
 # `Rmax-Rmin` в psidata пустая (NULL).
 # ---------------------------------------------------------------------------
@@ -152,9 +152,9 @@ def _resolve_psidata_column(spc_row):
     """Реальная колонка psidata, из которой читать значения параметра.
 
     Для Rmax-Rmin fallback = RR1 (исторические записи там, где Rmax-Rmin = NULL).
-    Для остальных — Parameter_Name (после rename он совпадает с колонкой data).
+    Для остальных - Parameter_Name (после rename он совпадает с колонкой data).
     Use (флаг спецификации) НЕЛЬЗЯ использовать как имя колонки psidata:
-    например, у параметра F Use='Ft', но колонка psidata — F, а не Ft.
+    например, у параметра F Use='Ft', но колонка psidata - F, а не Ft.
     """
     param = spc_row.get('Parameter_Name') if hasattr(spc_row, 'get') else None
     return _PARAM_FALLBACKS.get(param) or param
@@ -177,7 +177,7 @@ def load_spc_map(row):
     engine = create_engine(str(Options.get_connection_string()))
     sql = "SELECT * FROM `spc_map_table` ORDER BY `ID`"
     spc_map = pd.read_sql(sql, engine)
-    _log_df("spc_map_table — полная таблица", spc_map)
+    _log_df("spc_map_table - полная таблица", spc_map)
 
     def _is_enabled(x):
         try:
@@ -186,7 +186,7 @@ def load_spc_map(row):
             return False
 
     filtered_spc = spc_map[spc_map.apply(_is_enabled, axis=1)]
-    _log_df("spc_map_table — после фильтра по флагам спецификации", filtered_spc)
+    _log_df("spc_map_table - после фильтра по флагам спецификации", filtered_spc)
 
     def _to_result(spc_row):
         max_col, min_col = _resolve_bound_columns(spc_row)
@@ -195,31 +195,31 @@ def load_spc_map(row):
         _log_load(
             f"\n[spc_map] Параметр {spc_row['Parameter_Name']!r}:\n"
             f"    spc_map.Use  = {spc_row['Use']!r}  "
-            f"→ psidata колонка = {psi_col!r}\n"
+            f"-> psidata колонка = {psi_col!r}\n"
             f"    spc_map.Max  = {spc_row['Max']!r}  "
-            f"→ spec колонка = {max_col!r}\n"
+            f"-> spec колонка = {max_col!r}\n"
             f"    spc_map.Min  = {spc_row['Min']!r}  "
-            f"→ spec колонка = {min_col!r}\n"
+            f"-> spec колонка = {min_col!r}\n"
             f"    spc_map.Code = {spc_row['Code']!r}"
         )
 
         def _bound(col_name):
             if not col_name:
-                _log_load(f"      норма {col_name!r}: имя не задано → None")
+                _log_load(f"      норма {col_name!r}: имя не задано -> None")
                 return None
             if col_name not in row.index:
-                _log_load(f"      норма {col_name!r}: колонки нет в спецификации → None")
+                _log_load(f"      норма {col_name!r}: колонки нет в спецификации -> None")
                 return None
             v = row[col_name]
             if v is None or v == 'no':
-                _log_load(f"      норма {col_name}={v!r}: нет нормы → None")
+                _log_load(f"      норма {col_name}={v!r}: нет нормы -> None")
                 return None
             try:
                 fv = float(v)
                 _log_load(f"      норма {col_name} = {fv}")
                 return fv
             except (TypeError, ValueError):
-                _log_load(f"      норма {col_name}={v!r}: не число → None")
+                _log_load(f"      норма {col_name}={v!r}: не число -> None")
                 return None
 
         return pd.Series({
@@ -231,19 +231,19 @@ def load_spc_map(row):
         })
 
     result_df = filtered_spc.apply(_to_result, axis=1)
-    _log_df("spc_map — после разбора (Parameter / Psidata_Column / Max / Min / Code)",
+    _log_df("spc_map - после разбора (Parameter / Psidata_Column / Max / Min / Code)",
             result_df)
 
     logging.info('Спецификация ПСИ загружена')
 
-    # Rsp* и фазовые шумы (Shum…Shum4) не участвуют в обработке ТИ /
+    # Rsp* и фазовые шумы (Shum...Shum4) не участвуют в обработке ТИ /
     # psidata (нет в psidata_map_table).
     _EXCLUDE = {'Rsp0', 'Rsp1', 'Rsp2', 'Shum', 'Shum1', 'Shum2', 'Shum3', 'Shum4'}
     df = result_df[
         ~result_df['Parameter'].isin(_EXCLUDE)
         & ~result_df['Parameter'].astype(str).str.startswith('Shum')
     ]
-    _log_df("spc_map — итог (исключены Rsp0/1/2 и Shum*)", df)
+    _log_df("spc_map - итог (исключены Rsp0/1/2 и Shum*)", df)
     return df
 
 
@@ -262,8 +262,8 @@ def get_available_parameters(spc_data, data_columns):
 
     missing = [p for p in spc_params.index if p not in available_params]
     if missing:
-        _log_load(f"[get_available_parameters] ⚠ ПРОПУЩЕНЫ (нет в данных): {missing}")
-    _log_load(f"[get_available_parameters] ✓ БУДУТ проверяться: {available_params}")
+        _log_load(f"[get_available_parameters] ! ПРОПУЩЕНЫ (нет в данных): {missing}")
+    _log_load(f"[get_available_parameters] OK БУДУТ проверяться: {available_params}")
 
     if not available_params:
         raise ValueError("Ни один параметр из spc_data не найден в data.columns")
@@ -490,8 +490,8 @@ def print_results(result_df, result_df2, stats_df, result_anomal):
 def set_specification_to_data(spc_data, data, anomal_use=True):
     data = data.copy()
 
-    # ▼ Fallback: если для параметра задана Psidata_Column, отличная от
-    # Parameter (например, Rmax-Rmin → RR1), заполняем NaN в колонке
+    # v Fallback: если для параметра задана Psidata_Column, отличная от
+    # Parameter (например, Rmax-Rmin -> RR1), заполняем NaN в колонке
     # Parameter значениями из Psidata_Column. Валидация читает data[Parameter],
     # поэтому без этого шага Rmax-Rmin всегда был бы NULL для исторических
     # записей, где данные лежат в RR1.
@@ -512,7 +512,7 @@ def set_specification_to_data(spc_data, data, anomal_use=True):
                         f"{param!r} заполнены из {psi_col!r}"
                     )
 
-    _log_load(f"\n[set_spec] ▶ Входные данные: shape={data.shape}")
+    _log_load(f"\n[set_spec] > Входные данные: shape={data.shape}")
     _log_df("set_spec: spc_data (Parameter / Psidata_Column / Max / Min / Code)",
             spc_data.reset_index(drop=True))
     _log_df("set_spec: первые 5 строк проверяемых данных", data.head(5), max_rows=5)
@@ -520,7 +520,7 @@ def set_specification_to_data(spc_data, data, anomal_use=True):
     spc_params = get_available_parameters(spc_data, data.columns)
 
     params = spc_params.index.tolist()
-    _log_load(f"[set_spec] Проверяемых параметров: {len(params)} → {params}")
+    _log_load(f"[set_spec] Проверяемых параметров: {len(params)} -> {params}")
 
     spc_params = process_min_max(spc_params)
     _log_df("set_spec: spc_params после обработки Min/Max/Code",
@@ -610,7 +610,7 @@ def create_spc_map_otk(spc_map, row):
     engine = create_engine(str(Options.get_connection_string()))
     sql = "Select * from `spc_dopusk_map_table` order by `ID`"
     dopusk_map = pd.read_sql(sql, engine)
-    _log_df("spc_dopusk_map_table — карта допусков ОТК", dopusk_map)
+    _log_df("spc_dopusk_map_table - карта допусков ОТК", dopusk_map)
 
     dopusk_map.drop('ID', axis=1)
     dopusk_df = dopusk_map.apply(
@@ -668,10 +668,10 @@ def create_spc_map_otk(spc_map, row):
     result_df = result_df[['Parameter', 'Max', 'Min', 'Code']]
     '''
     result_df = merged_df.apply(apply_tolerance, axis=1)
-    # Psidata_Column сохраняем — он нужен в set_specification_to_data
+    # Psidata_Column сохраняем - он нужен в set_specification_to_data
     # для fallback-заполнения Rmax-Rmin из RR1.
     result_df = result_df[['Parameter', 'Psidata_Column', 'Max', 'Min', 'Code']]
-    _log_df("Спецификация ОТК — после применения допусков", result_df)
+    _log_df("Спецификация ОТК - после применения допусков", result_df)
 
     logging.info('Спецификация ОТК загружена')
     logging.info("\nСпецификация ОТК на изделие:\n" + tabulate(
@@ -679,7 +679,7 @@ def create_spc_map_otk(spc_map, row):
         headers='keys',
         tablefmt='grid',
         showindex=False,
-        missingval='—'
+        missingval='-'
     ))
     return result_df
 
@@ -751,9 +751,9 @@ def copy_psi_data(engine, source_measure_ids, valid_numbers, new_measure_id,
                   psi_type='ОТК'):
     """Копирует годные строки из исходных замеров в новый Measure_ID.
 
-    psi_type — 'ПСИ' / 'ОТК': явно перезаписывается в psidata.psi_type
+    psi_type - 'ПСИ' / 'ОТК': явно перезаписывается в psidata.psi_type
     для всех скопированных строк (иначе унаследуется от источников).
-    Если колонки psi_type в psidata нет — тихо пропускаем
+    Если колонки psi_type в psidata нет - тихо пропускаем
     (обратная совместимость со старой схемой).
     """
     try:
@@ -859,7 +859,7 @@ def copy_psi_data(engine, source_measure_ids, valid_numbers, new_measure_id,
                 )
             else:
                 logging.warning(
-                    " Внимание: в psidata нет колонки 'psi_type' — "
+                    " Внимание: в psidata нет колонки 'psi_type' - "
                     "тип протокола не записан"
                 )
 
@@ -993,7 +993,7 @@ def copy_psidatatemp_data(engine, source_measure_ids, valid_numbers, new_measure
             source_data = pd.read_sql(select_sql, conn, params=params)
 
             if source_data.empty:
-                logging.info("✓ Нет данных для копирования в psidatatemp")
+                logging.info("OK Нет данных для копирования в psidatatemp")
                 return 0
 
             if 'RecordId' in source_data.columns:
@@ -1026,9 +1026,9 @@ def copy_rejected_data(engine, measure_ids, rejected_numbers, new_measure_id,
                        psi_type='ОТК'):
     """Копирует бракованные строки в новый Measure_ID (psidata + psidatatemp).
 
-    psi_type — 'ПСИ' / 'ОТК': явно перезаписывается в psidata.psi_type
+    psi_type - 'ПСИ' / 'ОТК': явно перезаписывается в psidata.psi_type
     для каждой скопированной строки (иначе унаследуется от источника).
-    Если колонки psi_type нет — тихо пропускаем.
+    Если колонки psi_type нет - тихо пропускаем.
     """
     try:
         total_psi_copied = 0
@@ -1216,7 +1216,7 @@ def copy_rejected_data(engine, measure_ids, rejected_numbers, new_measure_id,
 
                 except Exception as e:
                     logging.exception(
-                        f"✗ Ошибка при копировании бракованного "
+                        f"X Ошибка при копировании бракованного "
                         f"номера {number}: {e}"
                     )
                     continue
@@ -1233,7 +1233,7 @@ def copy_rejected_data(engine, measure_ids, rejected_numbers, new_measure_id,
         return total_psi_copied, total_temp_copied
 
     except Exception as e:
-        logging.exception(f"✗ Ошибка при копировании бракованных данных: {e}")
+        logging.exception(f"X Ошибка при копировании бракованных данных: {e}")
         return 0, 0
 
 
@@ -1258,7 +1258,7 @@ def get_table_counts(engine, measure_id):
 def show_progress(current, total, prefix="", length=50):
     percent = current / total
     filled_length = int(length * percent)
-    bar = "█" * filled_length + "─" * (length - filled_length)
+    bar = "#" * filled_length + "-" * (length - filled_length)
     sys.stdout.write(f"\r{prefix} |{bar}| {current}/{total} ({percent:.1%})")
     sys.stdout.flush()
 
@@ -1277,7 +1277,7 @@ def get_all_numbers_from_measure_ids(engine, measure_ids):
                 numbers = [row[0] for row in result]
                 all_numbers.update(numbers)
         except Exception as e:
-            logging.exception(f"✗ Ошибка при получении номеров из Measure_ID {measure_id}: {e}")
+            logging.exception(f"X Ошибка при получении номеров из Measure_ID {measure_id}: {e}")
 
     return all_numbers
 
@@ -1412,18 +1412,18 @@ def _write_join_log(engine, source_measure_ids, new_measure_id,
                 'dur':    float(duration) if duration is not None else None,
             })
         _log_load(
-            f"[join_log] ✓ Запись в psi_join_log: "
+            f"[join_log] OK Запись в psi_join_log: "
             f"new_measure_id={new_measure_id}, success={success}"
         )
         return True
     except Exception as e:
         # Логирование не должно ронять объединение
-        logging.exception(f"[join_log] ✗ Ошибка записи в psi_join_log: {e}")
+        logging.exception(f"[join_log] X Ошибка записи в psi_join_log: {e}")
         return False
 
 
 def get_join_history(limit: int = 50, engine=None) -> pd.DataFrame:
-    """Последние N операций объединения — для UI/аудита."""
+    """Последние N операций объединения - для UI/аудита."""
     eng = _get_engine(engine)
     try:
         _ensure_join_log_table(eng)
@@ -1438,9 +1438,9 @@ def process_measure_ids_with_copy(measure_ids, msk=None, program_type=None,
                                    only_good=False, numbers_filter=None):
     """Основная функция для обработки списка Measure_ID с копированием в новый замер.
 
-    only_good      — если True, в новый протокол попадут только годные изделия.
-    numbers_filter — set нормализованных номеров (см. _parse_numbers_filter).
-                     None — фильтр не задан (все номера).
+    only_good      - если True, в новый протокол попадут только годные изделия.
+    numbers_filter - set нормализованных номеров (см. _parse_numbers_filter).
+                     None - фильтр не задан (все номера).
     """
     engine = create_engine(str(Options.get_connection_string()))
 
@@ -1461,20 +1461,20 @@ def process_measure_ids_with_copy(measure_ids, msk=None, program_type=None,
 
     psi_map_sql = "SELECT * FROM psidata_map_table"
     psi_map = pd.read_sql(psi_map_sql, engine)
-    _log_df("psidata_map_table — маппинг Field ↔ Parameter", psi_map)
+    _log_df("psidata_map_table - маппинг Field <-> Parameter", psi_map)
 
     column_mapping = dict(zip(psi_map['Field'], psi_map['Parameter']))
 
-    _log_load(f"[process] Маппинг Field→Parameter "
+    _log_load(f"[process] Маппинг Field->Parameter "
               f"({len(column_mapping)} записей):")
     for f, p in column_mapping.items():
-        _log_load(f"    {f!r:>20} → {p!r}")
+        _log_load(f"    {f!r:>20} -> {p!r}")
 
     all_results = []
     all_valid_numbers = []
     all_merged_dfs = []
 
-    # ▼ Для расчёта rejected: множество нормализованных номеров ВСЕХ годных
+    # v Для расчёта rejected: множество нормализованных номеров ВСЕХ годных
     #   (не только попавших в numbers_filter).
     all_good_numbers_norm = set()
 
@@ -1515,14 +1515,14 @@ def process_measure_ids_with_copy(measure_ids, msk=None, program_type=None,
         psi_sql = f"SELECT * FROM psidata WHERE Measure_ID = {measure_id}"
         psi_data = pd.read_sql(psi_sql, engine)
 
-        _log_load(f"\n[process] ▶ Measure_ID {measure_id} "
+        _log_load(f"\n[process] > Measure_ID {measure_id} "
                   f"({i + 1}/{len(measure_ids)})")
 
         if psi_data.empty:
             logging.warning(f" Данные для Measure_ID {measure_id} не найдены")
             continue
 
-        _log_load(f"[process] psidata: {len(psi_data)} строк × "
+        _log_load(f"[process] psidata: {len(psi_data)} строк x "
                   f"{len(psi_data.columns)} колонок")
         _log_load(f"[process] Колонки psidata: {list(psi_data.columns)}")
         _log_df(f"psidata (Measure_ID={measure_id}, первые 3 строки)",
@@ -1533,7 +1533,7 @@ def process_measure_ids_with_copy(measure_ids, msk=None, program_type=None,
         _log_load("[process] После переименования колонок:")
         for old in psi_data.columns:
             if old in column_mapping:
-                _log_load(f"    {old!r} → {column_mapping[old]!r}")
+                _log_load(f"    {old!r} -> {column_mapping[old]!r}")
         _log_load(f"[process] Итоговые колонки: "
                   f"{list(psi_data_renamed.columns)}")
 
@@ -1578,7 +1578,7 @@ def process_measure_ids_with_copy(measure_ids, msk=None, program_type=None,
                 map_spc_otk, spc_psi_data
             )
 
-            _log_load(f"[process]   ✓ {spc_name!r}: "
+            _log_load(f"[process]   OK {spc_name!r}: "
                       f"годных={int(result_df['Status'].sum())}, "
                       f"брак={len(result_df) - int(result_df['Status'].sum())}")
             _log_df(f"stats_df для {spc_name!r}", stats_df)
@@ -1645,8 +1645,8 @@ def process_measure_ids_with_copy(measure_ids, msk=None, program_type=None,
     if only_good:
         rejected_to_copy = set()
         _log_load(
-            "[process] Режим «только годные»: бракованные в новый "
-            "протокол не попадут"
+            '[process] Режим "только годные": бракованные в новый '
+            'протокол не попадут'
         )
     elif numbers_filter is not None:
         rejected_to_copy = {
@@ -1668,7 +1668,7 @@ def process_measure_ids_with_copy(measure_ids, msk=None, program_type=None,
         missing = numbers_filter - found_norm
         if missing:
             _log_load(
-                f"[process] ⚠ Номера из whitelist не найдены в данных "
+                f"[process] ! Номера из whitelist не найдены в данных "
                 f"({len(missing)} шт.): {sorted(missing)[:20]}"
             )
 
@@ -1692,7 +1692,7 @@ def process_measure_ids_with_copy(measure_ids, msk=None, program_type=None,
     if final_result.empty and not rejected_to_copy:
         print("Нет данных для копирования в новый протокол "
               "(фильтр не дал результатов).")
-        _write_join_log(  # ← добавить блок
+        _write_join_log(  # <- добавить блок
             engine, measure_ids, None,
             msk, program_type, operator, psi_type,
             only_good, numbers_filter,
@@ -1775,7 +1775,7 @@ def process_measure_ids_with_copy(measure_ids, msk=None, program_type=None,
 
             for idx, number in enumerate(unique_numbers):
                 logging.info(f"   {idx + 1:3d}. {number}")
-        _write_join_log(  # ← добавить блок
+        _write_join_log(  # <- добавить блок
             engine, measure_ids, new_measure_id,
             msk, program_type, operator, psi_type,
             only_good, numbers_filter,
@@ -1797,7 +1797,7 @@ def process_measure_ids_with_copy(measure_ids, msk=None, program_type=None,
         _log_load("=" * 70)
 
         return new_measure_id, final_psi_count, final_temp_count
-    _write_join_log(  # ← добавить блок
+    _write_join_log(  # <- добавить блок
         engine, measure_ids, None,
         msk, program_type, operator, psi_type,
         only_good, numbers_filter,
@@ -1839,7 +1839,7 @@ def _get_archive_lookup_module():
         return Archive_Lookup
     except ImportError:
         pass
-    logging.info("[search] Archive_Lookup недоступен — "
+    logging.info("[search] Archive_Lookup недоступен - "
                  "поиск пойдёт напрямую по psidata")
     return None
 
@@ -1869,7 +1869,7 @@ def search_msk_by_partial(partial, limit: int = 200, engine=None) -> list:
     """Поиск МСК по частичному совпадению.
 
     Сначала пробует `search_archive_msk` из архивного модуля (если
-    доступен), затем — прямой SQL-запрос к `psidata`. Возвращает
+    доступен), затем - прямой SQL-запрос к `psidata`. Возвращает
     список строк, отсортированный по МСК.
     """
     if not partial or not str(partial).strip():
@@ -1908,9 +1908,9 @@ def search_measure_ids_by_msk_partial(partial_msk, limit: int = 200,
     """Замеры для МСК, найденного поиском (как в модуле Архив).
 
     Ключевое отличие от поиска по подстроке: здесь МСК уже выбран
-    оператором из combo, поэтому фильтр — ТОЧНОЕ совпадение
+    оператором из combo, поэтому фильтр - ТОЧНОЕ совпадение
     `MSK = :msk` (как `load_measure_ids_by_msk` в Archive_Data),
-    а не `LIKE '%…%'`.
+    а не `LIKE '%...%'`.
 
     Возвращает DataFrame:
         Measure_ID, Sample_N, MSK, Spc, Date, N_Count
@@ -1949,7 +1949,7 @@ def search_measure_ids_by_number_partial(partial, limit: int = 500,
     """Поиск основных замеров по подстроке номера резонатора.
 
     Использует `Archive_Lookup` (если доступен) + fallback на
-    `psidata.N LIKE '%partial%'` + self-heal справочника — точно так
+    `psidata.N LIKE '%partial%'` + self-heal справочника - точно так
     же, как в модуле старения `aging_logic`.
 
     Возвращает DataFrame:
@@ -2067,7 +2067,7 @@ def search_measure_ids_by_number_partial(partial, limit: int = 500,
 
 
 def get_measure_summary(measure_id, engine=None) -> dict:
-    """Краткая информация о замере — для панели «Основной замер».
+    """Краткая информация о замере - для панели "Основной замер".
 
     Возвращает dict:
         measure_id, msk, spc, date, file, n_count,
@@ -2171,7 +2171,7 @@ if __name__ == "__main__":
     end_time = time.time()
     execution_time = end_time - start_time
 
-    logging.info(f"\n️ Общее время выполнения: {execution_time:.2f} секунд")
+    logging.info(f"\n Общее время выполнения: {execution_time:.2f} секунд")
 
     if new_measure_id:
         logging.info(f"\n Готово! Новый замер {new_measure_id} создан успешно.")

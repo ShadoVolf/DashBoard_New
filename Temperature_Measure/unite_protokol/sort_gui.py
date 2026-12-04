@@ -27,8 +27,8 @@ from Temperature_Measure.unite_protokol.sort_logic import (
     protocol_number_exists,
     find_secondary_measure_candidates,
     load_measure_psi_type,
-    reserve_measure_id,          # ← NEW
-    save_merged_rows,            # ← NEW
+    reserve_measure_id,          # <- NEW
+    save_merged_rows,            # <- NEW
 )
 from Archive_View.Archive_Data import (
     load_measure_ids_by_msk, load_archive_by_measure_id,
@@ -265,7 +265,7 @@ class SortResultWindow:
                 dpg.add_text("")
                 dpg.add_text("")
                 dpg.add_text("")
-            # ▼ НОВАЯ СТРОКА: тип протокола + кнопка «Спецификация»
+            # v НОВАЯ СТРОКА: тип протокола + кнопка "Спецификация"
             with dpg.table_row():
                 dpg.add_text("Тип протокола")
                 dpg.add_combo(
@@ -306,7 +306,7 @@ class SortResultWindow:
     def _build_search_panel(self):
         """Поиск замеров по частичному МСК и по номеру резонатора.
 
-        Результат выбора сразу заполняет edtType → edtSpc → edtMsk → cmb_ID
+        Результат выбора сразу заполняет edtType -> edtSpc -> edtMsk -> cmb_ID
         (через существующий _on_mid_direct, без дублирования логики).
         """
         # ---------------- Поиск по МСК ----------------
@@ -428,7 +428,7 @@ class SortResultWindow:
                 f'По номеру "{partial}" ничего не найдено')
 
     def _on_search_mid_selected(self, sender=None, app_data=None):
-        """Combo выбора замера — заполнить основной замер."""
+        """Combo выбора замера - заполнить основной замер."""
         label = app_data if app_data else (
             dpg.get_value(sender) if sender else None)
         mid = self._extract_mid_from_label(label)
@@ -459,7 +459,7 @@ class SortResultWindow:
         """Возвращает целочисленный Measure_ID из combo.
 
         Поддерживает оба вида значений:
-          * int (обычный режим — из load_measure_ids_*)
+          * int (обычный режим - из load_measure_ids_*)
           * str '253799 | N=SU8525 | ...' (режим автоподбора)
         """
         raw = dpg.get_value(combo_tag)
@@ -811,7 +811,7 @@ class SortResultWindow:
         if app_data:
             if not self._get_mid_from_combo("cmb_ID"):
                 self._show_error(
-                    "Сначала выберите основной замер — "
+                    "Сначала выберите основной замер - "
                     "автоподбор ищет по его номерам резонаторов."
                 )
                 dpg.set_value("chk_auto_secondary", False)
@@ -918,16 +918,16 @@ class SortResultWindow:
 
         if key == "secondary" and not dpg.get_value("chkUse1"):
             self._show_error(
-                "Дополнительный замер отключён.\n"
-                "Поставьте флажок «Дополнительный замер» "
-                "и нажмите «Просмотр» ещё раз."
+                'Дополнительный замер отключён.\n'
+                'Поставьте флажок "Дополнительный замер" '
+                'и нажмите "Просмотр" ещё раз.'
             )
             return
         if key == "old" and not dpg.get_value("chkUse2"):
             self._show_error(
-                "Старение отключено.\n"
-                "Поставьте флажок «Старение» "
-                "и нажмите «Просмотр» ещё раз."
+                'Старение отключено.\n'
+                'Поставьте флажок "Старение" '
+                'и нажмите "Просмотр" ещё раз.'
             )
             return
 
@@ -1017,7 +1017,7 @@ class SortResultWindow:
         print(f"[old] _load_old_sources: msk={msk_o!r}, "
               f"mid={mid_o!r}, old_id={old_id!r}")
 
-        # 1) основной вариант — все три фильтра
+        # 1) основной вариант - все три фильтра
         if msk_o or mid_o or old_id:
             df = load_old_data(msk_o, mid_o, old_id)
             print(f"[old] [msk+mid+old_id]: {len(df)} строк")
@@ -1082,7 +1082,7 @@ class SortResultWindow:
             self._show_error("Заполните основной замер")
             return
 
-        # ▼ Собираем источники → Notes
+        # v Собираем источники -> Notes
         source_ids = {'main': id_main}
         if dpg.get_value("chkUse1"):
             mid2 = self._get_mid_from_combo("cmb_ID1")
@@ -1095,7 +1095,7 @@ class SortResultWindow:
         self._source_ids = source_ids
         notes = self._build_notes()
 
-        # ▼ Параметры заголовка фиксируем до запуска потока
+        # v Параметры заголовка фиксируем до запуска потока
         program_type = dpg.get_value("program_type") or None
         operator_name = dpg.get_value("operator") or None
         file_name = dpg.get_value("sort_file_name") or None
@@ -1152,7 +1152,7 @@ class SortResultWindow:
                 self._merged_df = main_df
                 self._protocol_number = self._generate_protocol_number()
 
-                # ▼ Регистрируем заголовок: получаем Measure_ID сразу
+                # v Регистрируем заголовок: получаем Measure_ID сразу
                 dpg.set_value("progress", 0.85)
                 try:
                     self._measure_id = reserve_measure_id(
@@ -1164,7 +1164,7 @@ class SortResultWindow:
                         notes=notes,
                     )
                 except Exception as e_id:
-                    # Строки готовы, но заголовок не создан → нельзя ни
+                    # Строки готовы, но заголовок не создан -> нельзя ни
                     # печатать (нет Measure_ID), ни сохранять psidata.
                     self._merged_df = None
                     raise RuntimeError(
@@ -1199,7 +1199,7 @@ class SortResultWindow:
             self._show_error("Заполните основной замер")
             return
 
-        # ▼ Источники для Notes
+        # v Источники для Notes
         source_ids = {'main': id_main}
         if dpg.get_value("chkUse1"):
             mid2 = self._get_mid_from_combo("cmb_ID1")
@@ -1266,7 +1266,7 @@ class SortResultWindow:
 
                 dpg.set_value("merge_status_text",
                               f"Готово: {len(main_df)} строк")
-                # ▼ UI: Measure_ID появится только после сохранения
+                # v UI: Measure_ID появится только после сохранения
                 dpg.set_value(
                     "merge_protocol_text",
                     "Не сохранён (сохраните для получения Measure_ID)")
@@ -1335,7 +1335,7 @@ class SortResultWindow:
                     msk2 = dpg.get_value("edtMsk1") or None
                     mid2 = self._get_mid_from_combo("cmb_ID1")
                     # spc2 не обязателен: в режиме автоподбора замер
-                    # может иметь другую спецификацию — _load_with_fallback
+                    # может иметь другую спецификацию - _load_with_fallback
                     # сам упадёт на load_psidata_by_measure_id.
                     if mid2:
                         dpg.set_value("progress", 0.3)
@@ -1396,7 +1396,7 @@ class SortResultWindow:
         """
         try:
             candidate = get_next_protocol_number()
-            # защита от гонки: если номер уже появился в БД — берём следующий
+            # защита от гонки: если номер уже появился в БД - берём следующий
             for _ in range(20):
                 if not protocol_number_exists(candidate):
                     return str(candidate)
@@ -1404,7 +1404,7 @@ class SortResultWindow:
             return str(candidate)
         except Exception as e:
             print(f"[_generate_protocol_number] fallback: {e}")
-            # аварийный fallback — тоже числовой
+            # аварийный fallback - тоже числовой
             return datetime.now().strftime('%Y%m%d%H%M%S')
 
     def _open_merged_window(self):
@@ -1426,8 +1426,8 @@ class SortResultWindow:
         spc_name = dpg.get_value("edtSpc") or ""
         if not spc_name:
             self._show_error(
-                "Сначала выберите спецификацию основного замера "
-                "(combo «Спецификация»)."
+                'Сначала выберите спецификацию основного замера '
+                '(combo "Спецификация").'
             )
             return
 
@@ -1447,14 +1447,14 @@ class SortResultWindow:
 
         if spc_map is None or spc_map.empty:
             self._show_error(
-                f"Нормы для «{spc_name}» ({psi_type}) не найдены"
+                f'Нормы для "{spc_name}" ({psi_type}) не найдены'
             )
             return
 
         self._show_spc_window(spc_name, spc_map, psi_type)
 
     def _show_spc_window(self, spc_name, spc_map, psi_type):
-        """Окно с таблицей норм — по аналогии с Measure_Table_Window."""
+        """Окно с таблицей норм - по аналогии с Measure_Table_Window."""
         tag = "sort_spec_window"
         if dpg.does_item_exist(tag):
             dpg.delete_item(tag)
@@ -1462,7 +1462,7 @@ class SortResultWindow:
         if 'Order' in spc_map.columns:
             spc_map = spc_map.sort_values('Order')
 
-        # Колонка-метка: Note_mini → Note → Parameter
+        # Колонка-метка: Note_mini -> Note -> Parameter
         if 'Note_mini' in spc_map.columns:
             labels = spc_map['Note_mini'].fillna(
                 spc_map.get('Note', spc_map['Parameter'])
@@ -1547,7 +1547,7 @@ class SortResultWindow:
         if not self._measure_id:
             self._show_error(
                 "Measure_ID не назначен.\n"
-                "Нажмите «Объединить» — заголовок протокола создаётся "
+                'Нажмите "Объединить" - заголовок протокола создаётся '
                 "именно там."
             )
             return
@@ -1563,7 +1563,7 @@ class SortResultWindow:
         print(f"[Save] Строк в df = {len(self._merged_df)}")
 
         try:
-            # ▼ Measure_ID основного замера — источник температур для psidatatemp
+            # v Measure_ID основного замера - источник температур для psidatatemp
             source_mid = (self._source_ids or {}).get('main')
             print(f"[Save] source_measure_id (для psidatatemp) = {source_mid}")
 
@@ -1571,7 +1571,7 @@ class SortResultWindow:
                 merged_df=self._merged_df,
                 measure_id=self._measure_id,
                 psi_type=psi_type,
-                source_measure_id=source_mid,  # ← NEW
+                source_measure_id=source_mid,  # <- NEW
             )
             dpg.configure_item("btnSaveToDb", enabled=False)
             dpg.set_value(
@@ -1641,7 +1641,7 @@ class SortResultWindow:
             self._last_saved_id = new_id
             dpg.configure_item("btnSaveToDb", enabled=False)
 
-            # ▼ UI: показываем Measure_ID, он же пойдёт в заголовок PDF
+            # v UI: показываем Measure_ID, он же пойдёт в заголовок PDF
             dpg.set_value("merge_protocol_text", f"Measure_ID: {new_id}")
             dpg.set_value(
                 "merge_result_text",
@@ -1682,7 +1682,7 @@ class SortResultWindow:
         operator_name = dpg.get_value("operator") or None
         file_name = dpg.get_value("sort_file_name") or None
 
-        # ▼ psi_type ОБЯЗАТЕЛЬНО определяем ДО вызова save_merged_protocol
+        # v psi_type ОБЯЗАТЕЛЬНО определяем ДО вызова save_merged_protocol
         psi_type = 'ОТК'
         if dpg.does_item_exist("psi_type"):
             psi_type = dpg.get_value("psi_type") or 'ОТК'
@@ -1737,7 +1737,7 @@ class SortResultWindow:
         if not self._measure_id:
             self._show_error(
                 "Measure_ID не назначен.\n"
-                "Нажмите «Объединить» — заголовок протокола создаётся "
+                'Нажмите "Объединить" - заголовок протокола создаётся '
                 "именно там."
             )
             return
@@ -1751,7 +1751,7 @@ class SortResultWindow:
         try:
             path = create_merged_protocol_pdf(
                 merged_df=self._merged_df,
-                measure_id=self._measure_id,  # ← готовый ID из on_merge
+                measure_id=self._measure_id,  # <- готовый ID из on_merge
                 msk=dpg.get_value("edtMsk") or "-",
                 file_name=dpg.get_value("sort_file_name") or None,
                 program_type=dpg.get_value("program_type") or None,
@@ -1767,7 +1767,7 @@ class SortResultWindow:
             self._show_error("Нет данных для печати")
             return
 
-        # ▼ Measure_ID появляется только после сохранения
+        # v Measure_ID появляется только после сохранения
         if not self._last_saved_id:
             self._show_error(
                 "Сначала сохраните протокол в БД.\n\n"
@@ -1808,7 +1808,7 @@ class SortResultWindow:
             dpg.set_value("merge_protocol_text",
                           f"Новый протокол: N {self._protocol_number}")
 
-        # ▼ psi_type ОБЯЗАТЕЛЬНО определяем ДО вызова create_merged_protocol_pdf
+        # v psi_type ОБЯЗАТЕЛЬНО определяем ДО вызова create_merged_protocol_pdf
         psi_type = 'ОТК'
         if dpg.does_item_exist("psi_type"):
             psi_type = dpg.get_value("psi_type") or 'ОТК'

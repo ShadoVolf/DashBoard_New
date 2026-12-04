@@ -125,9 +125,9 @@ def save_psidata(
     with db_engine.begin() as conn:
         conn.execute(stmt)
     if not temp:
-        print(f'Данные таблицы {table_name} добавлены в основную БД Протокол №', measure_id)
+        print(f'Данные таблицы {table_name} добавлены в основную БД Протокол N', measure_id)
     else:
-        print(f'Данные таблицы {table_name} добавлены во временную БД Протокол №', measure_id)
+        print(f'Данные таблицы {table_name} добавлены во временную БД Протокол N', measure_id)
 
 
 def convert_numpy_values(data_dict: dict) -> dict:

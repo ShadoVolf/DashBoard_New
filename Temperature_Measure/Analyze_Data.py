@@ -17,7 +17,7 @@ def load_measure_file_data(file_inf: str):
     сохраняет их в переменную measure_file в виде словаря в классе MEASURE_DATA
     :param file_inf:
     """
-    # Новый файл — сбрасываем кэш справочников (на случай обновления БД)
+    # Новый файл - сбрасываем кэш справочников (на случай обновления БД)
     clear_spec_cache()
     engine = get_engine()
     file_inf_arrray = file_inf.split()  # Разбиваем строку на слова
@@ -70,7 +70,7 @@ def get_file_inf_KH7700(file_id: str, Archive):
     :param file_id:
     """
     engine = create_engine(str(get_connection_string()))
-    # SELECT * — полный набор колонок (как Make_Measure.get_file_data / new_data_compile).
+    # SELECT * - полный набор колонок (как Make_Measure.get_file_data / new_data_compile).
     # FS/FL обязательны; R/C0/C1/Q подхватятся в get_avg_data_tts100_kh7700, если есть в таблице.
     if Archive == 0:
         sql = ("SELECT * FROM `kh7700` WHERE `File_ID` = '" + file_id + "' ORDER BY `ID`")
@@ -260,7 +260,7 @@ def get_file_inf_TTS100(file_id: str, archive):
     """
     df_data = []
     engine = create_engine(str(get_connection_string()))
-    # SELECT * — полный набор (как Make_Measure.get_file_data); F0_MHZ/FL_MHZ обязательны,
+    # SELECT * - полный набор (как Make_Measure.get_file_data); F0_MHZ/FL_MHZ обязательны,
     # R/C0/C1/Q подхватятся в get_avg_data_tts100_kh7700, если есть в таблице.
     if archive == 0:
         sql = ("SELECT * FROM `transat` WHERE `File_ID` = '" + file_id + "' ORDER BY `ID`")
@@ -302,7 +302,7 @@ def get_file_inf_TTS100(file_id: str, archive):
 def get_file_inf_W2200(file_id: str, archive):
     df_data = []
     engine = create_engine(str(get_connection_string()))
-    # SELECT * — полный crystal data (параметры резонатора, если колонки есть)
+    # SELECT * - полный crystal data (параметры резонатора, если колонки есть)
     if archive == 0:
         sql = ("SELECT * FROM `crystal data` WHERE `File_ID` = '"
                + file_id + "' ORDER BY `strCrystalID`")
@@ -418,9 +418,9 @@ def analyse_data_test(df_main: pd.DataFrame, df_intervals: pd.DataFrame, machine
     """
     Единый путь подготовки Configuration для KH7700 и Transat (TTS100):
       сырые данные установки
-        → get_avg_data_tts100_kh7700  (средние на Selected_Temp, единые имена FS/FL/R/C0/C1/Q)
-        → get_nominal                 (подбор спецификаций; AI-колонки сохраняются)
-    Результат — одинаковый формат строк для всех установок.
+        -> get_avg_data_tts100_kh7700  (средние на Selected_Temp, единые имена FS/FL/R/C0/C1/Q)
+        -> get_nominal                 (подбор спецификаций; AI-колонки сохраняются)
+    Результат - одинаковый формат строк для всех установок.
     """
     result_df = get_avg_data_tts100_kh7700(df_main, df_intervals, machine_type)
     nom = get_nominal(result_df, machine_type)
@@ -447,7 +447,7 @@ def get_avg_data_tts100_kh7700(df_main: pd.DataFrame, df_intervals: pd.DataFrame
       SETUPNUM, FS, FL, R?, C0?, C1?, Q?, L?,
       CL, CL_Metod, CL_Value, Position_str, Position, Selected_Temp
 
-    Усреднение только на Selected_Temp (25°C или середина диапазона) —
+    Усреднение только на Selected_Temp (25 C или середина диапазона) -
     той же температуре, что используется для номинала.
     """
     global filtered
@@ -705,7 +705,7 @@ def get_avg_data(df_main: pd.DataFrame, df_intervals: pd.DataFrame, machine_type
             'fSetTemperature': lambda x: list(x.unique()),
             'fReferenceFrequency': 'first',
         }
-        # Параметры резонатора — если есть в crystal data / merge
+        # Параметры резонатора - если есть в crystal data / merge
         param_src = {
             'R': ('R', 'RR', 'fResistance', 'Resistance', 'Rs'),
             'C0': ('C0', 'fC0', 'C0_pF'),
@@ -790,13 +790,13 @@ def get_avg_data(df_main: pd.DataFrame, df_intervals: pd.DataFrame, machine_type
             if filtered.empty:
                 continue
 
-            # Температуры партии → целевая (25°C или середина диапазона)
+            # Температуры партии -> целевая (25 C или середина диапазона)
             temps = filtered['Temp'].dropna().unique()
             target_temp = get_target_temp(np.asarray(temps, dtype=float))
             if target_temp is None:
                 continue
 
-            # Параметры для AI/номинала — только на той же температуре, что и номинал
+            # Параметры для AI/номинала - только на той же температуре, что и номинал
             temp_filtered = filtered[filtered['Temp'] == target_temp]
             if temp_filtered.empty:
                 # допуск на float-сравнение
@@ -858,7 +858,7 @@ def get_target_temp(temps: np.ndarray) -> float | None:
     if valid_temps.size == 0:
         return None
 
-    # Проверка наличия 25°C
+    # Проверка наличия 25 C
     if 25 in valid_temps:
         return 25.0
 
@@ -1014,7 +1014,7 @@ def analyse_data(df_main: pd.DataFrame, df_intervals: pd.DataFrame, machine_type
             'CL_Value': row['CL_Value'],
             'SETUPNUM': row['SETUPNUM'],
         }
-        # Параметры резонатора (если уже усреднены в get_avg_data) — для AI-подбора
+        # Параметры резонатора (если уже усреднены в get_avg_data) - для AI-подбора
         for col in ('R', 'C0', 'C1', 'Q', 'L'):
             if col in row.index and pd.notna(row[col]):
                 item[col] = row[col]
@@ -1074,7 +1074,7 @@ def analyse_data_W2200(df_main: pd.DataFrame, df_intervals: pd.DataFrame, machin
 PPM_THRESHOLD_DEFAULT = 100.0
 _ppm_threshold = PPM_THRESHOLD_DEFAULT
 
-# Веса score (чем больше — тем выше приоритет в combo)
+# Веса score (чем больше - тем выше приоритет в combo)
 SCORE_BASE = 1000.0
 SCORE_CAPACITY_MATCH = 30.0
 SCORE_TEMP_EXACT = 50.0
@@ -1086,7 +1086,7 @@ SCORE_TEMP_SUBSET = 20.0
 # -----------------------------------------------------------------------------
 _engine = None
 
-# Сколько строк отсева печатать на одну причину (полный dump — только DEBUG)
+# Сколько строк отсева печатать на одну причину (полный dump - только DEBUG)
 SPEC_LOG_REJECT_SAMPLES = 5
 
 
@@ -1138,7 +1138,7 @@ class SpecRefCache:
         )
         df = pd.read_sql_query(sql, engine)
         df = df.dropna().loc[df['частота'] != 0].copy()
-        df['частота'] = df['частота'] * 1000  # кГц/МГц в таблице → Гц
+        df['частота'] = df['частота'] * 1000  # кГц/МГц в таблице -> Гц
         self.nomeklatura_rk = df
         self._loaded.add('nomeklatura_rk')
         print(f'[SpecRefCache] nomeklatura_rk: {len(df)} строк')
@@ -1282,7 +1282,7 @@ def capacity_matches(cl_metod, fl_value, cn_pf) -> tuple:
         if cn > 0:
             return True, None
         return False, f'PHYSICAL + FL>0, но Cn(pF)={cn} (нужен Cn>0)'
-    # FL == 0 → серия без нагрузки
+    # FL == 0 -> серия без нагрузки
     if cn == 0:
         return True, None
     return False, f'PHYSICAL + FL==0, но Cn(pF)={cn} (нужен Cn==0)'
@@ -1311,7 +1311,7 @@ def score_with_temp_match(base_score: float, temp_match: str) -> float:
 def classify_temp_match(file_temps, profile_temps) -> str:
     """
     'exact' | 'subset' | 'none'
-    file_temps / profile_temps — iterable чисел.
+    file_temps / profile_temps - iterable чисел.
     """
     try:
         ft = set(float(x) for x in file_temps)
@@ -1333,7 +1333,7 @@ def filter_and_rank_nomenclature(df_nom: pd.DataFrame, target_hz: float,
     """
     Чистая логика этапа 1: отбор номенклатур по ppm и ёмкости + ранжирование.
 
-    Возвращает (accepted, rejected), где каждый элемент — dict:
+    Возвращает (accepted, rejected), где каждый элемент - dict:
       accepted: наименование, номенклатура, частота, Cn, ppm, score, capacity_ok
       rejected: те же поля + reason
     """
@@ -1366,7 +1366,7 @@ def filter_and_rank_nomenclature(df_nom: pd.DataFrame, target_hz: float,
 
         if ppm > ppm_threshold:
             entry['reason'] = (
-                f'Δ{ppm:.3f} ppm > порог {ppm_threshold:g} ppm'
+                f'd{ppm:.3f} ppm > порог {ppm_threshold:g} ppm'
             )
             entry['score'] = None
             rejected.append(entry)
@@ -1396,12 +1396,12 @@ def _log_block(title: str) -> None:
 
 def log_nomenclature_selection(target_hz, cl_metod, fl_value, ppm_threshold,
                                accepted, rejected) -> None:
-    """Лог этапа подбора по номиналу (отсев — сжатый: счётчики + N примеров)."""
+    """Лог этапа подбора по номиналу (отсев - сжатый: счётчики + N примеров)."""
     import os
     debug = os.environ.get('DEBUG_SPEC_SELECTION', '').strip() in ('1', 'true', 'yes')
     samples = len(rejected) if debug else SPEC_LOG_REJECT_SAMPLES
 
-    _log_block('АВТОПОДБОР: этап 1 — номинал (частота + ёмкость)')
+    _log_block('АВТОПОДБОР: этап 1 - номинал (частота + ёмкость)')
     print(f'  Target_Hz      : {target_hz}')
     print(f'  CL_Metod       : {cl_metod}')
     print(f'  FL             : {fl_value}')
@@ -1413,7 +1413,7 @@ def log_nomenclature_selection(target_hz, cl_metod, fl_value, ppm_threshold,
         print('  ОТОБРАНЫ (по убыванию score):')
         for i, a in enumerate(accepted, 1):
             print(
-                f'    [{i:02d}] score={a["score"]:8.2f}  Δ={a["ppm"]:8.3f} ppm  '
+                f'    [{i:02d}] score={a["score"]:8.2f}  d={a["ppm"]:8.3f} ppm  '
                 f'f={a["частота"]}  Cn={a["Cn(pF)"]}  '
                 f'{a["наименование"]}  (id={a["номенклатура"]})'
             )
@@ -1421,15 +1421,15 @@ def log_nomenclature_selection(target_hz, cl_metod, fl_value, ppm_threshold,
         print('  ОТОБРАНЫ: (пусто)')
     print('-' * 72)
     if rejected:
-        print('  ОТСЕЯНЫ (сжатый лог, DEBUG_SPEC_SELECTION=1 — полный):')
+        print('  ОТСЕЯНЫ (сжатый лог, DEBUG_SPEC_SELECTION=1 - полный):')
         by_reason = {}
         for r in rejected:
             by_reason.setdefault(r.get('reason', '?'), []).append(r)
         for reason, items in by_reason.items():
-            print(f'    ▸ {reason}  ({len(items)} шт.)')
+            print(f'    > {reason}  ({len(items)} шт.)')
             for r in items[:samples]:
                 print(
-                    f'        Δ={r["ppm"]:8.3f} ppm  f={r["частота"]}  '
+                    f'        d={r["ppm"]:8.3f} ppm  f={r["частота"]}  '
                     f'Cn={r["Cn(pF)"]}  {r["наименование"]}  (id={r["номенклатура"]})'
                 )
             if len(items) > samples:
@@ -1441,22 +1441,22 @@ def log_nomenclature_selection(target_hz, cl_metod, fl_value, ppm_threshold,
 
 def log_temp_filter(file_temps, kept, dropped) -> None:
     """Лог этапа фильтрации по температурному профилю."""
-    _log_block('АВТОПОДБОР: этап 2 — температурный профиль')
-    print(f'  Температуры файла: {sorted(file_temps) if file_temps is not None else "—"}')
+    _log_block('АВТОПОДБОР: этап 2 - температурный профиль')
+    print(f'  Температуры файла: {sorted(file_temps) if file_temps is not None else "-"}')
     print(f'  Прошли фильтр    : {len(kept)}')
     print(f'  Отсеяно          : {len(dropped)}')
     print('-' * 72)
     if kept:
         print('  ОТОБРАНЫ:')
         for name, match_kind, profile in kept:
-            print(f'    ✓ [{match_kind:6}] {name}  profile={profile}')
+            print(f'    OK [{match_kind:6}] {name}  profile={profile}')
     else:
         print('  ОТОБРАНЫ: (пусто)')
     print('-' * 72)
     if dropped:
         print('  ОТСЕЯНЫ:')
         for name, reason, profile in dropped:
-            print(f'    ✗ {name}  — {reason}  profile={profile}')
+            print(f'    X {name}  - {reason}  profile={profile}')
     else:
         print('  ОТСЕЯНЫ: (нет)')
     print('=' * 72)
@@ -1464,14 +1464,14 @@ def log_temp_filter(file_temps, kept, dropped) -> None:
 
 def log_final_spc_list(spc_list, default_value, multi_added=None) -> None:
     """Лог итогового списка для combo."""
-    _log_block('АВТОПОДБОР: итог — список для выбора (combo)')
+    _log_block('АВТОПОДБОР: итог - список для выбора (combo)')
     if multi_added:
         print(f'  Multi-spec добавлены: {multi_added}')
     if not spc_list or spc_list == ['Нет']:
-        print('  Список пуст → «Нет»')
+        print('  Список пуст -> "Нет"')
     else:
         for i, name in enumerate(spc_list, 1):
-            mark = ' ← default' if name == default_value else ''
+            mark = ' <- default' if name == default_value else ''
             print(f'    [{i:02d}] {name}{mark}')
     print('=' * 72)
 
@@ -1482,7 +1482,7 @@ def find_closest_specs_fast(row, df_nom: pd.DataFrame):
     Находит номинал и связанные спецификации ПСИ с ранжированием по score.
 
     Этап 1 (этот метод):
-      - все номенклатуры с Δppm ≤ порога (get_ppm_threshold), не только min;
+      - все номенклатуры с dppm <= порога (get_ppm_threshold), не только min;
       - фильтр по ёмкости для PHYSICAL;
       - сортировка по score = (1000 - ppm) + бонус за ёмкость;
       - подробный лог принятых и отсеянных.
@@ -1513,18 +1513,18 @@ def find_closest_specs_fast(row, df_nom: pd.DataFrame):
 
     if not accepted:
         nominal_freq = round(float(target)) if target is not None else 0
-        print(f'  → Номинал не найден в пределах {ppm_threshold:g} ppm, '
+        print(f'  -> Номинал не найден в пределах {ppm_threshold:g} ppm, '
               f'используем Target_Hz={nominal_freq}')
         return pd.Series([nominal_freq, specs, specs_id, spc_id_list, spc_name_list])
 
-    # Номинал — частота лучшего (первого) кандидата
+    # Номинал - частота лучшего (первого) кандидата
     nominal_freq = round(float(accepted[0]['частота']))
     specs = [a['наименование'] for a in accepted]
     specs_id = [a['номенклатура'] for a in accepted]
 
     df_spc_id = get_psi_specification_fast(specs_id)
     if not df_spc_id.empty:
-        # Порядок номенклатур (лучший score раньше) → связанные SpcName без дублей.
+        # Порядок номенклатур (лучший score раньше) -> связанные SpcName без дублей.
         seen = set()
         ordered_names = []
         ordered_ids = []
@@ -1547,7 +1547,7 @@ def find_closest_specs_fast(row, df_nom: pd.DataFrame):
         spc_name_list = ordered_names
         spc_id_list = ordered_ids
 
-    print(f'  → Номинал={nominal_freq} Гц, номенклатур={len(specs)}, '
+    print(f'  -> Номинал={nominal_freq} Гц, номенклатур={len(specs)}, '
           f'спецификаций ПСИ={len(spc_name_list)}: {spc_name_list}')
 
     return pd.Series([nominal_freq, specs, specs_id, spc_id_list, spc_name_list])
@@ -1624,7 +1624,7 @@ def test_temp_interval_points_fast(data, spc_list):
 
 
 def _ai_get_psidata_map() -> dict:
-    """Field → Parameter из psidata_map_table (кэш на сессию)."""
+    """Field -> Parameter из psidata_map_table (кэш на сессию)."""
     cache = getattr(_ai_get_psidata_map, '_cache', None)
     if cache is not None:
         return cache
@@ -1657,10 +1657,10 @@ def _ai_sample_from_row(row) -> dict:
     (FS/FL/R/C0/C1/Q) + Nominal/Target_Hz.
 
     Единицы приводятся к виду psidata (как convert_units_ в Make_Measure):
-      C0: Ф → пФ (*1e12), если значение похоже на СИ
-      C1→Cq: Ф → фФ (*1e15)
+      C0: Ф -> пФ (*1e12), если значение похоже на СИ
+      C1->Cq: Ф -> фФ (*1e15)
       Q:  /1000, если Q очень большое
-      F:  из FS; если >1e5 — Гц→МГц (/1e6), иначе как есть
+      F:  из FS; если >1e5 - Гц->МГц (/1e6), иначе как есть
     Имена колонок можно уточнить через psidata_map_table.
     """
     sample = {}
@@ -1693,7 +1693,7 @@ def _ai_sample_from_row(row) -> dict:
             if has(src) or getter(src) is not None:
                 v = _ai_to_float(getter(src))
                 if v is not None:
-                    # Номинал в модели — строковый код около МГц (напр. 58.941176)
+                    # Номинал в модели - строковый код около МГц (напр. 58.941176)
                     if v > 1000:  # похоже на Гц
                         sample['Nominal'] = round(v / 1e6, 6)
                     else:
@@ -1708,7 +1708,7 @@ def _ai_sample_from_row(row) -> dict:
                 if f_raw is not None:
                     break
         if f_raw is not None:
-            # CL_Metod SERIES → FS, иначе FL предпочтительнее уже учтено Target_Hz
+            # CL_Metod SERIES -> FS, иначе FL предпочтительнее уже учтено Target_Hz
             sample['F'] = f_raw / 1e6 if f_raw > 1e5 else f_raw
 
         # --- R ---
@@ -1723,7 +1723,7 @@ def _ai_sample_from_row(row) -> dict:
         if has('C0'):
             c0 = _ai_to_float(getter('C0'))
             if c0 is not None:
-                # СИ-фарады обычно < 1e-6; в psidata — пФ порядка 0.1..10
+                # СИ-фарады обычно < 1e-6; в psidata - пФ порядка 0.1..10
                 sample['C0'] = c0 * 1e12 if abs(c0) < 1e-6 else c0
 
         # --- Cq из C1 / Cq ---
@@ -1734,7 +1734,7 @@ def _ai_sample_from_row(row) -> dict:
                 if cq is not None:
                     break
         if cq is not None:
-            # СИ → фФ (*1e15); иначе уже в рабочих единицах
+            # СИ -> фФ (*1e15); иначе уже в рабочих единицах
             sample['Cq'] = cq * 1e15 if abs(cq) < 1e-9 else cq
 
         # --- Q ---
@@ -1743,8 +1743,8 @@ def _ai_sample_from_row(row) -> dict:
             if qv is not None:
                 sample['Q'] = qv * 1e-3 if qv > 1000 else qv
 
-        # Уточнение имён через psidata_map (Field→Parameter), если в row
-        # есть «сырые» Field-имена, которых нет в стандартном наборе.
+        # Уточнение имён через psidata_map (Field->Parameter), если в row
+        # есть "сырые" Field-имена, которых нет в стандартном наборе.
         try:
             pmap = _ai_get_psidata_map()
             inv = {}
@@ -1771,7 +1771,7 @@ def _ai_sample_from_row(row) -> dict:
 
 
 def _apply_ai_to_spc_list(result: list, row) -> list:
-    """Если AI включён — переупорядочить список кандидатов."""
+    """Если AI включён - переупорядочить список кандидатов."""
     if not is_ai_spec_enabled():
         return result
     try:
@@ -1781,11 +1781,11 @@ def _apply_ai_to_spc_list(result: list, row) -> list:
         if get_model() is None:
             return result
         sample = _ai_sample_from_row(row)
-        # Если признаков мало — всё равно попробуем (Nominal)
+        # Если признаков мало - всё равно попробуем (Nominal)
         if not sample:
             return result
         ranked = rank_spc_list_with_ai(result, sample=sample, top_k=5)
-        # Режим «только AI»: если fast выключен и классика дала мало —
+        # Режим "только AI": если fast выключен и классика дала мало -
         # дополнительно подмешаем top предсказания, даже если их не было в кандидатах
         if not is_fast_spec_search_enabled():
             best, top = predict_spc(sample, top_k=3)
@@ -1810,7 +1810,7 @@ def build_ranked_spc_combo_list(row) -> list:
       1) SpcName из этапа номинала (уже по score)
       2) фильтр по температуре (порядок сохраняется)
       3) multi-spec в конец
-    Пишет итоговый лог. Первый элемент — default.
+    Пишет итоговый лог. Первый элемент - default.
     """
     spc_list = row.at['SpcName'] if hasattr(row, 'at') else row.get('SpcName', [])
     if spc_list is None:
@@ -1834,7 +1834,7 @@ def build_ranked_spc_combo_list(row) -> list:
 
 def get_psi_specification_fast(spc_id):
     """
-    Спецификации ПСИ для ID номенклатур — фильтр по кэшу (без повторного SQL).
+    Спецификации ПСИ для ID номенклатур - фильтр по кэшу (без повторного SQL).
     """
     if not spc_id:
         return pd.DataFrame(columns=['SpcID', 'SpcName', 'NomenklaturaID'])
@@ -1851,7 +1851,7 @@ def get_nominal_fast(df_data: pd.DataFrame, machine_type: str):
     """
     if not df_data.empty:
         df_main = get_spec_cache().ensure_nomeklatura_rk()
-        # прогрев psi заранее — find_closest_specs не будет ходить в БД по слотам
+        # прогрев psi заранее - find_closest_specs не будет ходить в БД по слотам
         get_spec_cache().ensure_nomeklatura_rk_psi()
 
         df_data = set_target_freq(df_data, machine_type)

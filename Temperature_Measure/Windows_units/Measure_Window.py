@@ -8,7 +8,7 @@ def create_measure_window(dpg):
                     width=size[0], height=size[1], pos=pos,
                     tag='measure_window'):
         _theme.section("Карточка файла")
-        # file_inf_gr — родитель для метки «Архив», тег не менять.
+        # file_inf_gr - родитель для метки "Архив", тег не менять.
         with dpg.group(tag='file_inf_gr'):
             with dpg.group(horizontal=True):
                 _theme.field("Установка", "machine_name", 140, readonly=True)
@@ -17,12 +17,12 @@ def create_measure_window(dpg):
                 _theme.field("Поверка, дн.", "poverka_actual_dif", 130,
                              readonly=True)
         _theme.hint(
-            "ПКМ по позиции, спецификации, номерам и МСК — дополнительные "
-            "действия. «ПУСК» обрабатывает строку, ПКМ по нему — все строки."
+            'ПКМ по позиции, спецификации, номерам и МСК - дополнительные '
+            'действия. "ПУСК" обрабатывает строку, ПКМ по нему - все строки.'
         )
         dpg.add_separator()
         dpg.add_text(
-            "Файл не выбран. Слева выберите установку и откройте файл — "
+            "Файл не выбран. Слева выберите установку и откройте файл - "
             "здесь появится список программ.",
             tag="measure_empty_hint",
             color=_theme.MUTED_RGB,
