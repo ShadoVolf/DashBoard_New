@@ -337,7 +337,8 @@ def create_settings_window(dpg):
             )
             ensure_db_table()
             ok = save_model_to_db(name='spc_model', note='from settings UI')
-            print(f'[Settings] сохранение модели в БД: {"OK" if ok else "FAIL"}')
+            result = 'OK' if ok else 'FAIL'
+            print(f'[Settings] сохранение модели в БД: {result}')
         except Exception as e:
             print(f'[Settings] save model to DB: {e}')
 
