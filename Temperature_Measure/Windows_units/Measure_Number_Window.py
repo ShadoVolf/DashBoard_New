@@ -1,4 +1,5 @@
 from Temperature_Measure import _layout
+from Temperature_Measure import _theme
 from Temperature_Measure import Control_RK
 from Temperature_Measure.Control_RK import test_control_numbers_dataframe
 from Temperature_Measure.Load_Data import (
@@ -34,65 +35,62 @@ def create_set_numbers_windows(sender, dpg):
         dpg.add_key_press_handler(key=515,
                                   callback=lambda: handle_arrow_up(dpg))
 
-    pos, size = _layout.dialog_rect(fraction_w=0.32, fraction_h=0.82,
-                                    min_w=420, min_h=600,
-                                    max_w=560, max_h=1050)
+    pos, size = _layout.dialog_rect(fraction_w=0.38, fraction_h=0.84,
+                                    min_w=520, min_h=620,
+                                    max_w=680, max_h=1050)
 
     with dpg.window(label="Выбор номеров", width=size[0], height=size[1],
                     pos=pos, tag='numbers_select_window'):
-        dpg.add_text("Установка номеров", tag='text_item')
+        _theme.section("Диапазон и стартовый номер")
+        _theme.hint("Начало и конец позиции, затем номер. Enter или OK.")
         with dpg.group(parent="numbers_select_window", horizontal=True):
             dpg.add_combo(pos_list, user_data=dpg, default_value=pos_list[0],
-                          tag='first_num_select', width=70, label='Начало')
+                          tag='first_num_select', width=80, label='Начало')
             dpg.add_combo(pos_list, user_data=dpg, default_value=pos_list[-1],
-                          tag='end_num_select', width=70, label='Конец')
-            dpg.add_input_text(label='Номер', width=80,
+                          tag='end_num_select', width=80, label='Конец')
+            dpg.add_input_text(label='Номер', width=90,
                                tag='first_number_text', on_enter=True,
                                callback=add_ser_numbers_callback,
                                user_data=dpg)
-            dpg.add_button(label='<<<', width=40,
+            dpg.add_button(label='OK', width=46,
                            callback=add_ser_numbers_callback, user_data=dpg)
-        dpg.add_separator()
-        dpg.add_separator()
+        _theme.section("Буквы серии")
         with dpg.group(parent="numbers_select_window", horizontal=True):
-            dpg.add_input_text(label='Серия', width=80,
+            dpg.add_input_text(label='Серия', width=120,
                                tag='serial_n_add_text', user_data=dpg,
                                on_enter=True, callback=add_serial_n_callback)
-            dpg.add_button(label='<<<', width=40,
+            dpg.add_button(label='OK', width=46,
                            callback=add_serial_n_callback, user_data=dpg)
-        dpg.add_separator()
-        dpg.add_separator()
-        dpg.add_text("Добавление номеров с предыдущего замера")
+        _theme.section("Из предыдущего замера")
         with dpg.group(parent="numbers_select_window", horizontal=True):
-            dpg.add_input_text(label='Идентификатор/МСК', width=150,
+            dpg.add_input_text(hint='ID или МСК', width=220,
                                tag='measure_id_str', user_data=dpg,
                                on_enter=True,
                                callback=add_numbers_by_measure_id_callback)
-            dpg.add_button(label='<<<', width=40, user_data=dpg,
+            dpg.add_button(label='OK', width=46, user_data=dpg,
                            callback=add_numbers_by_measure_id_callback)
-        dpg.add_separator()
-        dpg.add_separator()
-        dpg.add_text("Добавление номеров с МСК")
+        _theme.section("Из МСК")
         with dpg.group(parent="numbers_select_window", horizontal=True):
-            dpg.add_input_text(label='МСК', width=150, tag='add_msk_id_str',
+            dpg.add_input_text(hint='МСК', width=220, tag='add_msk_id_str',
                                user_data=dpg, on_enter=True,
                                callback=add_numbers_by_msk_marker)
-            dpg.add_button(label='<<<', width=40,
+            dpg.add_button(label='OK', width=46,
                            callback=add_numbers_by_msk_marker, user_data=dpg)
-        dpg.add_separator()
-        dpg.add_separator()
+        dpg.add_spacer(height=4)
         with dpg.group(parent="numbers_select_window", horizontal=True):
-            dpg.add_button(label='Сохранить', user_data=dpg,
+            dpg.add_button(label='Сохранить', user_data=dpg, width=140,
+                           height=30, tag='numbers_save_button',
                            callback=save_numbers_callback)
-            dpg.add_button(label='Очистить', user_data=dpg,
-                           callback=clear_numbers_callback)
-        dpg.add_separator()
+            dpg.add_button(label='Очистить', user_data=dpg, width=110,
+                           height=30, callback=clear_numbers_callback)
         dpg.add_separator()
         msk = dpg.get_item_label('msk_' + str(setupnum) + '_select')
         if msk == 'K.O.':
             rebuild_table_control(dpg)
         else:
             rebuild_table(dpg)
+    _theme.bind('numbers_select_window')
+    _theme.bind_primary('numbers_save_button')
 
 
 def create_table_common(dpg, parent, df_sorted, column_label, column_width,

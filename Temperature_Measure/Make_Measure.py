@@ -202,7 +202,7 @@ def filtr_by_slot(slot, data):
     return data
 
 
-# обновляем датафрейм новой строкой если он существует, если нет — создаёт заново
+# обновляем датафрейм новой строкой если он существует, если нет - создаёт заново
 def update_or_create_dataframe(existing_df, new_row):
     if not isinstance(new_row, pd.DataFrame):
         new_df = pd.DataFrame([new_row])
@@ -313,8 +313,8 @@ def create_spc_map_otk(spc_map, row):
                 min_val += units
             elif use_percent:
                 # Сжимаем |Min| к нулю:
-                #   для отрицательного  (−50)  → −47.5
-                #   для положительного  (+5)   → +5.25
+                #   для отрицательного  (-50)  -> -47.5
+                #   для положительного  (+5)   -> +5.25
                 min_val += abs(min_val) * percent / 100
             row['Min'] = np.round(min_val, 3)
 
@@ -329,15 +329,15 @@ def create_spc_map_otk(spc_map, row):
         headers='keys',
         tablefmt='grid',
         showindex=False,
-        missingval='—'
+        missingval='-'
     ))
     return result_df
 
 
 # загружает MAP для таблицы спецификаций
-# Параметры фазовых шумов (Shum…Shum4). Есть в spc_map_table для
+# Параметры фазовых шумов (Shum...Shum4). Есть в spc_map_table для
 # спецификаций/отчётов, но не измеряются в Temperature_Measure и
-# отсутствуют в psidata_map_table — при разбраковке их нужно игнорировать.
+# отсутствуют в psidata_map_table - при разбраковке их нужно игнорировать.
 PHASE_NOISE_PARAMS = {
     'Shum', 'Shum1', 'Shum2', 'Shum3', 'Shum4',
 }
@@ -346,9 +346,9 @@ PHASE_NOISE_PARAMS = {
 def load_spc_map(row):
     """Загружает активные параметры спецификации из spc_map_table.
 
-    Параметры фазовых шумов (Shum…Shum4) исключаются: они не участвуют
+    Параметры фазовых шумов (Shum...Shum4) исключаются: они не участвуют
     в обработке Temperature_Measure и не маппятся в psidata.
-    Доступ к колонкам Use/Max/Min — безопасный (нет KeyError, если
+    Доступ к колонкам Use/Max/Min - безопасный (нет KeyError, если
     колонки ещё нет в specification).
     """
     engine = create_engine(str(get_connection_string()))
@@ -407,7 +407,7 @@ def load_spc_map(row):
         headers='keys',
         tablefmt='grid',
         showindex=False,
-        missingval='—'
+        missingval='-'
     ))
     return result_df
 
@@ -581,7 +581,7 @@ def add_total_status(stats_df, total_valid, total_defect):
 
 def print_results(result_df, result_df2, stats_df, result_anomal):
     print("\nДатафрейм с параметрами:")
-    print(tabulate(result_df2, headers='keys', tablefmt='grid', showindex=False, missingval='—'))
+    print(tabulate(result_df2, headers='keys', tablefmt='grid', showindex=False, missingval='-'))
 
     print("\nСтатистика по параметрам:")
     print(tabulate(
@@ -589,7 +589,7 @@ def print_results(result_df, result_df2, stats_df, result_anomal):
         headers='keys',
         tablefmt='grid',
         showindex=False,
-        missingval='—',
+        missingval='-',
         floatfmt=('.0f', '.0f', '.1f', '.1f', '.1f', '.2f')
     ))
 
@@ -798,7 +798,7 @@ def process_measure(slot):
     if machine_type_str == 1:
         data = convert_freq_w2200(data, slot)
 
-    # --- Определение режима «одна точка» на уровне файла ---
+    # --- Определение режима "одна точка" на уровне файла ---
     if 'Temps' in data.columns:
         measured_temps_all = pd.Series(data['Temps']).dropna().unique()
         single_point = len(measured_temps_all) < 2
@@ -829,7 +829,7 @@ def process_measure(slot):
         # --- Дедупликация дублей (Positions, Temps) ---
         # На Saunders/ТЧХ и др. после merge Crystal Data + Setup Data
         # может приходить по несколько записей на одну (позицию, температуру).
-        # Агрегируем: числовые — среднее, служебные/строковые — first.
+        # Агрегируем: числовые - среднее, служебные/строковые - first.
         if not data_temp.empty:
             n_before = len(data_temp)
             n_unique = data_temp.drop_duplicates(
@@ -837,7 +837,7 @@ def process_measure(slot):
             ).shape[0]
             if n_before > n_unique:
                 print(f"Обнаружено дублей (Positions, Temps): "
-                      f"{n_before - n_unique} из {n_before} — агрегируем по среднему.")
+                      f"{n_before - n_unique} из {n_before} - агрегируем по среднему.")
                 group_cols = ['Positions', 'Temps']
                 agg_dict = {}
                 for col in data_temp.columns:
@@ -867,7 +867,7 @@ def process_measure(slot):
             t_lo, t_hi = min(temp_list_db), max(temp_list_db)
             print(
                 f"ВНИМАНИЕ: TCH_Temp_A={temps_dict['temp_tch_a']!r}, "
-                f"TCH_Temp_B={temps_dict['temp_tch_b']!r} — интервал ТЧХ "
+                f"TCH_Temp_B={temps_dict['temp_tch_b']!r} - интервал ТЧХ "
                 f"некорректен, используется полный профиль {t_lo}...{t_hi}"
             )
             temps_dict['temp_tch_a'] = t_lo
@@ -1050,7 +1050,7 @@ def process_measure_1(slot):
     if machine_type_str == 1:
         data = convert_freq_w2200(data, slot)
 
-    # --- Определение режима «одна точка» на уровне файла ---
+    # --- Определение режима "одна точка" на уровне файла ---
     if 'Temps' in data.columns:
         measured_temps_all = pd.Series(data['Temps']).dropna().unique()
         single_point = len(measured_temps_all) < 2
@@ -1089,7 +1089,7 @@ def process_measure_1(slot):
             t_lo, t_hi = min(temp_list_db), max(temp_list_db)
             print(
                 f"ВНИМАНИЕ: TCH_Temp_A={temps_dict['temp_tch_a']!r}, "
-                f"TCH_Temp_B={temps_dict['temp_tch_b']!r} — интервал ТЧХ "
+                f"TCH_Temp_B={temps_dict['temp_tch_b']!r} - интервал ТЧХ "
                 f"некорректен, используется полный профиль {t_lo}...{t_hi}"
             )
             temps_dict['temp_tch_a'] = t_lo
@@ -1813,7 +1813,7 @@ def calculate_metrics(group, degree=3, Ta=-np.inf, Tb=np.inf, Tnakl=None):
     return pd.Series(result)
 
 
-# добавляет колонку F_ — нормирована на температуре настройки
+# добавляет колонку F_ - нормирована на температуре настройки
 def add_f_25(data, N=3, target_temp=25, load_type='SERIES', Interp=True):
     def calculate_f25(group):
         """Вычисляет f_center через интерполяцию или прямое значение."""
@@ -2038,10 +2038,10 @@ def prepare_print(data, data_status):
             how='left'
         )
     # В data_status Status хранится как bool (True/False). На экране он
-    # мапится в «Годен»/«Брак» (см. Measure_Table_Window). Для PDF нужно
-    # то же самое — иначе в колонке «Статус» печатается True/False.
+    # мапится в "Годен"/"Брак" (см. Measure_Table_Window). Для PDF нужно
+    # то же самое - иначе в колонке "Статус" печатается True/False.
     # Маппим только bool/0/1, чтобы повторный вызов (таблица на экране)
-    # не превращал уже строки «Годен»/«Брак» в NaN.
+    # не превращал уже строки "Годен"/"Брак" в NaN.
     if 'Status' in data.columns:
         def _to_status_label(v):
             if v is True or v == 1:

@@ -22,7 +22,7 @@ try:
     HAS_QRCODE = True
 except ImportError:
     HAS_QRCODE = False
-    print('[aging_report] Модуль qrcode не установлен — '
+    print('[aging_report] Модуль qrcode не установлен - '
           'QR-код не будет нарисован. pip install qrcode[pil]')
 
 
@@ -48,7 +48,7 @@ def build_qr_payload(old_id, meta: dict) -> str:
     """Единый формат полезной нагрузки QR.
 
     Пример: AGING:42116|M1:230630|M2:231987
-    — при сканировании легко распарсить: old_id, Measure_ID первого
+    - при сканировании легко распарсить: old_id, Measure_ID первого
     замера и Measure_ID второго (или AUTO).
     """
     mid_1 = meta.get('Measure_ID') or '?'
@@ -131,7 +131,7 @@ def create_aging_report(old_id, data_df: pd.DataFrame, meta: dict,
     # 2. Информационный блок (текстовые метаданные)
     # -----------------------------------------------------------------
     mid_1 = meta.get('Measure_ID')
-    # при автопоиске MeasureID в old — разные для разных N
+    # при автопоиске MeasureID в old - разные для разных N
     unique_ids_2 = []
     if 'MeasureID' in data_df.columns:
         unique_ids_2 = (data_df['MeasureID']
@@ -209,7 +209,7 @@ def create_aging_report(old_id, data_df: pd.DataFrame, meta: dict,
     def _norm_str(lo, hi):
         if lo is None and hi is None:
             return '-'
-        return f'{_fmt(lo, "-")} … {_fmt(hi, "-")}'
+        return f'{_fmt(lo, "-")} ... {_fmt(hi, "-")}'
 
     stat_rows = [
         ['', 'F2-F1, ppm', 'R2-R1, Ом'],

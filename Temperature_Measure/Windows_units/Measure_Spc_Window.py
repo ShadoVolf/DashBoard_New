@@ -4,6 +4,7 @@ import pandas as pd
 from tabulate import tabulate
 
 from Temperature_Measure import _layout
+from Temperature_Measure import _theme
 from Statistik.Operations import (
     get_resonator_types, get_resonator_nominals_list, get_resonator_nom_list,
 )
@@ -65,7 +66,7 @@ def create_set_specification_windows(sender, dpg):
     with dpg.window(label="Выбор спецификаций",
                     width=size[0], height=size[1], pos=pos,
                     tag='spc_select_window'):
-        dpg.add_text("Параметры измерительного файла")
+        _theme.section("Параметры файла")
         with dpg.group(height=40, horizontal=True):
             with dpg.table(
                     header_row=True,
@@ -96,10 +97,11 @@ def create_set_specification_windows(sender, dpg):
                                  callback=radio_spc_callback, user_data=dpg)
 
         dpg.add_separator()
-        dpg.add_text("Выбор типа резонатора")
+        _theme.section("Спецификация")
+        dpg.add_text("Тип резонатора", color=_theme.MUTED_RGB)
         dpg.add_combo(r_type, user_data=dpg, callback=get_spc_callback,
                       tag='spc_resonator_type_select', default_value=r_type[0])
-        dpg.add_text("Выбор спецификации")
+        dpg.add_text("Список спецификаций", color=_theme.MUTED_RGB)
 
         dpg.add_combo([], user_data=dpg, callback=get_spc_sel_callback,
                       tag='spc_resonator_select', default_value='Нет')
@@ -111,7 +113,7 @@ def create_set_specification_windows(sender, dpg):
                            user_data=dpg, callback=clear_spc_list)
         dpg.add_separator()
         dpg.add_separator()
-        dpg.add_text("Выбор номенклатуры")
+        _theme.section("Номенклатура")
         dpg.add_combo(rk_types_, user_data=dpg,
                       callback=get_nominal_spc_callback,
                       tag='nom_type_resonator_select',
@@ -180,6 +182,9 @@ def create_set_specification_windows(sender, dpg):
                             )
                         count = count + 1
 
+    _theme.bind('spc_select_window')
+    _theme.bind_primary('add_spc_button_tolist')
+    _theme.bind_primary('add_nom_button_to_spc')
     _layout.center_on_screen('spc_select_window')
 
 

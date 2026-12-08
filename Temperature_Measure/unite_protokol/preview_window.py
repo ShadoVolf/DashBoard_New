@@ -3,6 +3,7 @@ import pandas as pd
 import dearpygui.dearpygui as dpg
 
 from Temperature_Measure import _layout
+from Temperature_Measure import _theme
 
 try:
     from Archive_View.Archive_Data import (
@@ -16,8 +17,8 @@ except ImportError:
 
 def open_spec_preview(title, df, spc_name, tag="spec_preview_window",
                       note=None):
-    """Открывает окно просмотра: слева — данные по спецификации,
-    справа — нормы (Max/Min). Если спецификация не задана или не
+    """Открывает окно просмотра: слева - данные по спецификации,
+    справа - нормы (Max/Min). Если спецификация не задана или не
     совпала ни одна колонка, показываются все колонки без норм."""
     if dpg.does_item_exist(tag):
         dpg.delete_item(tag)
@@ -55,7 +56,7 @@ def open_spec_preview(title, df, spc_name, tag="spec_preview_window",
             dpg.add_text(note, color=(150, 150, 150))
         dpg.add_text(
             f"Строк: {len(mapped)}   |   Спецификация: "
-            f"{spc_name or '—'}",
+            f"{spc_name or '-'}",
             color=(180, 180, 180),
         )
         dpg.add_separator()
@@ -74,6 +75,7 @@ def open_spec_preview(title, df, spc_name, tag="spec_preview_window",
         dpg.add_separator()
         dpg.add_button(label="Закрыть",
                        callback=lambda: dpg.delete_item(tag), width=120)
+    _theme.bind(tag)
 
 
 def _open_empty_preview(title, tag, message):
@@ -81,9 +83,10 @@ def _open_empty_preview(title, tag, message):
     w, h = 420, 150
     pos = ((sw - w) // 2, (sh - h) // 2)
     with dpg.window(label=title, tag=tag, width=w, height=h, pos=pos):
-        dpg.add_text(message, color=(160, 160, 160))
+        dpg.add_text(message, color=_theme.MUTED_RGB)
         dpg.add_button(label="Закрыть",
                        callback=lambda: dpg.delete_item(tag), width=120)
+    _theme.bind(tag)
 
 
 def _has_spec_params(mapped, spc_map):

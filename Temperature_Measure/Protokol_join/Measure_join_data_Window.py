@@ -7,6 +7,7 @@ import pandas as pd
 
 from Pictures.Theme_View.Load_Themes import load_themes
 from Temperature_Measure import _layout
+from Temperature_Measure import _theme
 from Temperature_Measure.Protokol_join.Join_Measure_Data import (
     process_measure_ids_with_copy,
     search_msk_by_partial,
@@ -34,7 +35,7 @@ BOTTOM_H = 110
 OPT_LABEL_W = 110
 OPT_FIELD_W = 220
 
-# ▼ NEW: параметры последнего успешного объединения (для просмотра / печати)
+# v NEW: параметры последнего успешного объединения (для просмотра / печати)
 _join_state = {
     'measure_id':   None,   # Measure_ID нового протокола
     'msk':          None,
@@ -95,8 +96,14 @@ def create_join_data_windows(dpg):
         dpg.add_progress_bar(tag="join_data_progress",
                              default_value=0.0, width=-1, height=10)
 
-    dpg.bind_item_theme('join_data_start_button', 'Use_button_theme_rt_3')
-    dpg.bind_item_theme("join_data_progress", 'progress_bar_theme')
+    try:
+        dpg.bind_item_theme('join_data_start_button', 'Use_button_theme_rt_3')
+        dpg.bind_item_theme("join_data_progress", 'progress_bar_theme')
+    except Exception:
+        pass
+    _theme.bind('join_data_window')
+    _theme.bind_primary('join_data_start_button')
+    _theme.bind_progress('join_data_progress')
 
     fill_interface_data(dpg)
     _layout.center_on_screen('join_data_window')
@@ -162,7 +169,7 @@ def _build_content(dpg):
             dpg.add_text("")
             dpg.add_text("")
 
-        # ▼ NEW: тип протокола (ПСИ / ОТК)
+        # v NEW: тип протокола (ПСИ / ОТК)
         with dpg.table_row():
             dpg.add_text("Тип протокола")
             dpg.add_combo(
@@ -189,7 +196,7 @@ def _build_content(dpg):
             callback=lambda: dpg.set_value('join_numbers_filter', ''),
         )
     dpg.add_text(
-        "Пусто — все номера. Формат: XL0001, XL0005-XL0025, ...",
+        "Пусто - все номера. Формат: XL0001, XL0005-XL0025, ...",
         color=(140, 140, 140),
     )
 
@@ -295,14 +302,14 @@ def _build_search_panel(dpg):
         dpg.add_text("-", tag='join_measure_info',
                      color=(180, 200, 230))
     dpg.add_text(
-        'После выбора нажмите «+ В список» — Measure_ID добавится '
-        'в поле «Номера протоколов для объединения»',
+        'После выбора нажмите "+ В список" - Measure_ID добавится '
+        'в поле "Номера протоколов для объединения"',
         color=(140, 140, 140),
     )
 
 
 # ---------------------------------------------------------------------------
-#                  Поиск по МСК — обработчики
+#                  Поиск по МСК - обработчики
 # ---------------------------------------------------------------------------
 def _on_msk_search(dpg):
     partial = (dpg.get_value('join_msk_search_input') or '').strip()
@@ -360,7 +367,7 @@ def _on_mid_by_msk_selected(dpg):
 
 
 # ---------------------------------------------------------------------------
-#               Поиск по номеру резонатора — обработчики
+#               Поиск по номеру резонатора - обработчики
 # ---------------------------------------------------------------------------
 def _on_number_search(dpg):
     partial = (dpg.get_value('join_number_search_input') or '').strip()
@@ -507,7 +514,7 @@ def join_data_callback(dpg):
         if v in ('ПСИ', 'ОТК'):
             psi_type = v
 
-    # ▼ NEW: whitelist номеров и «только годные»
+    # v NEW: whitelist номеров и "только годные"
     numbers_filter_text = ''
     if dpg.does_item_exist('join_numbers_filter'):
         numbers_filter_text = dpg.get_value('join_numbers_filter') or ''
@@ -518,7 +525,7 @@ def join_data_callback(dpg):
     numbers_filter, parse_warnings = _parse_numbers_filter(numbers_filter_text)
     if parse_warnings:
         for w in parse_warnings:
-            print(f'[join_data] ⚠ {w}')
+            print(f'[join_data] ! {w}')
 
     if not input_text.strip():
         dpg.set_value('join_data_result_log_process_window',
@@ -668,7 +675,7 @@ def process_measure_ids_with_thread(measure_ids, dpg, msk, program_type,
                 f"- Записей в psidata: {psi_count}\n"
                 f"- Записей в psidatatemp: {temp_count}\n"
                 f"- Обработано протоколов: {len(measure_ids)}\n\n"
-                f"Доступны кнопки «Просмотр результата» и «Печать PDF».\n\n"
+                f'Доступны кнопки "Просмотр результата" и "Печать PDF".\n\n'
                 f"Лог выполнения:\n{captured_output}"
             )
         else:

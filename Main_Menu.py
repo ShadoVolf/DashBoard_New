@@ -33,6 +33,13 @@ except ImportError as _e:
     print(f"[Spektr_Komplekt] module not available: {_e}")
     create_spektr_komplekt_window = None
 
+try:
+    from Auto_Protocol import create_auto_protocol_window
+except ImportError as _e:
+    print(f"[Auto_Protocol] module not available: {_e}")
+    create_auto_protocol_window = None
+
+
 
 def _open_settings(sender=None, app_data=None, user_data=None):
     """Открыть окно настроек (Файл → Настройки)."""
@@ -43,6 +50,7 @@ def _open_settings(sender=None, app_data=None, user_data=None):
         create_settings_window(dpg_ctx)
     except Exception as e:
         print(f'[Settings] open error: {e}')
+
 
 
 # Создание главного меню
@@ -117,6 +125,12 @@ def create_main_menu(dpg):
             dpg.add_menu_item(label="Измерения электрических параметров",
                               callback=show_measure_dashboard,
                               tag='Measure_M', user_data=dpg)
+            if create_auto_protocol_window is not None:
+                dpg.add_menu_item(
+                    label="Автообработка протоколов (ожидание файлов)",
+                    callback=show_auto_protocol,
+                    tag='AutoProtocol_Menu'
+                )
             if create_virtual_measure_window is not None:
                 dpg.add_menu_item(
                     label="Виртуальный замер",
@@ -188,7 +202,6 @@ def create_main_menu(dpg):
                 label="Показать/скрыть",
                 callback=lambda: console_manager.toggle_console(),
             )
-
 
 # =========================================================================
 # Callbacks
@@ -286,6 +299,19 @@ def show_temp_profile(sender, data, dpg):
 
 def show_measure_dashboard(sender, data, dpg):
     create_main_measure_windows(dpg)
+
+
+def show_auto_protocol(sender=None, data=None):
+    """Открыть окно «Автообработка протоколов (ожидание файлов)»."""
+    if create_auto_protocol_window is None:
+        print("[Auto_Protocol] module not loaded")
+        return
+    try:
+        create_auto_protocol_window()
+    except Exception as e:
+        print(f"[Auto_Protocol] error: {e}")
+        import traceback
+        traceback.print_exc()
 
 
 def show_rt_tech_dashboard(sender, data, dpg):

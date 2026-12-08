@@ -233,7 +233,7 @@ def get_poverka_string(view_data):
 def create_protocol_title(measure_id, protokol_type):
     """Create main protocol title"""
     return Paragraph(
-        f"Протокол измерений {protokol_type}  № {measure_id}",
+        f"Протокол измерений {protokol_type}  N {measure_id}",
         get_protocol_title_style()
     )
 
@@ -377,7 +377,7 @@ def _status_is_bad(value):
 
     Понимает bool, 0/1, 'Годен'/'Брак', 'Good'/'Bad', 'True'/'False',
     '1'/'0', 'Да'/'Нет'. None/NaN/пустая строка/неизвестное значение
-    возвращают None (статус неизвестен — строка не подсвечивается).
+    возвращают None (статус неизвестен - строка не подсвечивается).
     """
     if value is None:
         return None
@@ -400,7 +400,7 @@ def _status_is_bad(value):
 def _key_normalize(value):
     """
     Нормализует ключ сопоставления: '5' / 5 / 5.0 / '05' / ' 5 ' -> '5'.
-    Для нечисловых значений — строка с обрезанными пробелами, casefold.
+    Для нечисловых значений - строка с обрезанными пробелами, casefold.
     None/NaN/пустая строка -> None.
     """
     if value is None:
@@ -426,19 +426,19 @@ def get_highlight_styles(data_df, status_df, data_offset=9):
     """
     Цветовая разметка брака в печатном протоколе.
 
-      * строка со статусом 'Брак'          — светло-жёлтая (#FFFACD) целиком;
-      * ячейки Позиция / Номер / Статус    — оранжевые (#FF9933);
-      * отбракованные параметры            — оранжевые (#FF9933);
-      * строки 'Годен' и статусы-заглушки  — без заливки.
+      * строка со статусом 'Брак'          - светло-жёлтая (#FFFACD) целиком;
+      * ячейки Позиция / Номер / Статус    - оранжевые (#FF9933);
+      * отбракованные параметры            - оранжевые (#FF9933);
+      * строки 'Годен' и статусы-заглушки  - без заливки.
 
     В отличие от прежней версии статус сопоставляется по паре
-    (Позиция, Номер), а при отсутствии номера или пары — по позиции.
+    (Позиция, Номер), а при отсутствии номера или пары - по позиции.
     Ранее сравнение шло только по позиции, и при повторяющихся позициях
     (несколько настроек, история, ВСЕ МСК в архиве) бракованная строка
     могла получить статус чужой строки и остаться без заливки.
 
     Приоритет статуса: собственное значение data_df['Status'] печатаемой
-    строки ('Брак'/'Годен'), затем — any-bad по подобранным строкам
+    строки ('Брак'/'Годен'), затем - any-bad по подобранным строкам
     status_df (общий статус = AND статусов параметров).
     """
     styles = []
@@ -488,7 +488,7 @@ def get_highlight_styles(data_df, status_df, data_offset=9):
         if not cand:
             continue
 
-        # Приоритет — собственный статус печатаемой строки.
+        # Приоритет - собственный статус печатаемой строки.
         row_is_bad = _status_is_bad(data_row['Status'])
         if row_is_bad is None:
             any_bad = False
@@ -503,15 +503,15 @@ def get_highlight_styles(data_df, status_df, data_offset=9):
 
         y = row_idx + data_offset
 
-        # 1. Вся строка — светло-жёлтая
+        # 1. Вся строка - светло-жёлтая
         styles.append(
             ('BACKGROUND', (0, y), (last_col_idx, y), ROW_BAD))
-        # 2. Служебные ячейки — тёмный оранжевый
+        # 2. Служебные ячейки - тёмный оранжевый
         for idx in (position_col_idx, number_col_idx, status_col_idx):
             styles.append(
                 ('BACKGROUND', (idx, y), (idx, y), SERVICE_BAD))
 
-        # 3. Забракованные параметры — тёмный оранжевый
+        # 3. Забракованные параметры - тёмный оранжевый
         for i in cand:
             for param in data_df.columns:
                 if param in ('Positions', 'Numbers', 'Status', 'Status2'):
@@ -530,7 +530,7 @@ def get_highlight_styles(data_df, status_df, data_offset=9):
 def get_test_data_cell_style():
     """
     Стиль ячейки данных тестового протокола.
-    ВАЖНО: без backColor — иначе Paragraph перекроет
+    ВАЖНО: без backColor - иначе Paragraph перекроет
     ('BACKGROUND', ...) из TableStyle, и подсветка брака
     (жёлтая строка / оранжевые параметры) будет невидима.
     """
@@ -591,7 +591,7 @@ def _build_norms_flowable(spc_map, page_width, font_size=6):
     """
     Компактная таблица норм для подвала КАЖДОЙ страницы.
 
-    Колонок — 1, 2 или 3 (по количеству параметров), чтобы уложиться
+    Колонок - 1, 2 или 3 (по количеству параметров), чтобы уложиться
     в ~60 мм по высоте.
     """
     entries = []
@@ -601,8 +601,8 @@ def _build_norms_flowable(spc_map, page_width, font_size=6):
                  or str(row['Parameter']))
         mx = row['Max']
         mn = row['Min']
-        mx_s = f"{mx:.4g}" if mx is not None and not pd.isna(mx) else '—'
-        mn_s = f"{mn:.4g}" if mn is not None and not pd.isna(mn) else '—'
+        mx_s = f"{mx:.4g}" if mx is not None and not pd.isna(mx) else '-'
+        mn_s = f"{mn:.4g}" if mn is not None and not pd.isna(mn) else '-'
         entries.append([str(label), mx_s, mn_s])
 
     n = len(entries)
@@ -662,7 +662,7 @@ def _build_stats_flowable(stats_df, headers, page_width, round_map=None):
     Таблица статистики для КОНЦА протокола:
       * шапка: Параметр | Брак | Годные | Макс | Мин | Среднее | СтОткл
       * по каждой колонке спецификации
-      * в конце — блок «Общий статус: Годен N / Брак M»
+      * в конце - блок "Общий статус: Годен N / Брак M"
     """
     round_map = round_map or {}
 
@@ -964,7 +964,7 @@ def create_measurements_table(df, page_width, num_columns=4, approx=False):
             - Positions: идентификатор позиции
             - Numbers: номер образца
             - f_center: значение точности (ppm)
-            - Temps: температура (°C)
+            - Temps: температура ( C)
             - F_: значение F (ppm)
             - R: сопротивление (Ом)
 
@@ -1010,7 +1010,7 @@ def create_measurements_table(df, page_width, num_columns=4, approx=False):
         header = Paragraph(header_text, get_measurement_print_header_style())
 
         # Формируем таблицу данных
-        data = [["Темп., °C", "F, ppm", "R, Ом"]]
+        data = [["Темп.,  C", "F, ppm", "R, Ом"]]
         for _, row in group.iterrows():
             if approx:
                 data.append([
@@ -1160,13 +1160,13 @@ def _build_norms_footer_table(data_df, spc_map, page_width,
     """
     Горизонтальная таблица норм для подвала каждой страницы.
 
-    * Колонки и ширины — ровно как у main_table
+    * Колонки и ширины - ровно как у main_table
       (тот же порядок data_df.columns, page_width / n_cols);
-    * Значения норм — БЕЗ префиксов «Макс:»/«Мин:», bold, font_size
-      (по умолчанию 10 = 2× от прежних 5);
-    * Метки «Макс» / «Мин» вынесены в первую не-параметрическую
-      колонку (обычно «Позиции»): верхняя ячейка — «Макс»,
-      нижняя — «Мин»;
+    * Значения норм - БЕЗ префиксов "Макс:"/"Мин:", bold, font_size
+      (по умолчанию 10 = 2x от прежних 5);
+    * Метки "Макс" / "Мин" вынесены в первую не-параметрическую
+      колонку (обычно "Позиции"): верхняя ячейка - "Макс",
+      нижняя - "Мин";
     * Остальные не-параметрические колонки (Numbers, Status)
       SPAN'ятся по вертикали и остаются пустыми.
     """
@@ -1216,7 +1216,7 @@ def _build_norms_footer_table(data_df, spc_map, page_width,
             non_param_indices.append(idx)
 
     # Первая не-параметрическая колонка получает метки Макс/Мин.
-    # Это обычно «Позиции» — самая левая колонка таблицы данных.
+    # Это обычно "Позиции" - самая левая колонка таблицы данных.
     label_col_idx = non_param_indices[0] if non_param_indices else None
 
     max_row = []
@@ -1387,7 +1387,7 @@ def create_calibration_protocol(result, numbers, Type_str, filename_prefix="temp
 
         # Подготовка данных таблицы
         df = result_rounded[['Temp', 'T_REF', 'DELTA_T']].copy()
-        df.columns = ['Температура, °C', 'Эталонное значение, °C', 'Коррекция, °C']
+        df.columns = ['Температура,  C', 'Эталонное значение,  C', 'Коррекция,  C']
         data = [df.columns.tolist()] + df.values.tolist()
 
         # Создание таблицы
@@ -1518,7 +1518,7 @@ def create_accuracy_correction_protocol(data, filename_prefix="accuracy_correcti
 
         # Подготовка данных таблицы
         df = data_rounded[['Numbers', 'delta_Fs', 'delta_FL', 'delta_FL_Num', 'delta_Fint']].copy()
-        df.columns = ['№ образца', 'ΔFs, Гц', 'ΔFL, Гц', 'ΔFL (числ.), Гц', 'ΔFint, Гц']
+        df.columns = ['N образца', 'dFs, Гц', 'dFL, Гц', 'dFL (числ.), Гц', 'dFint, Гц']
         data_table = [df.columns.tolist()] + df.values.tolist()
 
         # Создание таблицы
@@ -1579,10 +1579,10 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 def _fnum(v, d=4):
     """Компактное числовое представление."""
     if v is None:
-        return '—'
+        return '-'
     try:
         if pd.isna(v):
-            return '—'
+            return '-'
     except (TypeError, ValueError):
         pass
     if isinstance(v, float):
@@ -1591,7 +1591,7 @@ def _fnum(v, d=4):
 
 
 class _RotatedText(Flowable):
-    """Текст, повёрнутый на 90° — для вертикальных заголовков."""
+    """Текст, повёрнутый на 90 deg - для вертикальных заголовков."""
     def __init__(self, text, width, height, font='Arial', size=7,
                  bold=False):
         Flowable.__init__(self)
@@ -1627,20 +1627,20 @@ class _RotatedText(Flowable):
 # ============================================================================
 # ============================================================================
 # Каждый pn ссылается на:
-#   'field'    — колонка в psidata / в data_df (значение измерения);
-#   'norm_max' / 'norm_min' — поле в specification с базовой (ТУ) нормой;
-#   'tol'      — поле с допуском (технологический запас);
-#   'tol_abs'  — True: допуск в абсолютных ед-цах, False: в %;
-#   'suffix'   — единицы измерения для заголовка.
+#   'field'    - колонка в psidata / в data_df (значение измерения);
+#   'norm_max' / 'norm_min' - поле в specification с базовой (ТУ) нормой;
+#   'tol'      - поле с допуском (технологический запас);
+#   'tol_abs'  - True: допуск в абсолютных ед-цах, False: в %;
+#   'suffix'   - единицы измерения для заголовка.
 #
 # Порядок в _TU_ORDER = порядок колонок в печатном протоколе:
-#   1. F       — Допуск на точность настройки, Гц
-#   2. R       — Динамическое сопротивление, Ом
-#   3. Fmaxm   — Относительное отклонение частоты, 10E-6
-#   4. Cq      — Динамическая ёмкость, фФ
-#   5. Q       — Добротность, x1000
-#   6. C0      — Статическая ёмкость, пФ
-#   7. Rsp1    — Ослабление нежелательных резонансов, дБ
+#   1. F       - Допуск на точность настройки, Гц
+#   2. R       - Динамическое сопротивление, Ом
+#   3. Fmaxm   - Относительное отклонение частоты, 10E-6
+#   4. Cq      - Динамическая ёмкость, фФ
+#   5. Q       - Добротность, x1000
+#   6. C0      - Статическая ёмкость, пФ
+#   7. Rsp1    - Ослабление нежелательных резонансов, дБ
 # ----------------------------------------------------------------------------
 _TU_PARAMS = {
     1: {'field': 'F',     'norm_max': 'Fmax',    'norm_min': 'Fmin',
@@ -1694,7 +1694,7 @@ def _autosize(text, max_len, sizes=(8.5, 8, 7.5, 7, 6.5, 6, 5.5, 5)):
 
 
 class _RotText(Flowable):
-    """Повёрнутый текст. Автоподбор размера шрифта, при нехватке —
+    """Повёрнутый текст. Автоподбор размера шрифта, при нехватке -
     перенос по словам на несколько вертикальных строк."""
     def __init__(self, text, width, height, bold=False):
         Flowable.__init__(self)
@@ -1732,7 +1732,7 @@ class _RotText(Flowable):
 def _fit_rotated(text, max_len):
     """
     Возвращает (lines, font_size). Сначала пытается вписать одной
-    строкой с авторазмером; если не получается — переносит по словам
+    строкой с авторазмером; если не получается - переносит по словам
     шрифтом 6.5.
     """
     # 1 строка
@@ -1840,7 +1840,7 @@ def create_presentation_protocol(data_df, status_df, view_data, tu_data,
     ]))
 
     # Заголовок (по центру)
-    title_p = Paragraph("Протокол № ___________________________<br/>от ________________",
+    title_p = Paragraph("Протокол N ___________________________<br/>от ________________",
                         ParagraphStyle('PHTitle', fontName='Arial', fontSize=11, leading=14, alignment=TA_CENTER))
 
     # QR-код и ID (справа)
@@ -1875,13 +1875,13 @@ def create_presentation_protocol(data_df, status_df, view_data, tu_data,
     story.append(top)
     story.append(Spacer(1, 3 * mm))
 
-    # Текст шапки (без строки с извещением; «на соответствие…» перенесено в первую строку)
+    # Текст шапки (без строки с извещением; "на соответствие..." перенесено в первую строку)
     header_text = f"""
-    Предъявительских испытаний изделий: <b>{view_data.get('Spc_Text', '—')}</b> на соответствие требованиям технических условий <b>{view_data.get('TU', '—')}</b><br/>
-    Договор № ________________________ для организации _______________<br/>
-    Кварцевые резонаторы изготовлены в эквиваленте типа <b>{view_data.get('TGK', '—')}</b><br/>
+    Предъявительских испытаний изделий: <b>{view_data.get('Spc_Text', '-')}</b> на соответствие требованиям технических условий <b>{view_data.get('TU', '-')}</b><br/>
+    Договор N ________________________ для организации _______________<br/>
+    Кварцевые резонаторы изготовлены в эквиваленте типа <b>{view_data.get('TGK', '-')}</b><br/>
     Внешний вид и маркировка соответствуют ТУ, посторонние частицы отсутствуют.<br/>
-    МСК № <b>{view_data.get('MSK', '—')}</b> &nbsp;&nbsp;&nbsp;&nbsp; Дата изготовления <b>{view_data.get('Date', '—')}</b>
+    МСК N <b>{view_data.get('MSK', '-')}</b> &nbsp;&nbsp;&nbsp;&nbsp; Дата изготовления <b>{view_data.get('Date', '-')}</b>
     """
     header_style = ParagraphStyle('HeaderText', fontName='Arial', fontSize=9.5, leading=11.5, spaceAfter=3)
     story.append(Paragraph(header_text, header_style))
@@ -1902,51 +1902,51 @@ def create_presentation_protocol(data_df, status_df, view_data, tu_data,
     rows = []
 
     # Row 0
-    r0 = [_RotText("№№", w_num, HDR_H, bold=True),
-          _RotText("№ резонатора", w_res, HDR_H, bold=True)]
+    r0 = [_RotText("NN", w_num, HDR_H, bold=True),
+          _RotText("N резонатора", w_res, HDR_H, bold=True)]
     for p in presentation_params:
         title = (f"{p['name']}, {p['units']}" if p.get('units') else p['name'])
         r0.append(_RotText(title, w_param, HDR_H, bold=True))
     rows.append(r0)
 
-    # Row 1 — Нормы ТУ (не более)
+    # Row 1 - Нормы ТУ (не более)
     r1 = [Paragraph("<b>Нормы ТУ</b>", s_header_left),
           Paragraph("<b>не более</b>", s_header_left)]
     for p in presentation_params:
         r1.append(Paragraph(_fnum(p['max_tu']), s_center))
     rows.append(r1)
 
-    # Row 2 — Нормы ТУ (не менее)
+    # Row 2 - Нормы ТУ (не менее)
     r2 = ["", Paragraph("<b>не менее</b>", s_header_left)]
     for p in presentation_params:
         r2.append(Paragraph(_fnum(p['min_tu']), s_center))
     rows.append(r2)
 
-    # Row 3 — Нормы ОТК (не более)
+    # Row 3 - Нормы ОТК (не более)
     r3 = [Paragraph("<b>Нормы ОТК</b>", s_header_left),
           Paragraph("<b>не более</b>", s_header_left)]
     for p in presentation_params:
         r3.append(Paragraph(_fnum(p['max_otk']), s_center))
     rows.append(r3)
 
-    # Row 4 — Нормы ОТК (не менее)
+    # Row 4 - Нормы ОТК (не менее)
     r4 = ["", Paragraph("<b>не менее</b>", s_header_left)]
     for p in presentation_params:
         r4.append(Paragraph(_fnum(p['min_otk']), s_center))
     rows.append(r4)
 
-    # Row 5 — № п.п. требований ТУ
+    # Row 5 - N п.п. требований ТУ
     tu_name = tu_data.get('tu_name', '') or ''
-    label_tu = (f"<b>№ п.п. требований<br/>ТУ {tu_name}</b>" if tu_name else "<b>№ п.п. требований ТУ</b>")
+    label_tu = (f"<b>N п.п. требований<br/>ТУ {tu_name}</b>" if tu_name else "<b>N п.п. требований ТУ</b>")
     r5 = [Paragraph(label_tu, s_header_left), Spacer(1, 1)]
     for p in presentation_params:
-        r5.append(Paragraph(p['norm_p'] or "—", s_header))
+        r5.append(Paragraph(p['norm_p'] or "-", s_header))
     rows.append(r5)
 
-    # Row 6 — № п.п. методов контроля
-    r6 = [Paragraph("<b>№ п.п. методов<br/>контроля</b>", s_header_left), Spacer(1, 1)]
+    # Row 6 - N п.п. методов контроля
+    r6 = [Paragraph("<b>N п.п. методов<br/>контроля</b>", s_header_left), Spacer(1, 1)]
     for p in presentation_params:
-        r6.append(Paragraph(p['cntrl'] or "—", s_header))
+        r6.append(Paragraph(p['cntrl'] or "-", s_header))
     rows.append(r6)
 
     header_rows = len(rows)
@@ -1977,8 +1977,8 @@ def create_presentation_protocol(data_df, status_df, view_data, tu_data,
         ('SPAN', (0, 3), (0, 4)),
 
         # Объединение первых двух колонок для строк 5 и 6
-        ('SPAN', (0, 5), (1, 5)),  # № п.п. требований ТУ
-        ('SPAN', (0, 6), (1, 6)),  # № п.п. методов контроля
+        ('SPAN', (0, 5), (1, 5)),  # N п.п. требований ТУ
+        ('SPAN', (0, 6), (1, 6)),  # N п.п. методов контроля
     ]
     table.setStyle(TableStyle(styles))
     story.append(table)
@@ -1999,7 +1999,7 @@ def create_presentation_protocol(data_df, status_df, view_data, tu_data,
     # Логика вывода номеров
     if n_total < 10 and 'Numbers' in data_df.columns:
         nums_str = ", ".join(data_df['Numbers'].astype(str).tolist())
-        prefix_text = f"Изделия <b>{spc_text}</b> за № <b>{nums_str}</b>"
+        prefix_text = f"Изделия <b>{spc_text}</b> за N <b>{nums_str}</b>"
     else:
         prefix_text = f"Изделия <b>{spc_text}</b> в количестве <b>{n_total}</b> шт."
 
@@ -2010,7 +2010,7 @@ def create_presentation_protocol(data_df, status_df, view_data, tu_data,
     story.append(Spacer(1, 3 * mm))
 
     story.append(Paragraph(
-        f"Изделия за №№ __________________________________ "
+        f"Изделия за NN __________________________________ "
         f"не соответствуют требованиям ТУ <b>{tu_text}</b> "
         f"и подлежат возврату изготовителю.", concl))
 
@@ -2057,14 +2057,14 @@ def _build_combined_footer_table(data_df, spc_map, stats_df,
     Подвал: нормы + статистика, под своими колонками.
 
     Служебные колонки:
-      * Positions (или первая не-параметрическая) — метки строк
-        («Макс ТУ», «Мин ТУ», «Брак», «Годных», «Среднее», «СтОткл»,
-         «Факт.Макс», «Факт.Мин»);
-      * Numbers — пустые ячейки с сохранёнными границами
+      * Positions (или первая не-параметрическая) - метки строк
+        ("Макс ТУ", "Мин ТУ", "Брак", "Годных", "Среднее", "СтОткл",
+         "Факт.Макс", "Факт.Мин");
+      * Numbers - пустые ячейки с сохранёнными границами
         (вертикальный SPAN не применяется);
-      * Status — только числа: в «Брак» — количество брака,
-        в «Годных» — количество годных (без текстовых меток);
-      * прочие не-параметры (если появятся) — вертикальный SPAN.
+      * Status - только числа: в "Брак" - количество брака,
+        в "Годных" - количество годных (без текстовых меток);
+      * прочие не-параметры (если появятся) - вертикальный SPAN.
     """
     round_map = round_map or {}
     if data_df is None or data_df.empty:
@@ -2107,8 +2107,8 @@ def _build_combined_footer_table(data_df, spc_map, stats_df,
                 stats_by_param[p] = r
 
     # Служебные колонки:
-    # Numbers — пустые ячейки (границы сохраняются, SPAN не применяется);
-    # Status  — итоговые числа без меток.
+    # Numbers - пустые ячейки (границы сохраняются, SPAN не применяется);
+    # Status  - итоговые числа без меток.
     SERVICE_VALUES = {
         'Numbers': {},
         'Status': {
@@ -2125,12 +2125,12 @@ def _build_combined_footer_table(data_df, spc_map, stats_df,
         leading=font_size + 1, alignment=TA_CENTER, wordWrap='CJK')
 
     def _fmt_col(v, col):
-        """Округление значения по round_map[col]; '—' для None/NaN."""
+        """Округление значения по round_map[col]; '-' для None/NaN."""
         if v is None:
-            return '—'
+            return '-'
         try:
             if pd.isna(v):
-                return '—'
+                return '-'
         except (TypeError, ValueError):
             pass
         if isinstance(v, (int, float)):
@@ -2142,12 +2142,12 @@ def _build_combined_footer_table(data_df, spc_map, stats_df,
         return str(v)
 
     def _fmt_int(v):
-        """Целочисленное форматирование; '—' для None/NaN."""
+        """Целочисленное форматирование; '-' для None/NaN."""
         if v is None:
-            return '—'
+            return '-'
         try:
             if pd.isna(v):
-                return '—'
+                return '-'
         except (TypeError, ValueError):
             pass
         try:
@@ -2191,7 +2191,7 @@ def _build_combined_footer_table(data_df, spc_map, stats_df,
                         val = val()
                     row.append(Paragraph(str(val), cell_style) if val else '')
                 else:
-                    row.append('')        # пустая ячейка — граница сохранена
+                    row.append('')        # пустая ячейка - граница сохранена
                 continue
 
             # --- Прочие не-параметры (нет в spc_dict) ---
@@ -2230,7 +2230,7 @@ def _build_combined_footer_table(data_df, spc_map, stats_df,
         ('BACKGROUND', (0, 2), (-1, -1), colors.HexColor('#FAFAFA')),
     ]
 
-    # ▼ SPAN — только для «прочих» не-параметров
+    # v SPAN - только для "прочих" не-параметров
     # (не Numbers/Status/Positions)
     for idx in non_param_indices:
         if idx == label_col_idx:
@@ -2253,8 +2253,8 @@ def create_simple_otk_protocol(data_df, status_df, view_data, tu_data,
     Простой ОТК-протокол на базе предъявительского.
 
     Отличия от предъявительского (create_presentation_protocol):
-      - Заголовок: «Протокол измерения резонаторов № {protokol_n}»
-      - Нет строки «Договор № … для организации …»
+      - Заголовок: "Протокол измерения резонаторов N {protokol_n}"
+      - Нет строки "Договор N ... для организации ..."
       - В таблице только нормы ТУ (без норм ОТК / ПСИ)
       - В заключении нет формулировки про передачу / предъявление ВП
     """
@@ -2288,12 +2288,12 @@ def create_simple_otk_protocol(data_df, status_df, view_data, tu_data,
         ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
     ]))
 
-    # Номер протокола — из аргумента или из measure_protokol_id / measure_id
+    # Номер протокола - из аргумента или из measure_protokol_id / measure_id
     pn = protokol_n
     if pn is None:
         pn = measure_protokol_id if measure_protokol_id is not None else measure_id
     title_p = Paragraph(
-        f"Протокол измерения резонаторов № <b>{pn}</b><br/>от ________________",
+        f"Протокол измерения резонаторов N <b>{pn}</b><br/>от ________________",
         ParagraphStyle('PHTitle', fontName='Arial', fontSize=11, leading=14, alignment=TA_CENTER)
     )
 
@@ -2330,10 +2330,10 @@ def create_simple_otk_protocol(data_df, status_df, view_data, tu_data,
 
     # Шапка без договора и заказчика
     header_text = f"""
-    Испытания изделий: <b>{view_data.get('Spc_Text', '—')}</b> на соответствие требованиям технических условий <b>{view_data.get('TU', '—')}</b><br/>
-    Кварцевые резонаторы изготовлены в эквиваленте типа <b>{view_data.get('TGK', '—')}</b><br/>
+    Испытания изделий: <b>{view_data.get('Spc_Text', '-')}</b> на соответствие требованиям технических условий <b>{view_data.get('TU', '-')}</b><br/>
+    Кварцевые резонаторы изготовлены в эквиваленте типа <b>{view_data.get('TGK', '-')}</b><br/>
     Внешний вид и маркировка соответствуют ТУ, посторонние частицы отсутствуют.<br/>
-    МСК № <b>{view_data.get('MSK', '—')}</b> &nbsp;&nbsp;&nbsp;&nbsp; Дата изготовления <b>{view_data.get('Date', '—')}</b>
+    МСК N <b>{view_data.get('MSK', '-')}</b> &nbsp;&nbsp;&nbsp;&nbsp; Дата изготовления <b>{view_data.get('Date', '-')}</b>
     """
     header_style = ParagraphStyle('HeaderText', fontName='Arial', fontSize=9.5, leading=11.5, spaceAfter=3)
     story.append(Paragraph(header_text, header_style))
@@ -2353,39 +2353,39 @@ def create_simple_otk_protocol(data_df, status_df, view_data, tu_data,
 
     rows = []
 
-    # Row 0 — заголовки параметров
-    r0 = [_RotText("№№", w_num, HDR_H, bold=True),
-          _RotText("№ резонатора", w_res, HDR_H, bold=True)]
+    # Row 0 - заголовки параметров
+    r0 = [_RotText("NN", w_num, HDR_H, bold=True),
+          _RotText("N резонатора", w_res, HDR_H, bold=True)]
     for p in presentation_params:
         title = (f"{p['name']}, {p['units']}" if p.get('units') else p['name'])
         r0.append(_RotText(title, w_param, HDR_H, bold=True))
     rows.append(r0)
 
-    # Row 1 — Нормы ТУ (не более)
+    # Row 1 - Нормы ТУ (не более)
     r1 = [Paragraph("<b>Нормы ТУ</b>", s_header_left),
           Paragraph("<b>не более</b>", s_header_left)]
     for p in presentation_params:
         r1.append(Paragraph(_fnum(p['max_tu']), s_center))
     rows.append(r1)
 
-    # Row 2 — Нормы ТУ (не менее)
+    # Row 2 - Нормы ТУ (не менее)
     r2 = ["", Paragraph("<b>не менее</b>", s_header_left)]
     for p in presentation_params:
         r2.append(Paragraph(_fnum(p['min_tu']), s_center))
     rows.append(r2)
 
-    # Row 3 — № п.п. требований ТУ
+    # Row 3 - N п.п. требований ТУ
     tu_name = tu_data.get('tu_name', '') or ''
-    label_tu = (f"<b>№ п.п. требований<br/>ТУ {tu_name}</b>" if tu_name else "<b>№ п.п. требований ТУ</b>")
+    label_tu = (f"<b>N п.п. требований<br/>ТУ {tu_name}</b>" if tu_name else "<b>N п.п. требований ТУ</b>")
     r3 = [Paragraph(label_tu, s_header_left), Spacer(1, 1)]
     for p in presentation_params:
-        r3.append(Paragraph(p['norm_p'] or "—", s_header))
+        r3.append(Paragraph(p['norm_p'] or "-", s_header))
     rows.append(r3)
 
-    # Row 4 — № п.п. методов контроля
-    r4 = [Paragraph("<b>№ п.п. методов<br/>контроля</b>", s_header_left), Spacer(1, 1)]
+    # Row 4 - N п.п. методов контроля
+    r4 = [Paragraph("<b>N п.п. методов<br/>контроля</b>", s_header_left), Spacer(1, 1)]
     for p in presentation_params:
-        r4.append(Paragraph(p['cntrl'] or "—", s_header))
+        r4.append(Paragraph(p['cntrl'] or "-", s_header))
     rows.append(r4)
 
     header_rows = len(rows)
@@ -2410,9 +2410,9 @@ def create_simple_otk_protocol(data_df, status_df, view_data, tu_data,
         ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
         ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#E8E8E8')),
         ('BACKGROUND', (0, 1), (-1, 2), colors.HexColor('#F5F5F5')),
-        ('SPAN', (0, 1), (0, 2)),  # «Нормы ТУ» на 2 строки
+        ('SPAN', (0, 1), (0, 2)),  # "Нормы ТУ" на 2 строки
     ]
-    # SPAN для строк № п.п.
+    # SPAN для строк N п.п.
     styles.append(('SPAN', (0, 3), (1, 3)))
     styles.append(('SPAN', (0, 4), (1, 4)))
 
@@ -2465,7 +2465,7 @@ def create_psi_protocol(data_df, status_df, view_data, tu_data,
       - Нет логотипа и надписи "АО Морион"
       - Другое заключение (подлежат возврату ОТК)
       - Подпись Представителя ВП
-      - Нормы ОТК и ТУ разнесены на 2 строки: «Не более» и «Не менее»
+      - Нормы ОТК и ТУ разнесены на 2 строки: "Не более" и "Не менее"
     """
     from reportlab.lib.pagesizes import landscape
 
@@ -2484,7 +2484,7 @@ def create_psi_protocol(data_df, status_df, view_data, tu_data,
     left_block = Spacer(1, 1)
 
     # Заголовок (по центру)
-    title_p = Paragraph("Протокол № ___________________________<br/>от ________________",
+    title_p = Paragraph("Протокол N ___________________________<br/>от ________________",
                         ParagraphStyle('PHTitle', fontName='Arial', fontSize=11, leading=14, alignment=TA_CENTER))
 
     # QR-код и ID (справа)
@@ -2522,12 +2522,12 @@ def create_psi_protocol(data_df, status_df, view_data, tu_data,
 
 
     header_text = f"""
-    Приемо-сдаточных испытаний изделий: <b>{view_data.get('Spc_Text', '—')}</b> на соответствие требованиям технических условий <b>{view_data.get('TU', '—')}</b><br/>
-    предъявленных извещением № _________ от " _____ " ____________________ 20 ___ г.<br/>
-    Договор № ________________________ для организации _______________<br/>
-    Кварцевые резонаторы изготовлены в эквиваленте типа <b>{view_data.get('TGK', '—')}</b><br/>
+    Приемо-сдаточных испытаний изделий: <b>{view_data.get('Spc_Text', '-')}</b> на соответствие требованиям технических условий <b>{view_data.get('TU', '-')}</b><br/>
+    предъявленных извещением N _________ от " _____ " ____________________ 20 ___ г.<br/>
+    Договор N ________________________ для организации _______________<br/>
+    Кварцевые резонаторы изготовлены в эквиваленте типа <b>{view_data.get('TGK', '-')}</b><br/>
     Внешний вид и маркировка соответствуют ТУ, посторонние частицы отсутствуют.<br/>
-    МСК № <b>{view_data.get('MSK', '—')}</b> &nbsp;&nbsp;&nbsp;&nbsp; Дата изготовления <b>{view_data.get('Date', '—')}</b>
+    МСК N <b>{view_data.get('MSK', '-')}</b> &nbsp;&nbsp;&nbsp;&nbsp; Дата изготовления <b>{view_data.get('Date', '-')}</b>
     """
 
     header_style = ParagraphStyle('HeaderText', fontName='Arial', fontSize=9.5, leading=11.5, spaceAfter=3)
@@ -2549,38 +2549,38 @@ def create_psi_protocol(data_df, status_df, view_data, tu_data,
     rows = []
 
     # Row 0
-    r0 = [_RotText("№№", w_num, HDR_H, bold=True),
-          _RotText("№ резонатора", w_res, HDR_H, bold=True)]
+    r0 = [_RotText("NN", w_num, HDR_H, bold=True),
+          _RotText("N резонатора", w_res, HDR_H, bold=True)]
     for p in presentation_params:
         title = (f"{p['name']}, {p['units']}" if p.get('units') else p['name'])
         r0.append(_RotText(title, w_param, HDR_H, bold=True))
     rows.append(r0)
 
-    # Row 1 — Нормы ОТК (не более)
+    # Row 1 - Нормы ОТК (не более)
     r1 = [Paragraph("<b>Нормы ОТК</b>", s_header_left),
           Paragraph("<b>не более</b>", s_header_left)]
     for p in presentation_params:
         r1.append(Paragraph(_fnum(p['max_otk']), s_center))
     rows.append(r1)
 
-    # Row 2 — Нормы ОТК (не менее)
+    # Row 2 - Нормы ОТК (не менее)
     r2 = ["", Paragraph("<b>не менее</b>", s_header_left)]
     for p in presentation_params:
         r2.append(Paragraph(_fnum(p['min_otk']), s_center))
     rows.append(r2)
 
-    # Row 3 — № п.п. требований ТУ
+    # Row 3 - N п.п. требований ТУ
     tu_name = tu_data.get('tu_name', '') or ''
-    label_tu = (f"<b>№ п.п. требований<br/>ТУ {tu_name}</b>" if tu_name else "<b>№ п.п. требований ТУ</b>")
+    label_tu = (f"<b>N п.п. требований<br/>ТУ {tu_name}</b>" if tu_name else "<b>N п.п. требований ТУ</b>")
     r3 = [Paragraph(label_tu, s_header_left), Spacer(1, 1)]
     for p in presentation_params:
-        r3.append(Paragraph(p['norm_p'] or "—", s_header))
+        r3.append(Paragraph(p['norm_p'] or "-", s_header))
     rows.append(r3)
 
-    # Row 4 — № п.п. методов контроля
-    r4 = [Paragraph("<b>№ п.п. методов<br/>контроля</b>", s_header_left), Spacer(1, 1)]
+    # Row 4 - N п.п. методов контроля
+    r4 = [Paragraph("<b>N п.п. методов<br/>контроля</b>", s_header_left), Spacer(1, 1)]
     for p in presentation_params:
-        r4.append(Paragraph(p['cntrl'] or "—", s_header))
+        r4.append(Paragraph(p['cntrl'] or "-", s_header))
     rows.append(r4)
 
     header_rows = len(rows)
@@ -2610,8 +2610,8 @@ def create_psi_protocol(data_df, status_df, view_data, tu_data,
         ('SPAN', (0, 1), (0, 2)),
 
         # Объединение первых двух колонок для строк 3 и 4
-        ('SPAN', (0, 3), (1, 3)),  # № п.п. требований ТУ
-        ('SPAN', (0, 4), (1, 4)),  # № п.п. методов контроля
+        ('SPAN', (0, 3), (1, 3)),  # N п.п. требований ТУ
+        ('SPAN', (0, 4), (1, 4)),  # N п.п. методов контроля
     ]
     table.setStyle(TableStyle(styles))
     story.append(table)
@@ -2632,7 +2632,7 @@ def create_psi_protocol(data_df, status_df, view_data, tu_data,
     # Логика вывода номеров
     if n_total < 10 and 'Numbers' in data_df.columns:
         nums_str = ", ".join(data_df['Numbers'].astype(str).tolist())
-        prefix_text = f"Изделия <b>{spc_text}</b> за № <b>{nums_str}</b>"
+        prefix_text = f"Изделия <b>{spc_text}</b> за N <b>{nums_str}</b>"
     else:
         prefix_text = f"Изделия <b>{spc_text}</b> в количестве <b>{n_total}</b> шт."
 
@@ -2643,7 +2643,7 @@ def create_psi_protocol(data_df, status_df, view_data, tu_data,
     story.append(Spacer(1, 3 * mm))
 
     story.append(Paragraph(
-        f"Изделия <b>{spc_text}</b> за № ____________________ "
+        f"Изделия <b>{spc_text}</b> за N ____________________ "
         f"не соответствуют требованиям ТУ <b>{tu_text}</b> "
         f"и подлежат возврату ОТК.", concl))
 
@@ -2687,15 +2687,15 @@ def create_psi_protocol(data_df, status_df, view_data, tu_data,
 # ============================================================================
 # Паспорт формируется по тем же параметрам, что и протоколы ПСИ/ОТК.
 # Всегда выводятся:
-#   * Номинальная частота — в единицах спецификации (109,11М → МГц; 20000К → кГц);
-#   * Порядок колебаний   — из таблицы спецификаций (Order / Harmonic / ...);
-#   * Код частоты ftCode   — если колонка присутствует в спецификации;
-#   * Точность настройки   — psidata.F, Гц;
-#   * Тип установки (TGK)  — specification.TGK (fallback: view_data.TGK);
-#   * Макс. изменение частоты — psidata.Fmaxm, ppm;
-#   * Динамическое сопротивление — psidata.R, Ом.
+#   * Номинальная частота - в единицах спецификации (109,11М -> МГц; 20000К -> кГц);
+#   * Порядок колебаний   - из таблицы спецификаций (Order / Harmonic / ...);
+#   * Код частоты ftCode   - если колонка присутствует в спецификации;
+#   * Точность настройки   - psidata.F, Гц;
+#   * Тип установки (TGK)  - specification.TGK (fallback: view_data.TGK);
+#   * Макс. изменение частоты - psidata.Fmaxm, ppm;
+#   * Динамическое сопротивление - psidata.R, Ом.
 # Дополнительные строки и распиновка настраиваются через параметры
-# (в будущем могут храниться в таблице `tu` — см. load_passport_config_from_tu).
+# (в будущем могут храниться в таблице `tu` - см. load_passport_config_from_tu).
 # ============================================================================
 
 _FREQ_UNIT_SUFFIXES = [
@@ -2712,11 +2712,11 @@ def _parse_nominal_frequency(nominal_str):
     Разбирает номинал частоты из view_data['Nominal'].
 
     Примеры:
-        "109,11М"  → (109.11, "МГц")
-        "20000К"   → (20000.0, "кГц")
-        "32,768К"  → (32.768, "кГц")
-        "10МГц"    → (10.0, "МГц")
-        "109.11"   → (109.11, "МГц")  — по умолчанию МГц
+        "109,11М"  -> (109.11, "МГц")
+        "20000К"   -> (20000.0, "кГц")
+        "32,768К"  -> (32.768, "кГц")
+        "10МГц"    -> (10.0, "МГц")
+        "109.11"   -> (109.11, "МГц")  - по умолчанию МГц
 
     Возвращает (значение: float | None, единицы: str).
     """
@@ -2736,7 +2736,7 @@ def _parse_nominal_frequency(nominal_str):
             except ValueError:
                 return None, ''
 
-    # Без суффикса — предполагаем МГц (типично для резонаторов)
+    # Без суффикса - предполагаем МГц (типично для резонаторов)
     try:
         return float(s), 'МГц'
     except ValueError:
@@ -2760,7 +2760,7 @@ def _get_spec_value(spc_row, *fields):
         except (TypeError, ValueError):
             pass
         s = str(v).strip()
-        if s.lower() in ('', 'nan', 'none', 'null', 'no', '—', '-'):
+        if s.lower() in ('', 'nan', 'none', 'null', 'no', '-', '-'):
             continue
         return v
     return None
@@ -2790,12 +2790,12 @@ def load_passport_config_from_tu(tu_row):
     Загружает конфигурацию паспорта из строки таблицы `tu` (опционально).
 
     Предполагаемые дополнительные колонки в `tu` (JSON-строки):
-      * PinoutImages       — список путей к изображениям распиновки;
-      * AdditionalLines    — список строк доп. данных;
-      * PowerDissipation   — мощность рассеивания (п. 2.1);
-      * PassportParams     — список параметров (как presentation_params).
+      * PinoutImages       - список путей к изображениям распиновки;
+      * AdditionalLines    - список строк доп. данных;
+      * PowerDissipation   - мощность рассеивания (п. 2.1);
+      * PassportParams     - список параметров (как presentation_params).
 
-    Если колонки отсутствуют — возвращает пустую конфигурацию.
+    Если колонки отсутствуют - возвращает пустую конфигурацию.
     """
     import json
     cfg = {
@@ -2846,14 +2846,14 @@ def create_passport_protocol(
     Параметры
     ---------
     data_df : DataFrame
-        Данные измерений (одна строка — одно изделие; для партии берётся
+        Данные измерений (одна строка - одно изделие; для партии берётся
         первая строка по каждому параметру).
     view_data : dict
         Данные об изделии (Spc_Text, TU, Nominal, TGK, MSK, Date, ...).
     tu_data : dict
         Данные ТУ (tu_name и т.п.).
     presentation_params : list
-        Список параметров — как в ПСИ/ОТК (dict с 'param', 'name', 'units').
+        Список параметров - как в ПСИ/ОТК (dict с 'param', 'name', 'units').
     spc_row : pandas.Series | dict
         Строка спецификации: Order / ftCode / TGK / Power и т.д.
     measure_id : str
@@ -2863,15 +2863,15 @@ def create_passport_protocol(
     measure_protokol_id : int | None
         ID протокола (для QR-кода).
     pinout_images : list[str] | str | None
-        Пути к изображениям распиновки. Может быть строкой-каталогом —
+        Пути к изображениям распиновки. Может быть строкой-каталогом -
         тогда загружаются все картинки из него.
     additional_lines : list[str] | None
         Дополнительные строки (могут меняться для разных изделий).
     power_dissipation : str | float | None
-        Мощность рассеивания (п. 2.1). Если None — берётся из spc_row
+        Мощность рассеивания (п. 2.1). Если None - берётся из spc_row
         (Power / P_max / Pmax / PowerDissipation).
     power_dissipation_unit : str
-        Единицы мощности рассеивания (по умолчанию «мВт»).
+        Единицы мощности рассеивания (по умолчанию "мВт").
 
     Возвращает
     ----------
@@ -2882,8 +2882,8 @@ def create_passport_protocol(
     margin = 15 * mm
     usable_w = page_w - 2 * margin
 
-    spc_text = view_data.get('Spc_Text', '—')
-    tu_text = view_data.get('TU', '—')
+    spc_text = view_data.get('Spc_Text', '-')
+    tu_text = view_data.get('TU', '-')
     freq_value, freq_units = _parse_nominal_frequency(
         view_data.get('Nominal', ''))
 
@@ -3141,7 +3141,7 @@ def create_passport_protocol(
     if 'Numbers' in data_df.columns and len(data_df) > 0:
         nums = [str(n) for n in data_df['Numbers'].tolist() if str(n).strip()]
         if nums:
-            numbers_text = f" за № <b>{', '.join(nums)}</b>"
+            numbers_text = f" за N <b>{', '.join(nums)}</b>"
 
     story.append(Paragraph(
         f"Изделие <b>{spc_text}</b>{numbers_text} соответствует "

@@ -1,9 +1,9 @@
 """Логика расчёта старения резонаторов (порт SpektrOLD.cpp).
 
 Ключевые отличия от предыдущей версии:
-  * Таблица «шапки» называется psi_measure_old_id (а не old_id).
+  * Таблица "шапки" называется psi_measure_old_id (а не old_id).
   * Есть режим auto_search: для каждого N из M_ID_1 автоматически
-    ищется «старый» замер без температурных параметров
+    ищется "старый" замер без температурных параметров
     (Fptp IS NULL OR Fptp = 0).
   * Все ошибки и SQL-шаги пишутся в консоль через print + traceback.
 """
@@ -79,16 +79,16 @@ def load_spec_old(spc_name) -> dict:
 
 
 # ---------------------------------------------------------------------------
-#                 Автопоиск «старого» замера для одного N
+#                 Автопоиск "старого" замера для одного N
 # ---------------------------------------------------------------------------
 def find_old_measurement_for_n(n, spc, measure_id_1):
-    """Ищем «второй» замер для одного N.
+    """Ищем "второй" замер для одного N.
 
-    «Второй» = следующий по времени замер того же N без темп. параметров.
+    "Второй" = следующий по времени замер того же N без темп. параметров.
     Порядок попыток (каждый N):
-      1) Measure_ID > M_ID_1, тот же Spc, Fptp=0/NULL   — «второй» замер
+      1) Measure_ID > M_ID_1, тот же Spc, Fptp=0/NULL   - "второй" замер
       2) Measure_ID > M_ID_1, любой Spc,  Fptp=0/NULL
-      3) Measure_ID < M_ID_1, тот же Spc, Fptp=0/NULL   — fallback: «предыдущий»
+      3) Measure_ID < M_ID_1, тот же Spc, Fptp=0/NULL   - fallback: "предыдущий"
       4) Measure_ID < M_ID_1, любой Spc,  Fptp=0/NULL
     """
 
@@ -138,7 +138,7 @@ def find_old_measurement_for_n(n, spc, measure_id_1):
             'Spc_2': row.get('Spc'),
         }
 
-    # 1–4: последовательные попытки
+    # 1-4: последовательные попытки
     for direction, same_spc in (
         ('newer', True),
         ('newer', False),
@@ -224,10 +224,10 @@ def compute_aging(measure_id_1,
     """Полный расчёт старения.
 
     Режимы:
-      * auto_search=True  — measure_id_2 игнорируется; для каждого N
-                            из первого замера ищется «старый» замер
+      * auto_search=True  - measure_id_2 игнорируется; для каждого N
+                            из первого замера ищется "старый" замер
                             без температурных параметров (Fptp/Tmax/Tmin).
-      * auto_search=False — оба замера указаны явно, сопоставление
+      * auto_search=False - оба замера указаны явно, сопоставление
                             по N напрямую.
 
     В auto_search-режиме, если ни для одного N не найден старый замер
@@ -241,7 +241,7 @@ def compute_aging(measure_id_1,
     try:
         mid_1 = _as_int(measure_id_1)
         if mid_1 is None:
-            raise ValueError(f'Некорректный «Код замера 1»: {measure_id_1!r}')
+            raise ValueError(f'Некорректный "Код замера 1": {measure_id_1!r}')
 
         # --- 1. Загрузка первого замера ---
         m1 = load_measure_by_id(mid_1)
@@ -260,13 +260,13 @@ def compute_aging(measure_id_1,
             raise ValueError(f'Не найдена спецификация {spc_name!r}')
         print(f'[compute_aging] Norms: {norms}')
 
-        # --- 3. Формирование пар (F1/R1 ↔ F2/R2) ---
+        # --- 3. Формирование пар (F1/R1 <-> F2/R2) ---
         if auto_search:
             print('[compute_aging] auto_search=True')
             old_per_n = find_old_measurements_for_batch(m1, spc_name, mid_1)
             if old_per_n.empty:
                 raise ValueError(
-                    'Автопоиск вернул пустой DataFrame — нет данных')
+                    'Автопоиск вернул пустой DataFrame - нет данных')
 
             found_n = int(old_per_n['Measure_ID_2'].notna().sum())
             print(f'[compute_aging] найдено старых замеров: '
@@ -291,7 +291,7 @@ def compute_aging(measure_id_1,
             ).reset_index(drop=True)
             if pairs.empty:
                 raise ValueError(
-                    'Все найденные старые замеры имеют пустые F/R — '
+                    'Все найденные старые замеры имеют пустые F/R - '
                     'расчёт невозможен.')
 
             print(f'[compute_aging] к сравнению допущено: '
@@ -303,7 +303,7 @@ def compute_aging(measure_id_1,
             mid_2 = _as_int(measure_id_2)
             if mid_2 is None:
                 raise ValueError(
-                    f'Некорректный «Код замера 2»: {measure_id_2!r}')
+                    f'Некорректный "Код замера 2": {measure_id_2!r}')
 
             m2 = load_measure_by_id(mid_2)
             if m2.empty:
@@ -388,14 +388,14 @@ def compute_aging_1(measure_id_1,
                   auto_search: bool = True) -> dict:
     """Полный расчёт старения.
 
-    Если auto_search=True — measure_id_2 игнорируется; для каждого N
-    из первого замера ищется «старый» замер без темп. параметров.
-    Если auto_search=False — оба замера указаны явно.
+    Если auto_search=True - measure_id_2 игнорируется; для каждого N
+    из первого замера ищется "старый" замер без темп. параметров.
+    Если auto_search=False - оба замера указаны явно.
     """
     try:
         mid_1 = _as_int(measure_id_1)
         if mid_1 is None:
-            raise ValueError(f'Некорректный «Код замера 1»: {measure_id_1!r}')
+            raise ValueError(f'Некорректный "Код замера 1": {measure_id_1!r}')
 
         m1 = load_measure_by_id(mid_1)
         if m1.empty:
@@ -428,7 +428,7 @@ def compute_aging_1(measure_id_1,
             mid_2 = _as_int(measure_id_2)
             if mid_2 is None:
                 raise ValueError(
-                    f'Некорректный «Код замера 2»: {measure_id_2!r}')
+                    f'Некорректный "Код замера 2": {measure_id_2!r}')
             m2 = load_measure_by_id(mid_2)
             if m2.empty:
                 raise ValueError(f'В psidata нет данных для Measure_ID={mid_2}')
@@ -723,7 +723,7 @@ def _get_archive_lookup_module():
         return Archive_Lookup
     except ImportError:
         pass
-    print('[aging_logic] Archive_Lookup недоступен — '
+    print('[aging_logic] Archive_Lookup недоступен - '
           'поиск пойдёт напрямую по psidata')
     return None
 
@@ -735,11 +735,11 @@ def search_measure_ids_by_number_partial(partial, limit: int = 500) -> pd.DataFr
 
     Fallback к psidata выполняется ТОЛЬКО если lookup не может
     ответить полностью:
-      * lookup пуст (0 результатов) — номер отсутствует в справочнике;
+      * lookup пуст (0 результатов) - номер отсутствует в справочнике;
       * lookup достиг limit (возможна усечённая выдача);
       * lookup недоступен (Archive_Lookup не импортировался).
 
-    Если 0 < count < limit — lookup покрывает запрос, fallback
+    Если 0 < count < limit - lookup покрывает запрос, fallback
     пропускается (быстрый путь).
     """
     import time
@@ -885,8 +885,8 @@ def search_measure_ids_by_number_partial_2(partial, limit: int = 500) -> pd.Data
     """Поиск Measure_ID по подстроке номера резонатора.
 
     Приоритет:
-      1) psidata_resonator_lookup — узкая таблица с индексом (быстро);
-      2) fallback на psidata.N LIKE '%partial%' — если в lookup пусто,
+      1) psidata_resonator_lookup - узкая таблица с индексом (быстро);
+      2) fallback на psidata.N LIKE '%partial%' - если в lookup пусто,
          найдёт всё, включая строки, которых ещё нет в справочнике;
       3) self-heal: найденные в fallback пары записываются в lookup,
          чтобы следующий поиск шёл через быструю таблицу.

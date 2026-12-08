@@ -1,4 +1,4 @@
-"""GUI модуля «Спектр. Старение резонаторов»."""
+"""GUI модуля "Спектр. Старение резонаторов"."""
 import threading
 import traceback
 
@@ -6,6 +6,7 @@ import pandas as pd
 import dearpygui.dearpygui as dpg
 
 from Temperature_Measure import _layout
+from Temperature_Measure import _theme
 from Temperature_Measure.Spektr_OLD.aging_logic import (
     compute_aging, load_old_by_id, load_old_id_meta,
     search_measure_ids_by_number_partial,
@@ -75,7 +76,11 @@ class AgingWindow:
                 dpg.add_button(label='Закрыть', tag='aging_btn_close',
                                callback=self.on_close, width=100, height=30)
             dpg.add_progress_bar(tag='aging_progress',
-                                 default_value=0.0, width=-1, height=8)
+                                 default_value=0.0, width=-1, height=10)
+
+        _theme.bind(self.window_tag)
+        _theme.bind_primary('aging_btn_calc')
+        _theme.bind_progress('aging_progress')
 
     def _build_form(self):
         dpg.add_text('Расчёт старения резонаторов',
@@ -91,7 +96,7 @@ class AgingWindow:
         dpg.add_separator()
 
         with dpg.collapsing_header(
-                label='Поиск «Код замера 1» (по МСК или номеру)',
+                label='Поиск "Код замера 1" (по МСК или номеру)',
                 tag='aging_search_header', default_open=True):
             self._build_search_panel()
             dpg.add_separator()
@@ -182,13 +187,13 @@ class AgingWindow:
                           width=520,
                           callback=self._on_mid_by_number_selected)
         dpg.add_text(
-            'Выберите запись — ID подставится в «Код замера 1»',
+            'Выберите запись - ID подставится в "Код замера 1"',
             color=(140, 140, 140),
         )
 
     # ---------------------------------- хелперы индикатора поиска
     def _begin_search(self, message: str) -> bool:
-        """Показать индикатор. False — если поиск уже идёт."""
+        """Показать индикатор. False - если поиск уже идёт."""
         if self._searching:
             if dpg.does_item_exist('aging_search_status'):
                 dpg.set_value('aging_search_status',
@@ -208,7 +213,7 @@ class AgingWindow:
         return True
 
     def _animate_search(self):
-        """Периодически двигает прогресс-бар — indeterminate."""
+        """Периодически двигает прогресс-бар - indeterminate."""
         if not self._searching:
             return
         self._search_anim_phase = (self._search_anim_phase + 0.03) % 1.0
@@ -433,11 +438,11 @@ class AgingWindow:
             (dpg.get_value('aging_m_id_2') or '').strip()
 
         if not mid_1:
-            self._show_error('Введите «Код замера 1»')
+            self._show_error('Введите "Код замера 1"')
             return
         if not auto and not mid_2:
             self._show_error(
-                'Введите «Код замера 2» или включите автопоиск')
+                'Введите "Код замера 2" или включите автопоиск')
             return
 
         print(f'[aging_gui] start: mid_1={mid_1!r}, '
@@ -464,7 +469,7 @@ class AgingWindow:
         def wait():
             th = threading.Thread(target=worker, daemon=True)
             th.start()
-            # Расчёт старения — секунды, не минуты; блокируем UI
+            # Расчёт старения - секунды, не минуты; блокируем UI
             # ненадолго, зато безопасно для DearPyGui.
             th.join(timeout=180)
             if 'err' in result_box:

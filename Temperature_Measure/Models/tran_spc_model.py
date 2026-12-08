@@ -231,7 +231,7 @@ acc = accuracy_score(y_test, y_pred)
 bal_acc = balanced_accuracy_score(y_test, y_pred)
 log.info("Test accuracy         : %.4f", acc)
 log.info("Test balanced accuracy: %.4f", bal_acc)
-# ... report / confusion matrix — без изменений ...
+# ... report / confusion matrix - без изменений ...
 # ---------------------------------------------------------------------------
 # 8. Evaluate
 # ---------------------------------------------------------------------------

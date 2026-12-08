@@ -162,7 +162,7 @@ def load_old_meta_by_old_id(old_id) -> dict:
 
 
 def load_msk_from_old(spc: str = None) -> list[str]:
-    """Уникальные Msk из таблицы old (опц. — по Spc)."""
+    """Уникальные Msk из таблицы old (опц. - по Spc)."""
     conditions = []
     if spc:
         conditions.append(f"Spc = '{str(spc).replace(chr(39), chr(39) * 2)}'")
@@ -228,7 +228,7 @@ def load_old_data(
         )
 
     if not conditions:
-        print("[load_old_data] все фильтры пусты — пустой df "
+        print("[load_old_data] все фильтры пусты - пустой df "
               "(не тянуть всю таблицу old)")
         return pd.DataFrame()
 
@@ -243,7 +243,7 @@ def load_old_data(
         return pd.DataFrame()
 
     print(f"[load_old_data] результат: {len(df)} строк, "
-          f"колонки: {df.columns.tolist() if not df.empty else '—'}")
+          f"колонки: {df.columns.tolist() if not df.empty else '-'}")
     return df
 
 
@@ -264,7 +264,7 @@ def merge_psidata(
         Добавить колонки Spur / Rsp1-Rsp3 / FSpur1-FSpur3
         в дополнение к F, R, C0, Cq, L, Q.
     only_spur : bool
-        Если True — переносятся ТОЛЬКО spur-колонки.
+        Если True - переносятся ТОЛЬКО spur-колонки.
         F, R, C0, Cq, L, Q остаются из основного замера.
         Имеет приоритет над add_spur.
     """
@@ -320,7 +320,7 @@ def merge_old(
 ) -> pd.DataFrame:
     """Добавляет колонку Old из old{1|2|3}."""
     if old_df is None or old_df.empty:
-        print("[merge_old] old_df пуст — пропуск")
+        print("[merge_old] old_df пуст - пропуск")
         return main_df
 
     if 'N' not in old_df.columns:
@@ -370,7 +370,7 @@ def _safe_db_value(v):
     """Приводит значение к виду, который mysql-connector отправит
     как NULL, а не как литерал nan/inf/NaT.
 
-    Ключевой момент: numpy-типы конвертируем в native Python —
+    Ключевой момент: numpy-типы конвертируем в native Python -
     mysql-connector иначе может форматировать nan как SQL-идентификатор.
     """
     if v is None:
@@ -407,7 +407,7 @@ def load_psidata_by_measure_id(measure_id) -> pd.DataFrame:
     if measure_id is None or measure_id == "":
         return pd.DataFrame()
 
-    # combo может вернуть tuple (label, value) — берём value
+    # combo может вернуть tuple (label, value) - берём value
     if isinstance(measure_id, (tuple, list)) and len(measure_id) >= 2:
         measure_id = measure_id[1]
 
@@ -435,10 +435,10 @@ def reserve_measure_id(
     file_name: str = None,
     notes: str = None,
 ) -> int:
-    """INSERT в psi_measure_id → новый MeasureID.
+    """INSERT в psi_measure_id -> новый MeasureID.
 
     Пишет только заголовок протокола. Ничего в psidata не пишет.
-    MSK может быть пустым — колонка nullable, ограничение по MSK
+    MSK может быть пустым - колонка nullable, ограничение по MSK
     проверяется на уровне save_merged_protocol.
     """
     if not protocol_number:
@@ -484,15 +484,15 @@ def save_merged_rows(
 ) -> int:
     """INSERT строк merged_df в psidata с заданным Measure_ID.
 
-    Если задан source_measure_id — дополнительно копирует в psidatatemp
+    Если задан source_measure_id - дополнительно копирует в psidatatemp
     строки температур из указанного замера-источника (основного).
     Совмещение меняет только psidata; температуры берутся без изменений.
 
-    psi_measure_id не трогает — заголовок должен быть создан заранее
+    psi_measure_id не трогает - заголовок должен быть создан заранее
     через reserve_measure_id().
     """
     if merged_df is None or merged_df.empty:
-        raise ValueError("merged_df пуст — сохранять нечего")
+        raise ValueError("merged_df пуст - сохранять нечего")
     if 'N' not in merged_df.columns:
         raise ValueError("В merged_df нет обязательной колонки 'N'")
     if not measure_id:
@@ -530,7 +530,7 @@ def save_merged_rows(
         print(f"[save_merged_rows] psidata.psi_type = {psi_type!r} "
               f"(для {len(df_copy)} строк)")
     else:
-        print("[save_merged_rows] В psidata нет колонки 'psi_type' — "
+        print("[save_merged_rows] В psidata нет колонки 'psi_type' - "
               "пропуск")
 
     cols_to_insert = [c for c in target_columns if c in df_copy.columns]
@@ -572,7 +572,7 @@ def save_merged_rows(
     print(f"[save_merged_rows] УСПЕХ: MeasureID = {mid}, "
           f"строк = {len(records)}, psi_type = {psi_type!r}")
 
-    # ▼ Копируем температуры основного замера в psidatatemp
+    # v Копируем температуры основного замера в psidatatemp
     if source_measure_id:
         try:
             _copy_temperatures(engine, source_measure_id, mid)
@@ -589,11 +589,11 @@ def save_merged_rows_1(
 ) -> int:
     """INSERT строк merged_df в psidata с заданным Measure_ID.
 
-    psi_measure_id не трогает — заголовок должен быть создан заранее
+    psi_measure_id не трогает - заголовок должен быть создан заранее
     через reserve_measure_id().
     """
     if merged_df is None or merged_df.empty:
-        raise ValueError("merged_df пуст — сохранять нечего")
+        raise ValueError("merged_df пуст - сохранять нечего")
     if 'N' not in merged_df.columns:
         raise ValueError("В merged_df нет обязательной колонки 'N'")
     if not measure_id:
@@ -631,7 +631,7 @@ def save_merged_rows_1(
         print(f"[save_merged_rows] psidata.psi_type = {psi_type!r} "
               f"(для {len(df_copy)} строк)")
     else:
-        print("[save_merged_rows] В psidata нет колонки 'psi_type' — "
+        print("[save_merged_rows] В psidata нет колонки 'psi_type' - "
               "пропуск")
 
     cols_to_insert = [c for c in target_columns if c in df_copy.columns]
@@ -687,11 +687,11 @@ def create_new_protocol(
 ) -> int:
     """Создаёт протокол: заголовок (если не передан Measure_ID) + строки.
 
-    * Если measure_id задан — используется он, psi_measure_id не пишется
+    * Если measure_id задан - используется он, psi_measure_id не пишется
       (GUI уже создал заголовок при объединении).
-    * Если measure_id=None — резервируется новый MeasureID
-      (backward-compat / «атомарное» сохранение).
-    * Если source_measure_id задан — в psidatatemp копируются температуры
+    * Если measure_id=None - резервируется новый MeasureID
+      (backward-compat / "атомарное" сохранение).
+    * Если source_measure_id задан - в psidatatemp копируются температуры
       из этого замера (основного, без изменений).
     """
     if measure_id is not None:
@@ -726,11 +726,11 @@ def create_new_protocol_7(
 ) -> int:
     """Создаёт протокол: заголовок (если не передан Measure_ID) + строки.
 
-    * Если measure_id задан — используется он, psi_measure_id не пишется
+    * Если measure_id задан - используется он, psi_measure_id не пишется
       (GUI уже создал заголовок при объединении).
-    * Если measure_id=None — резервируется новый MeasureID
-      (backward-compat / «атомарное» сохранение).
-    * Если source_measure_id задан — в psidatatemp копируются температуры
+    * Если measure_id=None - резервируется новый MeasureID
+      (backward-compat / "атомарное" сохранение).
+    * Если source_measure_id задан - в psidatatemp копируются температуры
       из этого замера (основного, без изменений).
     """
     if measure_id is not None:
@@ -764,10 +764,10 @@ def create_new_protocol_1(
 ) -> int:
     """Создаёт протокол: заголовок (если не передан Measure_ID) + строки.
 
-    * Если measure_id задан — используется он, psi_measure_id не пишется
+    * Если measure_id задан - используется он, psi_measure_id не пишется
       (GUI уже создал заголовок при объединении).
-    * Если measure_id=None — резервируется новый MeasureID
-      (backward-compat / «атомарное» сохранение).
+    * Если measure_id=None - резервируется новый MeasureID
+      (backward-compat / "атомарное" сохранение).
     """
     if measure_id is not None:
         mid = int(measure_id)
@@ -872,7 +872,7 @@ def create_new_protocol_4(
       Program_Type, Operator, Notes, archive_flag=0).
     * Копирует все строки merged_df в psidata, подменяя Measure_ID
       на новый; в psi_type пишет переданный тип протокола.
-    * notes — свободный текст (например «Совмещение (1: ..., 2: ...)»),
+    * notes - свободный текст (например "Совмещение (1: ..., 2: ...)"),
       попадает в psi_measure_id.Notes.
 
     Возвращает новый MeasureID.
@@ -883,7 +883,7 @@ def create_new_protocol_4(
 
     if merged_df is None or merged_df.empty:
         print("[create_new_protocol] ОТМЕНА: merged_df пуст")
-        raise ValueError("merged_df пуст — сохранять нечего")
+        raise ValueError("merged_df пуст - сохранять нечего")
 
     if 'N' not in merged_df.columns:
         print("[create_new_protocol] ОТМЕНА: нет колонки 'N'")
@@ -891,7 +891,7 @@ def create_new_protocol_4(
 
     psi_type = psi_type if psi_type in ('ПСИ', 'ОТК') else 'ОТК'
 
-    # Notes — VARCHAR(200), аккуратно ограничим длину
+    # Notes - VARCHAR(200), аккуратно ограничим длину
     if notes is not None:
         notes = str(notes).strip() or None
         if notes and len(notes) > 200:
@@ -970,7 +970,7 @@ def create_new_protocol_4(
         print(f"[create_new_protocol] psidata.psi_type = {psi_type!r} "
               f"(для {len(df_copy)} строк)")
     else:
-        print("[create_new_protocol] В psidata нет колонки 'psi_type' — "
+        print("[create_new_protocol] В psidata нет колонки 'psi_type' - "
               "пропуск (нормально для старой схемы)")
 
     cols_to_insert = [c for c in target_columns if c in df_copy.columns]
@@ -1032,8 +1032,8 @@ def save_merged_protocol_4(
 ) -> int:
     """Валидирует и сохраняет результат слияния в БД.
 
-    * psi_type — 'ПСИ' / 'ОТК', пишется в psidata.psi_type.
-    * notes    — отметка о совмещении, пишется в psi_measure_id.Notes.
+    * psi_type - 'ПСИ' / 'ОТК', пишется в psidata.psi_type.
+    * notes    - отметка о совмещении, пишется в psi_measure_id.Notes.
     """
     print("[save_merged_protocol] Валидация входных данных...")
 
@@ -1093,13 +1093,13 @@ def create_new_protocol_6(
 
     if merged_df is None or merged_df.empty:
         print("[create_new_protocol] ОТМЕНА: merged_df пуст")
-        raise ValueError("merged_df пуст — сохранять нечего")
+        raise ValueError("merged_df пуст - сохранять нечего")
 
     if 'N' not in merged_df.columns:
         print("[create_new_protocol] ОТМЕНА: нет колонки 'N'")
         raise ValueError("В merged_df нет обязательной колонки 'N'")
 
-    # Нормализуем тип протокола — единственная точка валидации
+    # Нормализуем тип протокола - единственная точка валидации
     psi_type = psi_type if psi_type in ('ПСИ', 'ОТК') else 'ОТК'
 
     engine = get_engine()
@@ -1137,7 +1137,7 @@ def create_new_protocol_6(
     # --- 2. Готовим данные для psidata ---
     df_copy = merged_df.copy()
 
-    # PK psidata генерируется СУБД — из источника переносить нельзя.
+    # PK psidata генерируется СУБД - из источника переносить нельзя.
     for pk in ('id', 'ID'):
         if pk in df_copy.columns:
             df_copy = df_copy.drop(columns=[pk])
@@ -1167,16 +1167,16 @@ def create_new_protocol_6(
     print(f"[create_new_protocol] В таблице psidata колонок: "
           f"{len(target_columns)}; PK исключён: {sorted(pk_columns)}")
 
-    # ▼ NEW: единый psi_type для всех строк нового замера.
-    #   * Если psidata.psi_type существует — пишем туда выбранный тип.
-    #   * Если нет — молча пропускаем (обратная совместимость со схемой
+    # v NEW: единый psi_type для всех строк нового замера.
+    #   * Если psidata.psi_type существует - пишем туда выбранный тип.
+    #   * Если нет - молча пропускаем (обратная совместимость со схемой
     #     без этой колонки).
     if 'psi_type' in target_columns:
         df_copy['psi_type'] = psi_type
         print(f"[create_new_protocol] psidata.psi_type = {psi_type!r} "
               f"(для {len(df_copy)} строк)")
     else:
-        print("[create_new_protocol] В psidata нет колонки 'psi_type' — "
+        print("[create_new_protocol] В psidata нет колонки 'psi_type' - "
               "пропуск (нормально для старой схемы)")
 
     cols_to_insert = [c for c in target_columns if c in df_copy.columns]
@@ -1201,7 +1201,7 @@ def create_new_protocol_6(
     #
     # Ключевая защита: NaN/Inf/NaT конвертируем в None ещё ДО того,
     # как они попадут в mysql-connector. Иначе драйвер подставит
-    # в SQL литерал nan → MySQL сочтёт его именем колонки.
+    # в SQL литерал nan -> MySQL сочтёт его именем колонки.
     columns_sql = ','.join(f"`{c}`" for c in cols_to_insert)
     placeholders = ','.join(['%s'] * len(cols_to_insert))
     bulk_insert_sql = (
@@ -1255,7 +1255,7 @@ def create_new_protocol_2(
 
     if merged_df is None or merged_df.empty:
         print("[create_new_protocol] ОТМЕНА: merged_df пуст")
-        raise ValueError("merged_df пуст — сохранять нечего")
+        raise ValueError("merged_df пуст - сохранять нечего")
 
     if 'N' not in merged_df.columns:
         print("[create_new_protocol] ОТМЕНА: нет колонки 'N'")
@@ -1296,7 +1296,7 @@ def create_new_protocol_2(
     # --- 2. Готовим данные для psidata ---
     df_copy = merged_df.copy()
 
-    # PK psidata генерируется СУБД — из источника переносить нельзя.
+    # PK psidata генерируется СУБД - из источника переносить нельзя.
     for pk in ('id', 'ID'):
         if pk in df_copy.columns:
             df_copy = df_copy.drop(columns=[pk])
@@ -1348,7 +1348,7 @@ def create_new_protocol_2(
     #
     # Ключевая защита: NaN/Inf/NaT конвертируем в None ещё ДО того,
     # как они попадут в mysql-connector. Иначе драйвер подставит
-    # в SQL литерал nan → MySQL сочтёт его именем колонки.
+    # в SQL литерал nan -> MySQL сочтёт его именем колонки.
     columns_sql = ','.join(f"`{c}`" for c in cols_to_insert)
     placeholders = ','.join(['%s'] * len(cols_to_insert))
     bulk_insert_sql = (
@@ -1455,7 +1455,7 @@ def protocol_number_exists(protocol_number: str) -> bool:
         )
         return not df.empty
     except Exception:
-        # Если таблица/поле отсутствует — не падаем, считаем, что нет
+        # Если таблица/поле отсутствует - не падаем, считаем, что нет
         return False
 
 def save_merged_protocol_2(
@@ -1469,7 +1469,7 @@ def save_merged_protocol_2(
 ) -> int:
     """Валидирует и сохраняет результат слияния в БД.
 
-    psi_type — тип протокола ('ПСИ' / 'ОТК'). Передаётся в
+    psi_type - тип протокола ('ПСИ' / 'ОТК'). Передаётся в
     create_new_protocol() и пишется в psidata.psi_type.
     Любое другое значение приводится к 'ОТК'.
     """
@@ -1595,7 +1595,7 @@ def search_msk_by_partial(partial: str, limit: int = 200) -> list[str]:
     """Поиск МСК по частичному совпадению.
 
     Сначала пробует архивный `search_archive_msk` (если доступен),
-    затем — прямой запрос к psidata. Возвращает список строк.
+    затем - прямой запрос к psidata. Возвращает список строк.
     """
     if not partial or not str(partial).strip():
         return []
@@ -1630,9 +1630,9 @@ def search_measure_ids_by_msk_partial(
     """Замеры для МСК, найденного поиском (как в модуле Архив).
 
     Ключевое отличие от поиска по части: здесь МСК уже выбран
-    оператором из combo, поэтому фильтр — ТОЧНОЕ совпадение
+    оператором из combo, поэтому фильтр - ТОЧНОЕ совпадение
     `MSK = :msk` (как `load_measure_ids_by_msk` в Archive_Data),
-    а не `LIKE '%…%'`.
+    а не `LIKE '%...%'`.
 
     Возвращает DataFrame:
         Measure_ID, Sample_N, MSK, Spc, Date, N_Count
@@ -1644,7 +1644,7 @@ def search_measure_ids_by_msk_partial(
     msk = str(partial_msk).strip()
     safe_msk = _safe_sql_str(msk)
 
-    # 1) Сами Measure_ID — точное совпадение, как в Архиве.
+    # 1) Сами Measure_ID - точное совпадение, как в Архиве.
     #    Используем ту же форму SQL, что load_measure_ids_by_msk,
     #    но сразу с добором MIN(Spc/Date/N) для combo-лейбла.
     query = (
@@ -1752,7 +1752,7 @@ def _copy_temperatures(
 
     if df_temp.empty:
         print(f"[_copy_temperatures] нет температур для "
-              f"Measure_ID={src_mid} — пропуск")
+              f"Measure_ID={src_mid} - пропуск")
         return 0
 
     # --- вставляем с новым Measure_ID ---
@@ -1782,7 +1782,7 @@ def search_measure_ids_by_number_partial(
 
     Делегирует в aging_logic.search_measure_ids_by_number_partial
     (там уже реализован lookup + fallback + self-heal). Если модуль
-    недоступен — локальная упрощённая реализация через psidata.
+    недоступен - локальная упрощённая реализация через psidata.
     """
     if partial is None or not str(partial).strip():
         return pd.DataFrame()
@@ -1908,7 +1908,7 @@ def get_next_protocol_number() -> str:
 
     Смотрит в psi_measure_id.ProtokolN, оставляя только записи,
     состоящие из цифр (чтобы не спотыкаться о старые 'AVT-...').
-    Если таблица/поле недоступны — отдаёт '1'.
+    Если таблица/поле недоступны - отдаёт '1'.
     """
     try:
         df = execute_query(
@@ -1932,7 +1932,7 @@ def find_secondary_measure_candidates(
     Возвращает DataFrame:
         Measure_ID, Sample_N, MSK, Spc, Date, Numbers_Count
     Сортировка: сначала замеры с максимальным числом совпавших
-    резонаторов, затем — по Measure_ID DESC (свежие сверху).
+    резонаторов, затем - по Measure_ID DESC (свежие сверху).
     Сам основной замер из результатов исключается.
     """
     if main_measure_id is None or main_measure_id == "":
@@ -2015,6 +2015,6 @@ def load_measure_psi_type(measure_id) -> str:
             if v in ('ПСИ', 'ОТК'):
                 return v
     except Exception as e:
-        # Если колонки psi_type нет — это не ошибка, тихо откатываемся
+        # Если колонки psi_type нет - это не ошибка, тихо откатываемся
         print(f"[load_measure_psi_type] fallback -> ОТК: {e}")
     return 'ОТК'

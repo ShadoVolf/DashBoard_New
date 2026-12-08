@@ -98,10 +98,10 @@ def create_merged_protocol_pdf(
 ) -> str:
     """Создаёт PDF-протокол совмещения (архивный стиль) и открывает его.
 
-    measure_id — Measure_ID сохранённого протокола (обязателен —
+    measure_id - Measure_ID сохранённого протокола (обязателен -
                  попадает в заголовок PDF и имя файла <measure_id>.pdf).
-    psi_type   — 'ПСИ' / 'ОТК' (влияет только на набор норм).
-    В шапке и заголовке печатается Measure_ID, никаких «Совмещение» —
+    psi_type   - 'ПСИ' / 'ОТК' (влияет только на набор норм).
+    В шапке и заголовке печатается Measure_ID, никаких "Совмещение" -
     PDF полностью совпадает с обычным протоколом ПСИ/ОТК.
     """
     if merged_df is None or merged_df.empty:
@@ -109,7 +109,7 @@ def create_merged_protocol_pdf(
 
     if measure_id is None or str(measure_id).strip() == '':
         raise ValueError(
-            "Не передан Measure_ID сохранённого протокола — "
+            "Не передан Measure_ID сохранённого протокола - "
             "его нельзя вывести в заголовке PDF"
         )
     try:
@@ -143,7 +143,7 @@ def create_merged_protocol_pdf(
     headers = get_headers_dict(spc_map)
     round_map = get_round_dict(spc_map)
 
-    # ▼ В шапке — обычный тип протокола, без упоминания «Совмещение»
+    # v В шапке - обычный тип протокола, без упоминания "Совмещение"
     view_data['Protokol_Type'] = psi_type
     if msk:
         view_data['MSK'] = msk
@@ -155,7 +155,7 @@ def create_merged_protocol_pdf(
     if operator:
         view_data['Operator'] = operator
 
-    # ▼ Имя файла — по Measure_ID
+    # v Имя файла - по Measure_ID
     if output_dir:
         import os
         filename = os.path.join(output_dir, f"{mid_int}.pdf")
@@ -170,7 +170,7 @@ def create_merged_protocol_pdf(
             spc_map=spc_map,
             view_data=view_data,
             stats_df=stats_df,
-            measure_id=mid_int,        # ← Measure_ID в заголовке PDF
+            measure_id=mid_int,        # <- Measure_ID в заголовке PDF
             filename=filename,
         )
     open_pdf(path)

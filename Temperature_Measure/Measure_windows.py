@@ -1,14 +1,15 @@
-"""Окна модуля «Измерения параметров».
+"""Окна модуля "Измерения параметров".
 
 Содержит:
   * создание трёх основных окон (файл / обработка / результаты);
   * утилитные окна (АЧХ, объединение протоколов, совмещение протоколов,
-    старение), которые открываются из меню «Измерения → Утилиты»
-    и автоматически попадают в меню «Окна» через window_manager.
+    старение), которые открываются из меню "Измерения -> Утилиты"
+    и автоматически попадают в меню "Окна" через window_manager.
 """
 import locale
 
 from Temperature_Measure import _layout
+from Temperature_Measure import _theme
 from Authorization.Login import LoginUser
 from Options import (get_current_date, get_current_datetime, get_current_time)
 from Statistik.Operations import get_msk
@@ -53,7 +54,7 @@ locale.setlocale(locale.LC_ALL, 'ru_RU.UTF-8')
 
 
 # ============================================================================
-#                      Основные окна модуля «Измерения»
+#                      Основные окна модуля "Измерения"
 # ============================================================================
 def create_main_measure_windows(dpg):
     create_themes(dpg)
@@ -72,7 +73,7 @@ def create_main_measure_windows(dpg):
                 dpg.configure_item(tag, show=True)
             except Exception:
                 pass
-    _register_measure_windows(dpg)          # ← вместо configure_windows_menu
+    _register_measure_windows(dpg)          # <- вместо configure_windows_menu
     _layout.init()
 
 def create_main_measure_windows_1(dpg):
@@ -89,7 +90,7 @@ def close_all_windows(sender, data, dpg):
                 'sort_result_window', 'join_data_window', 'aging_window'):
         if dpg.does_item_exist(tag):
             dpg.delete_item(tag)
-    _register_measure_windows(dpg)          # ← обновить «Окна»
+    _register_measure_windows(dpg)          # <- обновить "Окна"
 
 def close_all_windows_1(sender, data, dpg):
     for tag in ('select_measure_file_windows', 'measure_window',
@@ -102,8 +103,8 @@ def _register_measure_windows(dpg):
     """Регистрирует ВСЕ окна модуля Измерений в window_manager.
 
     По аналогии с модулем Архив: единая точка регистрации + rebuild_menu.
-    Регистрируем и основные, и утилитные окна — тогда после первого
-    открытия модуля «Окна» уже показывает их все.
+    Регистрируем и основные, и утилитные окна - тогда после первого
+    открытия модуля "Окна" уже показывает их все.
     """
     try:
         from window_manager import register, rebuild_menu
@@ -163,10 +164,10 @@ def open_stat_result_window(dpg):
 
 
 def configure_windows_menu(dpg):
-    """Пересоздать пункт меню «Окна» для основных окон модуля.
+    """Пересоздать пункт меню "Окна" для основных окон модуля.
 
     Утилитные окна (АЧХ / объединение / совмещение / старение)
-    добавляются в это меню автоматически через window_manager —
+    добавляются в это меню автоматически через window_manager -
     при вызове rebuild_menu() ниже.
     """
     if dpg.does_item_exist('Windows_Menu'):
@@ -186,7 +187,7 @@ def configure_windows_menu(dpg):
                               callback=close_all_windows, user_data=dpg)
 
     # Восстанавливаем пункты утилитных окон, если они уже были
-    # зарегистрированы (через «Измерения → Утилиты» или через «Окна»).
+    # зарегистрированы (через "Измерения -> Утилиты" или через "Окна").
     try:
         from window_manager import rebuild_menu
         rebuild_menu()
@@ -200,8 +201,8 @@ def configure_windows_menu(dpg):
 def _register_utils_with_window_manager(dpg):
     """Зарегистрировать окна утилит в глобальном window_manager.
 
-    После register() вызывается rebuild_menu() — окна появятся
-    в меню «Окна» наряду с «Архив БД» и другими модулями.
+    После register() вызывается rebuild_menu() - окна появятся
+    в меню "Окна" наряду с "Архив БД" и другими модулями.
     """
     try:
         from window_manager import register, rebuild_menu
@@ -223,7 +224,7 @@ def _register_utils_with_window_manager(dpg):
 
 
 def open_spur_add_measure_window(dpg):
-    """Открыть/показать окно «Добавление АЧХ» (idempotent)."""
+    """Открыть/показать окно "Добавление АЧХ" (idempotent)."""
     tag = 'spur_add_measure_window'
     if dpg.does_item_exist(tag):
         dpg.configure_item(tag, show=True)
@@ -238,7 +239,7 @@ def open_spur_add_measure_window(dpg):
 
 
 def open_join_data_window(dpg):
-    """Открыть/показать окно «Объединение протоколов» (idempotent)."""
+    """Открыть/показать окно "Объединение протоколов" (idempotent)."""
     tag = 'join_data_window'
     if dpg.does_item_exist(tag):
         dpg.configure_item(tag, show=True)
@@ -253,7 +254,7 @@ def open_join_data_window(dpg):
 
 
 def open_unite_protokol_window(dpg):
-    """Открыть/показать окно «Совмещение протоколов» (idempotent)."""
+    """Открыть/показать окно "Совмещение протоколов" (idempotent)."""
     tag = 'sort_result_window'
     if dpg.does_item_exist(tag):
         dpg.configure_item(tag, show=True)
@@ -269,7 +270,7 @@ def open_unite_protokol_window(dpg):
 
 
 def open_aging_window(dpg):
-    """Открыть/показать окно «Старение (Спектр)» (idempotent)."""
+    """Открыть/показать окно "Старение (Спектр)" (idempotent)."""
     tag = 'aging_window'
     if dpg.does_item_exist(tag):
         dpg.configure_item(tag, show=True)
@@ -308,16 +309,8 @@ def center_window(dpg, name_window):
 
 
 def create_themes(dpg):
-    with dpg.theme(tag='Use_button_theme'):
-        with dpg.theme_component(dpg.mvButton, tag='Use_button_theme_button'):
-            dpg.add_theme_color(dpg.mvThemeCol_Button, (49, 215, 88, 100))
-            dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (37, 98, 145, 255))
-            dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (191, 101, 68, 255))
-    with dpg.theme(tag='Not_Use_button_theme'):
-        with dpg.theme_component(dpg.mvButton, tag='Not_Use_button_theme_button'):
-            dpg.add_theme_color(dpg.mvThemeCol_Button, (232, 111, 67, 100))
-            dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (37, 98, 145, 255))
-            dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (191, 101, 68, 255))
+    """Кнопки "можно запускать" / "уже сделано" и общая тема модуля."""
+    _theme.ensure()
 
 
 # ============================================================================
@@ -328,38 +321,109 @@ def create_stat_result_window(dpg):
     with dpg.window(label="Результаты обработки измерений",
                     width=size[0], height=size[1], pos=pos,
                     tag='stat_result_window'):
+        with dpg.group(horizontal=True):
+            dpg.add_text("ИТОГ", color=_theme.ACCENT_RGB)
+            dpg.add_text(
+                "Таблица - сохранить в базу - печать протокола",
+                color=_theme.MUTED_RGB,
+            )
+        dpg.add_separator()
         update_result_table(dpg)
+    _theme.bind('stat_result_window')
 
 
 def create_select_file_window(dpg):
     pos, size = _layout.compute_main_layout()["select_measure_file_windows"]
+    rows = _layout.list_rows(reserved=340, row_px=28)
     with dpg.window(label="Выбор файла измерений",
                     width=size[0], height=size[1], pos=pos,
                     tag='select_measure_file_windows'):
-        dpg.add_input_text(label='Идентификатор', on_enter=True, callback='',
-                           tag='file_id_enter_select')
-        dpg.add_text("Измерительная установка")
+        _theme.section("Файл измерений")
+        _theme.hint("Enter по ID - быстрый переход. Или выберите из списка.")
+        dpg.add_input_text(
+            hint="ID файла и Enter",
+            on_enter=True, callback='',
+            tag='file_id_enter_select', width=-1,
+        )
+        dpg.add_spacer(height=4)
+        dpg.add_text("Установка", color=_theme.MUTED_RGB)
         dpg.add_combo(get_machine_types_list(), user_data=dpg,
-                      callback=get_file_list,
+                      callback=get_file_list, width=-1,
                       tag='measure_machine_select', default_value='Все')
-        dpg.add_text("Список файлов")
-        dpg.add_text("| ID      |  Название файла     | Дата измерения |")
-        dpg.add_listbox(width=-1, num_items=55, tag='file_select',
+        dpg.add_spacer(height=4)
+        dpg.add_text("Поиск по списку", color=_theme.MUTED_RGB)
+        dpg.add_input_text(
+            hint="ID, имя или дата",
+            tag='file_select_filter', width=-1,
+            callback=_on_file_filter, user_data=dpg,
+        )
+        with dpg.group(horizontal=True):
+            dpg.add_text("Файлы", color=_theme.MUTED_RGB)
+            dpg.add_text("0", tag='file_select_count',
+                         color=_theme.MUTED_RGB)
+        dpg.add_listbox(width=-1, num_items=rows, tag='file_select',
                         user_data=dpg)
         with dpg.popup(dpg.last_item(), min_size=[80, 30]):
             dpg.add_selectable(label="Выбрать", callback=get_file_inf,
                                user_data=dpg)
+        dpg.add_spacer(height=6)
+        dpg.add_button(
+            label="Открыть выбранный файл",
+            width=-1, height=32,
+            tag='file_select_open_button',
+            callback=_open_selected_file, user_data=dpg,
+        )
+        _theme.hint("ПКМ по строке списка - то же действие.")
+    _theme.bind('select_measure_file_windows')
+    _theme.bind_primary('file_select_open_button')
+    try:
+        get_file_list(None, None, dpg)
+    except Exception:
+        pass
 
 
 # ============================================================================
 #                        Работа с файлом и обработка
 # ============================================================================
+_FILE_LIST_CACHE = []
+
+
 def get_file_list(sender, data, dpg):
+    global _FILE_LIST_CACHE
     tt = dpg.get_value('measure_machine_select')
     if tt is not None:
         nom_list = get_files_types_list(machine_type=tt)
-        if len(nom_list) > 0:
-            dpg.configure_item('file_select', items=nom_list)
+        _FILE_LIST_CACHE = list(nom_list) if nom_list else []
+        _apply_file_filter(dpg)
+
+
+def _apply_file_filter(dpg):
+    query = ""
+    if dpg.does_item_exist('file_select_filter'):
+        query = (dpg.get_value('file_select_filter') or "").strip().lower()
+    items = _FILE_LIST_CACHE
+    if query:
+        items = [item for item in items if query in str(item).lower()]
+    if dpg.does_item_exist('file_select'):
+        dpg.configure_item('file_select', items=items)
+    if dpg.does_item_exist('file_select_count'):
+        dpg.set_value(
+            'file_select_count',
+            f"{len(items)} из {len(_FILE_LIST_CACHE)}",
+        )
+
+
+def _on_file_filter(sender, app_data, dpg):
+    _apply_file_filter(dpg)
+
+
+def _open_selected_file(sender, app_data, dpg):
+    value = dpg.get_value('file_select') if dpg.does_item_exist('file_select') else None
+    if not value:
+        if dpg.does_item_exist('file_select_count'):
+            dpg.set_value('file_select_count', "Сначала выберите файл в списке")
+        return
+    get_file_inf(sender, app_data, dpg)
 
 
 def get_file_inf(sender, data, dpg):
@@ -377,7 +441,7 @@ def get_file_inf(sender, data, dpg):
     else:
         dpg.set_value("poverka_actual_dif", 'Не поверяется')
     if archive:
-        dpg.add_text("Архив", color=(255, 0, 0, 255),
+        dpg.add_text("Архив", color=_theme.BAD_RGB,
                      parent='file_inf_gr', tag='archive')
 
     file_data = pd.DataFrame()
@@ -390,6 +454,8 @@ def get_file_inf(sender, data, dpg):
     elif machine_type == 'ТЧХ2200':
         file_data = get_file_inf_TCH2200(file_id, archive)
 
+    if dpg.does_item_exist('measure_empty_hint'):
+        dpg.delete_item('measure_empty_hint')
     if dpg.does_item_exist('measure_table'):
         dpg.delete_item('measure_table')
     for item in dpg.get_all_items():
@@ -400,31 +466,37 @@ def get_file_inf(sender, data, dpg):
                                         'spc_ins_', 'start_set_')):
                 dpg.delete_item(alias)
 
+    try:
+        win_h = dpg.get_item_height('measure_window') or 420
+    except Exception:
+        win_h = 420
+    table_h = max(180, int(win_h) - 168)
     with dpg.table(header_row=True, row_background=True,
                    borders_innerH=True, borders_outerH=True,
                    borders_innerV=True, borders_outerV=True,
+                   scrollX=True, scrollY=True, height=table_h,
                    user_data=dpg, tag='measure_table', label='Данные',
                    parent='measure_window'):
         dpg.add_table_column(label='N', width_fixed=True,
-                             init_width_or_weight=30)
+                             init_width_or_weight=36)
         dpg.add_table_column(label='Номинал, Гц', width_fixed=True,
-                             init_width_or_weight=100)
+                             init_width_or_weight=110)
         dpg.add_table_column(label='Позиции', width_fixed=True,
                              init_width_or_weight=170)
         dpg.add_table_column(label='Количество, шт.', width_fixed=True,
-                             init_width_or_weight=90)
+                             init_width_or_weight=110)
         dpg.add_table_column(label='Температуры', width_fixed=True,
                              init_width_or_weight=170)
         dpg.add_table_column(label='Нагрузка', width_fixed=True,
-                             init_width_or_weight=70)
-        dpg.add_table_column(label='CL,пф', width_fixed=True,
-                             init_width_or_weight=50)
+                             init_width_or_weight=80)
+        dpg.add_table_column(label='CL, пФ', width_fixed=True,
+                             init_width_or_weight=60)
         dpg.add_table_column(label='Спецификация', width_fixed=True,
                              init_width_or_weight=270)
         dpg.add_table_column(label='Номера')
         dpg.add_table_column(label='МСК')
-        dpg.add_table_column(label='>>', width_fixed=True,
-                             init_width_or_weight=50)
+        dpg.add_table_column(label='Пуск', width_fixed=True,
+                             init_width_or_weight=64)
 
     count = 1
     if not file_data.empty:
@@ -446,7 +518,7 @@ def get_file_inf(sender, data, dpg):
                     dpg.add_text(str(row['Temp']) + ' Шаг ' + str(row['Temp_Step']))
                 dpg.add_text(row['CL_Metod'])
                 dpg.add_text(row['CL_Value'])
-                # fast/legacy по настройке «Быстрый поиск спецификаций»
+                # fast/legacy по настройке "Быстрый поиск спецификаций"
                 spc_list = build_spc_combo_list(row)
                 dpg.add_combo(spc_list, user_data=dpg,
                               tag='spc_' + str(count) + 'select', width=270,
@@ -606,6 +678,18 @@ def make_measure(sender, data, dpg):
 # ============================================================================
 #                       Таблица результатов
 # ============================================================================
+def _count_color(value, kind):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        number = 0
+    if kind == 'passed':
+        return _theme.OK_RGB if number else _theme.MUTED_RGB
+    if kind == 'failed':
+        return _theme.BAD_RGB if number else _theme.MUTED_RGB
+    return _theme.TEXT_RGB
+
+
 def update_result_table(dpg):
     data = MEASURE_DATA.measure_data
     for tag in ('result_view_table', 'result_view_table_container'):
@@ -620,35 +704,48 @@ def update_result_table(dpg):
 
     with dpg.group(parent="stat_result_window",
                    tag="result_view_table_container",
-                   horizontal=True, width=-1):
-        with dpg.table(header_row=True,
+                   horizontal=False, width=-1):
+        if len(data) == 0:
+            dpg.add_text(
+                'Пока пусто. Откройте файл и нажмите "ПУСК" в строке программы.',
+                color=_theme.MUTED_RGB, wrap=-1,
+            )
+        try:
+            win_h = dpg.get_item_height('stat_result_window') or 360
+        except Exception:
+            win_h = 360
+        table_h = max(140, int(win_h) - (96 if len(data) == 0 else 70))
+        with dpg.table(header_row=True, row_background=True,
                        borders_innerH=True, borders_outerH=True,
                        borders_innerV=True, borders_outerV=True,
-                       scrollX=True, scrollY=True,
+                       scrollX=True, scrollY=True, height=table_h,
                        policy=dpg.mvTable_SizingFixedFit,
                        tag='result_view_table',
                        label='Результат измерения параметров'):
             dpg.add_table_column(label="N", width_fixed=True,
-                                 init_width_or_weight=30)
+                                 init_width_or_weight=36)
             dpg.add_table_column(label="Код партии", width_fixed=True,
-                                 init_width_or_weight=80)
+                                 init_width_or_weight=90)
             dpg.add_table_column(label="Спецификация", width_fixed=True,
                                  init_width_or_weight=250)
             dpg.add_table_column(label="МСК", width_fixed=True,
-                                 init_width_or_weight=120)
+                                 init_width_or_weight=130)
             dpg.add_table_column(label="Статус", width_fixed=True,
-                                 init_width_or_weight=80)
+                                 init_width_or_weight=70)
             dpg.add_table_column(label="Всего", width_fixed=True,
                                  init_width_or_weight=60)
             dpg.add_table_column(label="Годных", width_fixed=True,
-                                 init_width_or_weight=60)
+                                 init_width_or_weight=70)
             dpg.add_table_column(label="Брак", width_fixed=True,
                                  init_width_or_weight=60)
             dpg.add_table_column(label="Коды брака", width_fixed=True,
                                  init_width_or_weight=360)
-            dpg.add_table_column(width_fixed=True, init_width_or_weight=60)
-            dpg.add_table_column(width_fixed=True, init_width_or_weight=80)
-            dpg.add_table_column(width_fixed=True, init_width_or_weight=60)
+            dpg.add_table_column(label="Таблица", width_fixed=True,
+                                 init_width_or_weight=80)
+            dpg.add_table_column(label="База", width_fixed=True,
+                                 init_width_or_weight=100)
+            dpg.add_table_column(label="Печать", width_fixed=True,
+                                 init_width_or_weight=80)
             if len(data) > 0:
                 for key, value in data.items():
                     status = MEASURE_DATA.get_save_status(value['Slot'])
@@ -659,11 +756,11 @@ def update_result_table(dpg):
                         dpg.add_text(spc['Name'])
                         msk = MEASURE_DATA.get_msk(value['File_Slot'])
                         dpg.add_text(msk)
-                        dpg.add_text('ПСИ', color=[255, 0, 0])
+                        dpg.add_text('ПСИ', color=_theme.PSI_RGB)
                         stt = analyze_quality_control(value['Psi_Data_Status'])
                         dpg.add_text(stt['total'])
-                        dpg.add_text(stt['passed'])
-                        dpg.add_text(stt['failed'])
+                        dpg.add_text(stt['passed'], color=_count_color(stt['passed'], 'passed'))
+                        dpg.add_text(stt['failed'], color=_count_color(stt['failed'], 'failed'))
                         dpg.add_text(stt['error_codes'])
                         dpg.add_button(label='Таблица',
                                        callback=view_table_show,
@@ -671,7 +768,7 @@ def update_result_table(dpg):
                                                   value['Psi_Data_Status'],
                                                   value['Spc_Map']])
                         if status['Save_PSI']:
-                            dpg.add_text('Сохранено', color=[255, 0, 0],
+                            dpg.add_text('Сохранено', color=_theme.SAVED_RGB,
                                          tag=f"Save_bd_PSI_result_{value['Slot']}_button",
                                          user_data=[value['Psi_Data'],
                                                     value['Psi_Data_Status'],
@@ -749,11 +846,11 @@ def update_result_table(dpg):
                             dpg.add_text(value['File_Slot'])
                             dpg.add_text(spc['Name'])
                             dpg.add_text(msk)
-                            dpg.add_text('ОТК', color=[0, 255, 0])
+                            dpg.add_text('ОТК', color=_theme.OTK_RGB)
                             stt = analyze_quality_control(value['OTK_Data_Status'])
                             dpg.add_text(stt['total'])
-                            dpg.add_text(stt['passed'])
-                            dpg.add_text(stt['failed'])
+                            dpg.add_text(stt['passed'], color=_count_color(stt['passed'], 'passed'))
+                            dpg.add_text(stt['failed'], color=_count_color(stt['failed'], 'failed'))
                             dpg.add_text(stt['error_codes'])
                             dpg.add_button(label='Таблица',
                                            callback=view_table_show,
@@ -761,7 +858,7 @@ def update_result_table(dpg):
                                                       value['OTK_Data_Status'],
                                                       value['Spc_Map_OTK']])
                             if status['Save_OTK']:
-                                dpg.add_text('Сохранено', color=[255, 0, 0],
+                                dpg.add_text('Сохранено', color=_theme.SAVED_RGB,
                                              tag=f"Save_bd_OTK_result_{value['Slot']}_button")
                             else:
                                 dpg.add_button(label='Сохранить',
@@ -980,11 +1077,15 @@ def show_msk_input_window(sender, data, dpg):
                                     max_w=380, max_h=190)
     with dpg.window(label="Выбор МСК", width=size[0], height=size[1],
                     pos=pos, tag='msk_add_window'):
+        dpg.add_text("МСК", color=_theme.MUTED_RGB)
         dpg.add_input_text(hint="Пример: 24-2501", decimal=False,
                            callback=set_msk_manual, tag="msk_input_text",
-                           user_data=dpg, on_enter=True)
+                           user_data=dpg, on_enter=True, width=-1)
+        dpg.add_spacer(height=6)
         dpg.add_button(label="Сохранить", callback=set_msk_manual,
-                       user_data=dpg)
+                       user_data=dpg, width=-1, tag='msk_add_save_button')
+    _theme.bind('msk_add_window')
+    _theme.bind_primary('msk_add_save_button')
 
 
 def set_msk_manual(sender, data, dpg):

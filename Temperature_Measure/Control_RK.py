@@ -161,8 +161,8 @@ def is_numbers_in_db(slot):
 
             5. **Проверка соответствия диапазонов**:
                - Объединяет данные по номерам и проверяет, выполняются ли условия:
-                 - T_max номера ≥ Ta (максимальная температура в базе ≥ заданная максимальная)
-                 - T_min номера ≤ Tb (минимальная температура в базе ≤ заданная минимальная)
+                 - T_max номера >= Ta (максимальная температура в базе >= заданная максимальная)
+                 - T_min номера <= Tb (минимальная температура в базе <= заданная минимальная)
                - Если условия нарушаются, номер добавляется в список ошибок.
 
             6. **Вывод результатов**:
@@ -496,16 +496,16 @@ def calculate_rq_corrections(main_df, correct_r=True, correct_q=True):
       4. Сдвигаем R/Q всех изделий в круге на эту величину.
 
     Параметры:
-      main_df   — датафрейм результатов текущего круга
-      correct_r — применять коррекцию R
-      correct_q — применять коррекцию Q
+      main_df   - датафрейм результатов текущего круга
+      correct_r - применять коррекцию R
+      correct_q - применять коррекцию Q
 
     Возвращает:
       (main_df_corrected, numbers)
     """
     data = MEASURE_DATA.get_control_data_RK()
     if not data:
-        print("Нет данных контрольных образцов RK — коррекция R/Q пропущена")
+        print("Нет данных контрольных образцов RK - коррекция R/Q пропущена")
         return main_df, []
 
     control_measurements_df = data['Result']
@@ -530,7 +530,7 @@ def calculate_rq_corrections(main_df, correct_r=True, correct_q=True):
     r_ref_col = _pick_col(merged_control, ['R_ref', 'R_etalon', 'R_et', 'Rs', 'R0'])
     # если merge не добавил суффиксы (колонка только в одном df)
     if r_meas_col is None and 'R' in control_measurements_df.columns:
-        # R только в измерениях — подтянем эталон вручную
+        # R только в измерениях - подтянем эталон вручную
         if 'R' in reference_measurements_df.columns:
             merged_control = merged_control.merge(
                 reference_measurements_df[['N', 'R']].rename(columns={'N': 'Numbers', 'R': 'R_ref'}),
@@ -607,7 +607,7 @@ def calculate_rq_corrections(main_df, correct_r=True, correct_q=True):
                 # Применяем скорректированное значение как рабочее R
                 main_df_corrected['R'] = main_df_corrected['R_cor']
             else:
-                print("ВНИМАНИЕ: в result_df нет колонки R — коррекция R не применена к изделиям")
+                print("ВНИМАНИЕ: в result_df нет колонки R - коррекция R не применена к изделиям")
         else:
             print("ВНИМАНИЕ: не найдены колонки R meas/ref для коррекции R")
             correct_r = False
@@ -636,7 +636,7 @@ def calculate_rq_corrections(main_df, correct_r=True, correct_q=True):
                 main_df_corrected['delta_Q'] = delta_Q_mean
                 main_df_corrected['Q'] = main_df_corrected['Q_cor']
             else:
-                print("ВНИМАНИЕ: в result_df нет колонки Q — коррекция Q не применена к изделиям")
+                print("ВНИМАНИЕ: в result_df нет колонки Q - коррекция Q не применена к изделиям")
         else:
             print("ВНИМАНИЕ: не найдены колонки Q meas/ref для коррекции Q")
             correct_q = False
@@ -1007,18 +1007,18 @@ def calculate_temperature_correction(df_measurements, df_correction,
     df = df.drop(['Temp', 'DELTA_T'], axis=1, errors='ignore')
 
     # Выводим результаты только для указанной температуры
-    print(f'Коррекция точности настройки для контрольных образцов тип Т при температуре {t_center}°C')
+    print(f'Коррекция точности настройки для контрольных образцов тип Т при температуре {t_center} C')
 
     # Фильтруем данные по указанной температуре
     df_center = df[df['Temps'] == t_center]
 
     if df_center.empty:
-        print(f"Предупреждение: нет данных для температуры {t_center}°C")
+        print(f"Предупреждение: нет данных для температуры {t_center} C")
         # Находим ближайшую доступную температуру
         available_temps = df['Temps'].unique()
         if len(available_temps) > 0:
             closest_temp = min(available_temps, key=lambda x: abs(x - t_center))
-            print(f"Ближайшая доступная температура: {closest_temp}°C")
+            print(f"Ближайшая доступная температура: {closest_temp} C")
             df_center = df[df['Temps'] == closest_temp]
 
     if not df_center.empty:
@@ -1033,7 +1033,7 @@ def calculate_temperature_correction(df_measurements, df_correction,
         print(table)
 
         # Дополнительная информация: средние значения поправок
-        print(f"\nСредние значения поправок при {t_center}°C:")
+        print(f"\nСредние значения поправок при {t_center} C:")
         for col in frequency_columns:
             corr_col = f'{col}_corr'
             if corr_col in df_center.columns and col in df_center.columns:

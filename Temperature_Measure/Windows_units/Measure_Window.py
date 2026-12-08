@@ -1,4 +1,5 @@
 from Temperature_Measure import _layout
+from Temperature_Measure import _theme
 
 
 def create_measure_window(dpg):
@@ -6,27 +7,28 @@ def create_measure_window(dpg):
     with dpg.window(label="Обработка измерений",
                     width=size[0], height=size[1], pos=pos,
                     tag='measure_window'):
-        with dpg.group(horizontal=True, tag='file_inf_gr'):
-            dpg.add_input_text(label='Установка:', width=100, decimal=True,
-                               tag='machine_name')
-            dpg.add_input_text(label='Тип', width=200, decimal=True,
-                               tag='machine_type')
-            dpg.add_input_text(label='Файл', width=200, decimal=True,
-                               tag='file_name')
-            dpg.add_input_text(label='Остаток поверки, дней', width=200,
-                               decimal=True, tag='poverka_actual_dif')
+        _theme.section("Карточка файла")
+        # file_inf_gr - родитель для метки "Архив", тег не менять.
+        with dpg.group(tag='file_inf_gr'):
+            with dpg.group(horizontal=True):
+                _theme.field("Установка", "machine_name", 140, readonly=True)
+                _theme.field("Тип", "machine_type", 170, readonly=True)
+                _theme.field("Файл", "file_name", 280, readonly=True)
+                _theme.field("Поверка, дн.", "poverka_actual_dif", 130,
+                             readonly=True)
+        _theme.hint(
+            'ПКМ по позиции, спецификации, номерам и МСК - дополнительные '
+            'действия. "ПУСК" обрабатывает строку, ПКМ по нему - все строки.'
+        )
         dpg.add_separator()
-        dpg.add_separator()
-        with dpg.table(header_row=True, row_background=True,
-                       borders_innerH=True, borders_outerH=True,
-                       borders_innerV=True, borders_outerV=True,
-                       user_data=dpg, tag='measure_table', label='Данные'):
-            dpg.add_table_column(label='N')
-            dpg.add_table_column(label='Обработка')
-            dpg.add_table_column(label='Номинал, Гц')
-            dpg.add_table_column(label='Количество, шт.')
-            dpg.add_table_column(label='Температуры')
-            dpg.add_table_column(label='Нагрузка')
-            dpg.add_table_column(label='CL')
-            dpg.add_table_column(label='Спецификация')
-            dpg.add_table_column(label='Номера')
+        dpg.add_text(
+            "Файл не выбран. Слева выберите установку и откройте файл - "
+            "здесь появится список программ.",
+            tag="measure_empty_hint",
+            color=_theme.MUTED_RGB,
+            wrap=size[0] - 40,
+        )
+    _theme.bind("measure_window")
+    for tag in ("machine_name", "machine_type", "file_name",
+                "poverka_actual_dif"):
+        _theme.bind_display(tag)
