@@ -8,12 +8,42 @@ from Statistik.DashBoard import create_main_windows
 from Temperature_Measure.Measure_windows import create_main_measure_windows
 from ResonatorGraph import create_graph_window
 
-
+from PhaseNoise_View import create_phase_noise_window
 try:
     from Virtual_Measure import create_virtual_measure_window
 except ImportError as _e:
     print(f"[Virtual_Measure] module not available: {_e}")
     create_virtual_measure_window = None
+
+try:
+    from TempOutlier_Correction import create_temp_outlier_window
+except ImportError as _e:
+    print(f"[TempOutlier_Correction] module not available: {_e}")
+    create_temp_outlier_window = None
+
+try:
+    from Knowledge import create_knowledge_window
+except ImportError as _e:
+    print(f"[Knowledge] module not available: {_e}")
+    create_knowledge_window = None
+
+try:
+    from Spektr_Komplekt import create_spektr_komplekt_window
+except ImportError as _e:
+    print(f"[Spektr_Komplekt] module not available: {_e}")
+    create_spektr_komplekt_window = None
+
+
+def _open_settings(sender=None, app_data=None, user_data=None):
+    """Открыть окно настроек (Файл → Настройки)."""
+    try:
+        import dearpygui.dearpygui as dpg_mod
+        dpg_ctx = user_data if user_data is not None else dpg_mod
+        from Options import create_settings_window
+        create_settings_window(dpg_ctx)
+    except Exception as e:
+        print(f'[Settings] open error: {e}')
+
 
 # Создание главного меню
 def create_main_menu(dpg):
@@ -23,6 +53,12 @@ def create_main_menu(dpg):
 
     with dpg.viewport_menu_bar(tag='MenuBar'):
         with dpg.menu(label="Файл"):
+            dpg.add_menu_item(
+                label="Настройки",
+                callback=_open_settings,
+                tag='App_Settings_Menu',
+                user_data=dpg,
+            )
             dpg.add_separator()
             dpg.add_menu_item(label="Выход", callback=dpg.stop_dearpygui)
 
@@ -45,6 +81,19 @@ def create_main_menu(dpg):
                                   callback=show_protocol_manager,
                                   tag='Protocol_Manager_Menu',
                                   user_data=dpg)
+                dpg.add_menu_item(
+                    label="Фазовые шумы",
+                    callback=lambda: create_phase_noise_window(),
+                    tag="PhaseNoise_Menu",
+                    user_data=dpg,
+                )
+                if create_temp_outlier_window is not None:
+                    dpg.add_menu_item(
+                        label="Коррекция выбросов ТЧХ",
+                        callback=show_temp_outlier,
+                        tag="TempOutlier_Menu",
+                        user_data=dpg,
+                    )
 
         # === НОВОЕ: пункт верхнего уровня «Ассистент» ===
         dpg.add_menu_item(
@@ -73,6 +122,19 @@ def create_main_menu(dpg):
                     label="Виртуальный замер",
                     callback=show_virtual_measure,
                     tag='VirtualMeasure_Menu'
+                )
+            if create_knowledge_window is not None:
+                dpg.add_menu_item(
+                    label="Точность настройки Спектр",
+                    callback=lambda: create_knowledge_window(),
+                    tag="Knowledge_Menu",
+                )
+            if create_spektr_komplekt_window is not None:
+                dpg.add_menu_item(
+                    label="Комплектация Спектр",
+                    callback=show_spektr_komplekt,
+                    tag="SpektrKomplekt_Menu",
+                    user_data=dpg,
                 )
             with dpg.menu(label="Утилиты", tag='Measure_Utils_Menu'):
                 dpg.add_menu_item(label="Добавление АЧХ",
@@ -127,9 +189,23 @@ def create_main_menu(dpg):
                 callback=lambda: console_manager.toggle_console(),
             )
 
+
 # =========================================================================
 # Callbacks
 # =========================================================================
+
+def show_spektr_komplekt(sender=None, data=None, dpg=None):
+    """Открыть окно модуля «Комплектация Спектр»."""
+    if create_spektr_komplekt_window is None:
+        print("[Spektr_Komplekt] module not loaded")
+        return
+    try:
+        create_spektr_komplekt_window(dpg)
+    except Exception as e:
+        print(f"[Spektr_Komplekt] error: {e}")
+        import traceback
+        traceback.print_exc()
+
 
 def show_pairs_window(sender=None, data=None, dpg=None):
     """Открыть окно «Формирование пар резонаторов»."""
@@ -256,6 +332,20 @@ def show_virtual_measure(sender=None, data=None):
         print(f"[Virtual_Measure] error: {e}")
         import traceback
         traceback.print_exc()
+
+
+def show_temp_outlier(sender=None, data=None, dpg=None):
+    """Открыть окно коррекции выбросов температурных кривых."""
+    if create_temp_outlier_window is None:
+        print("[TempOutlier_Correction] module not loaded")
+        return
+    try:
+        create_temp_outlier_window()
+    except Exception as e:
+        print(f"[TempOutlier_Correction] error: {e}")
+        import traceback
+        traceback.print_exc()
+
 
 def show_assistant(sender=None, data=None, dpg_mod=None):
     """Открыть окно ассистента (20 %×80 %, слева, под user-окном)."""

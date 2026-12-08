@@ -16,6 +16,7 @@ import datetime
 from datetime import datetime
 
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+import re
 import sys
 
 from tabulate import tabulate
@@ -168,10 +169,14 @@ def format_header_content(view_data):
     elif view_data['PMI'] == 2:
         spc_name = 'SMD ' + spc_name
     corr_type_str = ''
-    if view_data['F_correction']:
+    if view_data.get('F_correction'):
         corr_type_str = corr_type_str + ' Точность настройки'
-    if view_data['TCH_correction']:
+    if view_data.get('TCH_correction'):
         corr_type_str = corr_type_str + '  ТЧХ'
+    if view_data.get('R_correction'):
+        corr_type_str = corr_type_str + '  R'
+    if view_data.get('Q_correction'):
+        corr_type_str = corr_type_str + '  Q'
     if corr_type_str == '':
         corr_type_str = 'Нет'
     data = [
@@ -366,16 +371,75 @@ def apply_table_styles(table, data_df, status_df, spc_dict):
     highlight_styles = get_highlight_styles(data_df, status_df)
     table.setStyle(TableStyle(base_styles + highlight_styles))
 
+def _status_is_bad(value):
+    """
+    Интерпретирует значение статуса как признак брака.
+
+    Понимает bool, 0/1, 'Годен'/'Брак', 'Good'/'Bad', 'True'/'False',
+    '1'/'0', 'Да'/'Нет'. None/NaN/пустая строка/неизвестное значение
+    возвращают None (статус неизвестен — строка не подсвечивается).
+    """
+    if value is None:
+        return None
+    if isinstance(value, float) and pd.isna(value):
+        return None
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, (int, float)):
+        return value == 0
+    s = str(value).strip().casefold()
+    if s in ('', 'nan', 'none'):
+        return None
+    if s in ('годен', 'good', 'true', '1', 'да', 'ok'):
+        return False
+    if s in ('брак', 'bad', 'false', '0', 'нет', 'fail', 'failed'):
+        return True
+    return None
+
+
+def _key_normalize(value):
+    """
+    Нормализует ключ сопоставления: '5' / 5 / 5.0 / '05' / ' 5 ' -> '5'.
+    Для нечисловых значений — строка с обрезанными пробелами, casefold.
+    None/NaN/пустая строка -> None.
+    """
+    if value is None:
+        return None
+    if isinstance(value, float) and pd.isna(value):
+        return None
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, (int, float)):
+        f = float(value)
+        return str(int(f)) if f.is_integer() else repr(f)
+    s = str(value).strip()
+    if not s:
+        return None
+    t = s.replace(',', '.')
+    if t.replace('.', '', 1).isdigit():
+        f = float(t)
+        return str(int(f)) if f.is_integer() else repr(f)
+    return s.casefold()
+
+
 def get_highlight_styles(data_df, status_df, data_offset=9):
     """
-    Цветовая разметка брака:
+    Цветовая разметка брака в печатном протоколе.
 
-      * Фон всей строки брака       — светло-жёлтый  (#FFFACD);
-      * Позиции / Номер / Статус    — тёмный оранжевый (#FF9933);
-      * Забракованный параметр      — тёмный оранжевый (#FF9933).
+      * строка со статусом 'Брак'          — светло-жёлтая (#FFFACD) целиком;
+      * ячейки Позиция / Номер / Статус    — оранжевые (#FF9933);
+      * отбракованные параметры            — оранжевые (#FF9933);
+      * строки 'Годен' и статусы-заглушки  — без заливки.
 
-    Тёмный оранжевый «перекрывает» жёлтый только в конкретных
-    ячейках, остальная строка остаётся жёлтой.
+    В отличие от прежней версии статус сопоставляется по паре
+    (Позиция, Номер), а при отсутствии номера или пары — по позиции.
+    Ранее сравнение шло только по позиции, и при повторяющихся позициях
+    (несколько настроек, история, ВСЕ МСК в архиве) бракованная строка
+    могла получить статус чужой строки и остаться без заливки.
+
+    Приоритет статуса: собственное значение data_df['Status'] печатаемой
+    строки ('Брак'/'Годен'), затем — any-bad по подобранным строкам
+    status_df (общий статус = AND статусов параметров).
     """
     styles = []
     try:
@@ -391,35 +455,75 @@ def get_highlight_styles(data_df, status_df, data_offset=9):
 
     last_col_idx = len(data_df.columns) - 1
 
-    for row_idx, position in enumerate(data_df['Positions']):
-        status_row = status_df[status_df['Positions'] == position]
-        if status_row.empty:
+    if status_df is None or len(status_df) == 0:
+        return styles
+    status_df = status_df.reset_index(drop=True)
+
+    # Индексы поиска в status_df: по позиции и по паре (позиция, номер).
+    pos_rows = {}
+    pair_rows = {}
+    has_numbers = 'Numbers' in status_df.columns
+    for i, row in status_df.iterrows():
+        pk = _key_normalize(row.get('Positions'))
+        if pk is None:
+            continue
+        pos_rows.setdefault(pk, []).append(i)
+        if has_numbers:
+            nk = _key_normalize(row.get('Numbers'))
+            if nk is not None:
+                pair_rows.setdefault((pk, nk), []).append(i)
+
+    for row_idx in range(len(data_df)):
+        data_row = data_df.iloc[row_idx]
+        pk = _key_normalize(data_row['Positions'])
+        if pk is None:
+            continue
+        cand = []
+        if has_numbers:
+            nk = _key_normalize(data_row['Numbers'])
+            if nk is not None:
+                cand = pair_rows.get((pk, nk), [])
+        if not cand:
+            cand = pos_rows.get(pk, [])
+        if not cand:
             continue
 
-        row_is_bad = not bool(status_row['Status'].values[0])
+        # Приоритет — собственный статус печатаемой строки.
+        row_is_bad = _status_is_bad(data_row['Status'])
+        if row_is_bad is None:
+            any_bad = False
+            for i in cand:
+                sb = _status_is_bad(status_df.at[i, 'Status'])
+                if sb is None:
+                    continue
+                any_bad = any_bad or sb
+            row_is_bad = any_bad
+        if row_is_bad is not True:
+            continue
+
         y = row_idx + data_offset
 
-        if row_is_bad:
-            # 1. Вся строка — светло-жёлтая
+        # 1. Вся строка — светло-жёлтая
+        styles.append(
+            ('BACKGROUND', (0, y), (last_col_idx, y), ROW_BAD))
+        # 2. Служебные ячейки — тёмный оранжевый
+        for idx in (position_col_idx, number_col_idx, status_col_idx):
             styles.append(
-                ('BACKGROUND', (0, y), (last_col_idx, y), ROW_BAD))
-            # 2. Служебные — тёмный оранжевый
-            for idx in (position_col_idx, number_col_idx, status_col_idx):
-                styles.append(
-                    ('BACKGROUND', (idx, y), (idx, y), SERVICE_BAD))
+                ('BACKGROUND', (idx, y), (idx, y), SERVICE_BAD))
 
         # 3. Забракованные параметры — тёмный оранжевый
-        for param in data_df.columns:
-            if param in ('Positions', 'Numbers', 'Status', 'Status2'):
-                continue
-            status_key = f'{param}_status'
-            if status_key not in status_row.columns:
-                continue
-            if not bool(status_row[status_key].values[0]):
-                param_idx = data_df.columns.get_loc(param)
-                styles.append(
-                    ('BACKGROUND', (param_idx, y),
-                     (param_idx, y), PARAM_BAD))
+        for i in cand:
+            for param in data_df.columns:
+                if param in ('Positions', 'Numbers', 'Status', 'Status2'):
+                    continue
+                status_key = f'{param}_status'
+                if status_key not in status_df.columns:
+                    continue
+                if _status_is_bad(status_df.at[i, status_key]) is True:
+                    param_idx = data_df.columns.get_loc(param)
+                    styles.append(
+                        ('BACKGROUND', (param_idx, y),
+                         (param_idx, y), PARAM_BAD))
     return styles
 
 
@@ -757,45 +861,11 @@ def create_test_protocol(data_df, status_df, headers, spc_map,
 
 
 def get_highlight_styles_test(data_df, status_df):
-    """Generate styles for status-based highlighting"""
-    styles = []
-    try:
-        status_col_idx = data_df.columns.get_loc('Status')
-        number_col_idx = data_df.columns.get_loc('Numbers')
-        position_col_idx = data_df.columns.get_loc('Positions')
-    except KeyError as e:
-        raise ValueError(f"Missing required column: {e}")
-
-    for row_idx, position in enumerate(data_df['Positions']):
-        status_row = status_df[status_df['Positions'] == position]
-        if status_row.empty:
-            continue
-
-        # Highlight main columns if failed
-        if not status_row['Status'].values[0]:
-            for col_idx in [status_col_idx, number_col_idx, position_col_idx]:
-                styles.append((
-                    'BACKGROUND',
-                    (col_idx, row_idx + 9),
-                    (col_idx, row_idx + 9),
-                    colors.orange
-                ))
-
-        # Highlight parameter columns
-        for param in data_df.columns:
-            if param in ['Positions', 'Numbers', 'Status', 'Status2']:
-                continue
-
-            if not status_row[f"{param}_status"].values[0]:
-                param_idx = data_df.columns.get_loc(param)
-                styles.append((
-                    'BACKGROUND',
-                    (param_idx, row_idx + 9),
-                    (param_idx, row_idx + 9),
-                    colors.orange
-                ))
-    return styles
-
+    """
+    Устаревшая обёртка: вся логика живёт в get_highlight_styles.
+    Смещение 9 соответствует старому поведению (row_idx + 9).
+    """
+    return get_highlight_styles(data_df, status_df, data_offset=9)
 
 
 def get_protocol_title_style():
@@ -2171,6 +2241,218 @@ def _build_combined_footer_table(data_df, spc_map, stats_df,
 
     table.setStyle(TableStyle(styles))
     return table, total_good, total_bad
+
+
+
+def create_simple_otk_protocol(data_df, status_df, view_data, tu_data,
+                               presentation_params, spc_row,
+                               measure_id, filename="simple_otk.pdf",
+                               measure_protokol_id=None,
+                               protokol_n=None):
+    """
+    Простой ОТК-протокол на базе предъявительского.
+
+    Отличия от предъявительского (create_presentation_protocol):
+      - Заголовок: «Протокол измерения резонаторов № {protokol_n}»
+      - Нет строки «Договор № … для организации …»
+      - В таблице только нормы ТУ (без норм ОТК / ПСИ)
+      - В заключении нет формулировки про передачу / предъявление ВП
+    """
+    from reportlab.lib.pagesizes import landscape
+
+    page_w, page_h = landscape(A4)
+    margin = 12 * mm
+    usable_w = page_w - 2 * margin
+    n = len(presentation_params)
+    if n == 0:
+        raise ValueError("Нет параметров для протокола")
+
+    story = []
+
+    # ======================= 1. ШАПКА =======================
+    logo_path = os.path.join('Pictures', 'Morion_Logo.png')
+    if os.path.exists(logo_path):
+        logo_img = Image(logo_path, width=12 * mm, height=12 * mm)
+    else:
+        logo_img = Spacer(1, 1)
+
+    logo_p = Paragraph('<b>АО "Морион"</b>',
+                       ParagraphStyle('PLogo', fontName='Arial', fontSize=13, leading=15, leftIndent=5))
+
+    left_block = Table([[logo_img, logo_p]], colWidths=[14 * mm, None])
+    left_block.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ('TOPPADDING', (0, 0), (-1, -1), 0),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+    ]))
+
+    # Номер протокола — из аргумента или из measure_protokol_id / measure_id
+    pn = protokol_n
+    if pn is None:
+        pn = measure_protokol_id if measure_protokol_id is not None else measure_id
+    title_p = Paragraph(
+        f"Протокол измерения резонаторов № <b>{pn}</b><br/>от ________________",
+        ParagraphStyle('PHTitle', fontName='Arial', fontSize=11, leading=14, alignment=TA_CENTER)
+    )
+
+    qr_data = str(measure_protokol_id) if measure_protokol_id else str(measure_id)
+    try:
+        qr_img = Image(generate_qr_code(qr_data), width=16 * mm, height=16 * mm)
+    except Exception:
+        qr_img = Spacer(1, 1)
+
+    qr_text = Paragraph(qr_data, ParagraphStyle('QRText', fontName='Arial', fontSize=8, alignment=TA_CENTER))
+
+    qr_block = Table([[qr_img], [qr_text]], colWidths=[18 * mm])
+    qr_block.setStyle(TableStyle([
+        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ('TOPPADDING', (0, 0), (-1, -1), 0),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+    ]))
+
+    top = Table([[left_block, title_p, qr_block]],
+                colWidths=[usable_w * 0.33, usable_w * 0.40, usable_w * 0.27])
+    top.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+        ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+        ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    story.append(top)
+    story.append(Spacer(1, 3 * mm))
+
+    # Шапка без договора и заказчика
+    header_text = f"""
+    Испытания изделий: <b>{view_data.get('Spc_Text', '—')}</b> на соответствие требованиям технических условий <b>{view_data.get('TU', '—')}</b><br/>
+    Кварцевые резонаторы изготовлены в эквиваленте типа <b>{view_data.get('TGK', '—')}</b><br/>
+    Внешний вид и маркировка соответствуют ТУ, посторонние частицы отсутствуют.<br/>
+    МСК № <b>{view_data.get('MSK', '—')}</b> &nbsp;&nbsp;&nbsp;&nbsp; Дата изготовления <b>{view_data.get('Date', '—')}</b>
+    """
+    header_style = ParagraphStyle('HeaderText', fontName='Arial', fontSize=9.5, leading=11.5, spaceAfter=3)
+    story.append(Paragraph(header_text, header_style))
+    story.append(Spacer(1, 2 * mm))
+
+    # ======================= 2. ТАБЛИЦА (только нормы ТУ) =======================
+    w_num = 45
+    w_res = 55
+    w_param = (usable_w - w_num - w_res) / n
+    col_widths = [w_num, w_res] + [w_param] * n
+
+    HDR_H = 120
+    s_center = _cs(7)
+    s_header = _cs(6.5)
+    s_header_left = ParagraphStyle('SHL', fontName='Arial', fontSize=6.5, leading=8, alignment=TA_CENTER,
+                                   wordWrap='CJK')
+
+    rows = []
+
+    # Row 0 — заголовки параметров
+    r0 = [_RotText("№№", w_num, HDR_H, bold=True),
+          _RotText("№ резонатора", w_res, HDR_H, bold=True)]
+    for p in presentation_params:
+        title = (f"{p['name']}, {p['units']}" if p.get('units') else p['name'])
+        r0.append(_RotText(title, w_param, HDR_H, bold=True))
+    rows.append(r0)
+
+    # Row 1 — Нормы ТУ (не более)
+    r1 = [Paragraph("<b>Нормы ТУ</b>", s_header_left),
+          Paragraph("<b>не более</b>", s_header_left)]
+    for p in presentation_params:
+        r1.append(Paragraph(_fnum(p['max_tu']), s_center))
+    rows.append(r1)
+
+    # Row 2 — Нормы ТУ (не менее)
+    r2 = ["", Paragraph("<b>не менее</b>", s_header_left)]
+    for p in presentation_params:
+        r2.append(Paragraph(_fnum(p['min_tu']), s_center))
+    rows.append(r2)
+
+    # Row 3 — № п.п. требований ТУ
+    tu_name = tu_data.get('tu_name', '') or ''
+    label_tu = (f"<b>№ п.п. требований<br/>ТУ {tu_name}</b>" if tu_name else "<b>№ п.п. требований ТУ</b>")
+    r3 = [Paragraph(label_tu, s_header_left), Spacer(1, 1)]
+    for p in presentation_params:
+        r3.append(Paragraph(p['norm_p'] or "—", s_header))
+    rows.append(r3)
+
+    # Row 4 — № п.п. методов контроля
+    r4 = [Paragraph("<b>№ п.п. методов<br/>контроля</b>", s_header_left), Spacer(1, 1)]
+    for p in presentation_params:
+        r4.append(Paragraph(p['cntrl'] or "—", s_header))
+    rows.append(r4)
+
+    header_rows = len(rows)
+
+    # Данные
+    for idx, (_, dr) in enumerate(data_df.iterrows(), 1):
+        row = [Paragraph(str(idx), s_center), Paragraph(str(dr.get('Numbers', '')), s_center)]
+        for p in presentation_params:
+            v = dr.get(p['param']) if p['param'] in data_df.columns else None
+            row.append(Paragraph(_fnum(v, 3), s_center))
+        rows.append(row)
+
+    table = Table(rows, colWidths=col_widths, repeatRows=header_rows)
+    styles = [
+        ('FONTNAME', (0, 0), (-1, -1), 'Arial'),
+        ('GRID', (0, 0), (-1, -1), 0.4, colors.black),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 2),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 2),
+        ('TOPPADDING', (0, 0), (-1, -1), 1),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#E8E8E8')),
+        ('BACKGROUND', (0, 1), (-1, 2), colors.HexColor('#F5F5F5')),
+        ('SPAN', (0, 1), (0, 2)),  # «Нормы ТУ» на 2 строки
+    ]
+    # SPAN для строк № п.п.
+    styles.append(('SPAN', (0, 3), (1, 3)))
+    styles.append(('SPAN', (0, 4), (1, 4)))
+
+    table.setStyle(TableStyle(styles))
+    story.append(table)
+    story.append(Spacer(1, 8 * mm))
+
+    # ======================= 3. ПОДПИСИ (заключение убрано) =======================
+    concl = ParagraphStyle('PC', fontName='Arial', fontSize=9.5, leading=12, alignment=TA_LEFT)
+    sig_data = [
+        [Paragraph("Представитель ОТК", concl), Spacer(1, 1), Spacer(1, 1), Spacer(1, 1)],
+        [Spacer(1, 1), Paragraph("______________________", concl), Paragraph("______________________", concl),
+         Paragraph("Дата __________", concl)],
+        [Spacer(1, 1), Paragraph("<font size=7>подпись</font>", concl),
+         Paragraph("<font size=7>инициалы, фамилия</font>", concl), Spacer(1, 1)],
+    ]
+    sig_tbl = Table(sig_data, colWidths=[usable_w * 0.20, usable_w * 0.25, usable_w * 0.30, usable_w * 0.25])
+    sig_tbl.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+    ]))
+    story.append(sig_tbl)
+
+    # ======================= 5. BUILD =======================
+    def _footer(canvas, doc_):
+        canvas.saveState()
+        canvas.setFont('Arial', 8)
+        canvas.setFillColor(colors.HexColor('#555555'))
+        canvas.drawRightString(page_w - margin, 5 * mm, f"Лист {canvas.getPageNumber()}")
+        canvas.restoreState()
+
+    path = Options.get_measure_protokol_path() + "\\" + filename
+    doc = SimpleDocTemplate(
+        path, pagesize=landscape(A4),
+        leftMargin=margin, rightMargin=margin,
+        topMargin=8 * mm, bottomMargin=10 * mm)
+    doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
+    return path
 
 
 def create_psi_protocol(data_df, status_df, view_data, tu_data,

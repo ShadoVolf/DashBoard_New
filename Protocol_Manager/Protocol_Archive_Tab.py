@@ -28,6 +28,11 @@ from .Protocol_Data import (
     get_lot_numbers, get_lot_spc_list, get_lot_dates_list, get_lot_details,
 )
 from .Protocol_Print import print_archived_protocol
+from .Protocol_MarkerDates import (
+    load_marker_ranges, load_msk_launch_dates,
+    clear_marker_dates_cache, resolve_make_dates_preview,
+    apply_marker_make_dates_detailed,
+)
 
 from .Protocol_Passport import print_passport_for_protocol
 # ============================================================================
@@ -579,35 +584,216 @@ def _save_order_dialog():
 # ============================================================================
 # Диалог дат
 # ============================================================================
+_ARCH_DATE_HINT_MARKER = (
+    "Режим marker: для каждого номера ищется МСК по диапазону Begin..End "
+    "(с учётом префикса серии), дата = Month.Year (ММ.ГГГГ)."
+)
+_ARCH_DATE_HINT_LAUNCH = (
+    "Режим msk_rk: сначала по таблице marker (Begin..End) определяется МСК, "
+    "затем дата берётся из колонки «дата запуска» таблицы msk_rk (ДД.ММ.ГГГГ)."
+)
+
+
+def _arch_dates_get_numbers() -> list[str]:
+    if not _C._active_archive_id:
+        return []
+    df = get_archive_protocol_data(_C._active_archive_id)
+    if df is None or df.empty or 'N' not in df.columns:
+        return []
+    return [str(x) for x in df['N'].dropna().tolist()]
+
+
+def _on_arch_launch_mode_toggle(sender, app_data):
+    if dpg.does_item_exist('pm_arch_dates_mode_hint'):
+        dpg.set_value(
+            'pm_arch_dates_mode_hint',
+            _ARCH_DATE_HINT_LAUNCH if app_data else _ARCH_DATE_HINT_MARKER,
+        )
+
+
+def _render_arch_dates_preview_table(rows: list):
+    if not dpg.does_item_exist('pm_arch_dates_preview_table'):
+        return
+    children = dpg.get_item_children('pm_arch_dates_preview_table', 1) or []
+    for ch in children:
+        dpg.delete_item(ch)
+
+    if not rows:
+        with dpg.table_row(parent='pm_arch_dates_preview_table'):
+            dpg.add_text("—")
+            dpg.add_text("—")
+            dpg.add_text("—")
+            dpg.add_text("Нет номеров для отображения", color=(180, 180, 180))
+        return
+
+    status_map = {
+        'matched':        ("OK", (120, 235, 140)),
+        'ambiguous':      ("Пересечение МСК", (255, 200, 90)),
+        'not_found':      ("Не найден в marker", (255, 115, 115)),
+        'no_date':        ("Нет Month/Year", (255, 165, 90)),
+        'no_launch_date': ("Нет даты запуска", (255, 165, 90)),
+        'invalid_number': ("Некорректный номер", (255, 115, 115)),
+    }
+    for d in rows:
+        label, color = status_map.get(d.status, (d.status, (220, 220, 220)))
+        status_text = f"{label}: {d.note}" if d.note else label
+        with dpg.table_row(parent='pm_arch_dates_preview_table'):
+            dpg.add_text(d.number or "—")
+            dpg.add_text(d.msk or "—")
+            dpg.add_text(d.date_str or "—",
+                         color=(140, 235, 160) if d.date_str else (255, 120, 120))
+            dpg.add_text(status_text, color=color)
+
+
 def _open_arch_dates_dialog():
     if not _C._active_archive_id:
         _pm_arch_status("Сначала выберите протокол из списка")
         return
     info = get_protocol_order_info(_C._active_archive_id) or {}
+    nums = _arch_dates_get_numbers()
     if dpg.does_item_exist(_C.PM_DATES_DIALOG):
         dpg.delete_item(_C.PM_DATES_DIALOG)
+
     sw, sh = _layout.screen_size()
-    with dpg.window(label="Даты изготовления и перепроверки",
+    W = min(760, max(580, sw - 80))
+    H = min(640, max(500, sh - 80))
+    with dpg.window(label="Установка дат протокола (Архив)",
                     tag=_C.PM_DATES_DIALOG, modal=True,
-                    width=520, height=270,
-                    pos=(max(20, (sw - 520) // 2),
-                         max(20, (sh - 270) // 2))):
-        dpg.add_text(f"Протокол ID = {_C._active_archive_id} "
-                     f"(Measure_ID = {_C._active_archive_mid})",
-                     color=(180, 220, 255))
+                    width=W, height=H,
+                    pos=(max(20, (sw - W) // 2),
+                         max(20, (sh - H) // 2))):
+        dpg.add_text(
+            f"Протокол ID = {_C._active_archive_id}   |   "
+            f"Measure_ID = {_C._active_archive_mid or '—'}   |   "
+            f"Номеров в протоколе: {len(nums)}",
+            color=(180, 220, 255),
+        )
         dpg.add_separator()
-        dpg.add_text("Дата изготовления (MakeDate), YYYY-MM-DD:")
-        dpg.add_input_text(tag='pm_arch_mk_date_input', width=-1,
-                           default_value=str(info.get('MakeDate') or ''))
-        dpg.add_text("Дата перепроверки (MakeDate1), YYYY-MM-DD:")
-        dpg.add_input_text(tag='pm_arch_mk_date1_input', width=-1,
-                           default_value=str(info.get('MakeDate1') or ''))
-        dpg.add_spacer(height=8)
+        dpg.add_spacer(height=4)
+
+        dpg.add_text("1. Ручная установка дат (единая дата для всех номеров)",
+                     color=(220, 235, 255))
+        dpg.add_spacer(height=4)
         with dpg.group(horizontal=True):
-            dpg.add_button(label="Применить", width=150,
+            dpg.add_text("Дата изготовления (MakeDate):",
+                         color=(200, 200, 200))
+            dpg.add_spacer(width=8)
+            dpg.add_input_text(
+                tag='pm_arch_mk_date_input', width=-1,
+                hint="ММ.ГГГГ или ДД.ММ.ГГГГ",
+                default_value=str(info.get('MakeDate') or ''),
+            )
+        with dpg.group(horizontal=True):
+            dpg.add_text("Дата перепроверки (MakeDate1):",
+                         color=(200, 200, 200))
+            dpg.add_spacer(width=4)
+            dpg.add_input_text(
+                tag='pm_arch_mk_date1_input', width=-1,
+                hint="ДД.ММ.ГГГГ",
+                default_value=str(info.get('MakeDate1') or ''),
+            )
+        dpg.add_spacer(height=6)
+        with dpg.group(horizontal=True):
+            dpg.add_button(label="Применить вручную", width=180,
                            callback=_save_arch_dates_dialog)
-            dpg.add_button(label="Отмена", width=150,
+            dpg.add_button(label="Закрыть", width=120,
                            callback=lambda: dpg.delete_item(_C.PM_DATES_DIALOG))
+
+        dpg.add_spacer(height=6)
+        dpg.add_separator()
+        dpg.add_spacer(height=4)
+
+        dpg.add_text("2. Автоматический подбор MakeDate (по маркировке)",
+                     color=(220, 235, 255))
+        dpg.add_spacer(height=4)
+        dpg.add_checkbox(
+            label="По дате запуска (из таблицы msk_rk)",
+            tag='pm_arch_use_launch_date',
+            default_value=False,
+            callback=_on_arch_launch_mode_toggle,
+        )
+        dpg.add_text(
+            _ARCH_DATE_HINT_MARKER,
+            tag='pm_arch_dates_mode_hint',
+            color=(170, 205, 235),
+            wrap=W - 40,
+        )
+        dpg.add_spacer(height=6)
+        with dpg.group(horizontal=True):
+            dpg.add_button(label="Проверить подбор", width=170,
+                           callback=_preview_arch_make_dates_from_marker)
+            dpg.add_button(label="Заполнить MakeDate", width=180,
+                           callback=_apply_arch_make_dates_from_marker)
+            dpg.add_button(label="Обновить справочники", width=180,
+                           callback=_reload_arch_marker_cache)
+
+        dpg.add_spacer(height=6)
+        dpg.add_progress_bar(default_value=0.0, width=-1,
+                             tag='pm_arch_dates_progress',
+                             overlay="0 %")
+        dpg.add_text(
+            "Нажмите «Проверить подбор» для предпросмотра или «Заполнить MakeDate» для записи в БД.",
+            tag='pm_arch_dates_progress_text',
+            color=(170, 190, 210),
+        )
+        dpg.add_spacer(height=4)
+
+        with dpg.table(
+            tag='pm_arch_dates_preview_table',
+            header_row=True,
+            row_background=True,
+            borders_innerH=True,
+            borders_outerH=True,
+            borders_innerV=True,
+            borders_outerV=True,
+            scrollY=True,
+            height=-1,
+        ):
+            dpg.add_table_column(label="Номер", width_fixed=True, init_width_or_weight=120)
+            dpg.add_table_column(label="МСК", width_fixed=True, init_width_or_weight=150)
+            dpg.add_table_column(label="MakeDate", width_fixed=True, init_width_or_weight=110)
+            dpg.add_table_column(label="Статус / Примечание", width_stretch=True)
+
+        with dpg.table_row(parent='pm_arch_dates_preview_table'):
+            dpg.add_text("—")
+            dpg.add_text("—")
+            dpg.add_text("—")
+            dpg.add_text("Предпросмотр ещё не запускался", color=(160, 165, 175))
+
+
+def _set_arch_dates_progress(done: int, total: int,
+                             text_msg: str | None = None,
+                             color=(120, 235, 140)):
+    """Обновляет индикатор выполнения на форме установки дат."""
+    if dpg.does_item_exist('pm_arch_dates_progress'):
+        frac = (done / total) if total > 0 else 1.0
+        dpg.set_value('pm_arch_dates_progress', frac)
+        dpg.configure_item('pm_arch_dates_progress',
+                           overlay=f"{int(round(frac * 100))} %")
+    if dpg.does_item_exist('pm_arch_dates_progress_text'):
+        msg = text_msg if text_msg is not None else f"Обработано номеров: {done} из {total}"
+        dpg.set_value('pm_arch_dates_progress_text', msg)
+        dpg.configure_item('pm_arch_dates_progress_text', color=color)
+    try:
+        dpg.split_frame()
+    except Exception:
+        pass
+
+
+def _reload_arch_marker_cache():
+    clear_marker_dates_cache()
+    _set_arch_dates_progress(0, 1, "Обновление справочников marker и msk_rk...", (180, 220, 255))
+    try:
+        ranges = load_marker_ranges(force_reload=True)
+        launch = load_msk_launch_dates(force_reload=True)
+        _set_arch_dates_progress(
+            1, 1,
+            f"Справочники обновлены: marker={len(ranges)} диап., msk_rk={len(launch)} ключей.",
+            (120, 235, 140),
+        )
+    except Exception as e:
+        _set_arch_dates_progress(0, 1, f"Ошибка загрузки справочников: {e}", (255, 115, 115))
+        _show_warning("Ошибка БД", f"Не удалось обновить справочники:\n{e}")
 
 
 def _save_arch_dates_dialog():
@@ -624,9 +810,9 @@ def _save_arch_dates_dialog():
 
     cnt = 0
     if _C._active_archive_mid:
-        df = get_archive_protocol_data(_C._active_archive_id)
-        if df is not None and not df.empty:
-            nums = [str(x) for x in df['N'].dropna().tolist()]
+        nums = _arch_dates_get_numbers()
+        if nums:
+            _set_arch_dates_progress(0, len(nums), "Запись дат в psidata...", (180, 220, 255))
             try:
                 cnt = update_psidata_make_dates(
                     _C._active_archive_mid, nums,
@@ -635,6 +821,7 @@ def _save_arch_dates_dialog():
                 _show_warning("Ошибка БД",
                               f"Не удалось обновить psidata:\n{e}")
                 return
+            _set_arch_dates_progress(len(nums), len(nums))
 
     try:
         save_make_dates(_C._active_archive_id, md or None, md1 or None)
@@ -657,11 +844,136 @@ def _save_arch_dates_dialog():
     if cnt == 0:
         _show_info(
             "Даты",
-            f"Даты сохранены в заголовок протокола.\n"
-            f"Записей psidata не обновлено (в протоколе нет номеров\n"
-            f"или Measure_ID не определён).")
+            "Даты сохранены в заголовок протокола.\n"
+            "Записей psidata не обновлено (в протоколе нет номеров\n"
+            "или Measure_ID не определён).")
     else:
         _show_info("Даты", f"Обновлено записей psidata: {cnt}")
+
+
+def _preview_arch_make_dates_from_marker():
+    if not _C._active_archive_id:
+        return
+    nums = _arch_dates_get_numbers()
+    if not nums:
+        _show_warning("Маркировка", "В протоколе нет ни одного номера")
+        return
+
+    use_launch = bool(
+        dpg.does_item_exist('pm_arch_use_launch_date')
+        and dpg.get_value('pm_arch_use_launch_date')
+    )
+    _set_arch_dates_progress(0, len(nums), "Проверка соответствий в БД...", (180, 220, 255))
+    try:
+        details = resolve_make_dates_preview(nums, use_launch_date=use_launch)
+    except Exception as e:
+        _set_arch_dates_progress(0, len(nums), f"Ошибка чтения БД: {e}", (255, 115, 115))
+        _show_warning("Ошибка БД", f"Не удалось выполнить подбор:\n{e}")
+        return
+
+    _render_arch_dates_preview_table(details)
+    found = sum(1 for d in details if d.date_str)
+    ambiguous = sum(1 for d in details if d.status == 'ambiguous')
+    missing = len(details) - found
+    color = (120, 235, 140) if missing == 0 and ambiguous == 0 else (255, 200, 90)
+    mode_lbl = "по дате запуска (msk_rk)" if use_launch else "по маркировке (marker)"
+    _set_arch_dates_progress(
+        len(nums), len(nums),
+        f"Предпросмотр ({mode_lbl}): найдено {found} из {len(nums)}, "
+        f"не найдено {missing}, пересечений МСК {ambiguous}.",
+        color,
+    )
+
+
+def _apply_arch_make_dates_from_marker():
+    """MakeDate по маркировке / дате запуска для всех номеров выбранного протокола."""
+    if not _C._active_archive_id:
+        return
+    if not _C._active_archive_mid:
+        _show_warning("Маркировка",
+                      "У протокола не определён Measure_ID — "
+                      "обновление psidata невозможно")
+        return
+    nums = _arch_dates_get_numbers()
+    if not nums:
+        _show_warning("Маркировка", "В протоколе нет ни одного номера")
+        return
+
+    use_launch = bool(
+        dpg.does_item_exist('pm_arch_use_launch_date')
+        and dpg.get_value('pm_arch_use_launch_date')
+    )
+    mode_lbl = "по дате запуска (msk_rk)" if use_launch else "по маркировке (marker)"
+    _set_arch_dates_progress(0, len(nums), f"Загрузка справочников ({mode_lbl})...", (180, 220, 255))
+    _pm_arch_status(f"MakeDate {mode_lbl}: загрузка таблиц...")
+
+    try:
+        ranges = load_marker_ranges()
+        launch_dates = load_msk_launch_dates() if use_launch else None
+    except Exception as e:
+        _show_warning("Ошибка БД", f"Не удалось загрузить справочники:\n{e}")
+        return
+    if not ranges:
+        _show_warning("Маркировка",
+                      "В таблице marker нет подходящих записей (MSK/Begin/End)")
+        return
+
+    updated_total = 0
+    missing_all: list[str] = []
+    details_all: list = []
+    done = 0
+    chunk = 100
+    for i in range(0, len(nums), chunk):
+        part = nums[i:i + chunk]
+        try:
+            upd, missing, details = apply_marker_make_dates_detailed(
+                int(_C._active_archive_mid),
+                part,
+                ranges=ranges,
+                use_launch_date=use_launch,
+                launch_dates=launch_dates,
+            )
+            updated_total += upd
+            missing_all.extend(missing)
+            details_all.extend(details)
+        except Exception as e:
+            _show_warning("Ошибка БД", f"Не удалось обновить psidata:\n{e}")
+            return
+        done += len(part)
+        _set_arch_dates_progress(done, len(nums))
+
+    _render_arch_dates_preview_table(details_all)
+    ambiguous = sum(1 for d in details_all if d.status == 'ambiguous')
+    status_color = (120, 235, 140) if not missing_all and ambiguous == 0 else (255, 200, 90)
+    _set_arch_dates_progress(
+        len(nums), len(nums),
+        f"Готово ({mode_lbl}): обновлено {updated_total} из {len(nums)}, "
+        f"без даты {len(missing_all)}, пересечений МСК {ambiguous}.",
+        status_color,
+    )
+
+    msg = (f"MakeDate ({mode_lbl}): обновлено записей psidata: "
+           f"{updated_total} из {len(nums)}")
+    if ambiguous:
+        msg += f"\nПересечений диапазонов МСК: {ambiguous} (выбран самый узкий диапазон)"
+    if missing_all:
+        sample = ', '.join(missing_all[:10])
+        if len(missing_all) > 10:
+            sample += '...'
+        msg += f"\nБез даты: {len(missing_all)} ({sample})"
+
+    try:
+        action_code = "SET_DATES_LAUNCH" if use_launch else "SET_DATES_MARKER"
+        log_action(action_code, _C._active_archive_id,
+                   _C._active_archive_mid or 0,
+                   f"MakeDate ({mode_lbl}); обновлено={updated_total}; "
+                   f"всего={len(nums)}; без даты={len(missing_all)}",
+                   "Admin")
+    except Exception:
+        pass
+
+    _pm_arch_status(msg)
+    _show_info("Автоподбор MakeDate", msg)
 
 
 # ============================================================================

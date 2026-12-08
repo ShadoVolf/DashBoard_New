@@ -11,16 +11,16 @@
     "last_param": ""
   },
   "last_used": {
-    "rtype": "Etalon",
-    "spc": "Etalon",
-    "msk": "826-96*",
-    "measure_id": "275410",
+    "rtype": "РК411ЭБ",
+    "spc": "РК411ЭБ-6ДУ-108,2Мгц",
+    "msk": "826-45",
+    "measure_id": "259985",
     "only_good": false,
-    "machine_type": "Saunders",
-    "machine_sn": "87560"
+    "machine_type": "KH7700",
+    "machine_sn": "0271"
   },
   "nn": {
-    "mlp_enabled": false,
+    "mlp_enabled": true,
     "autoenc_enabled": true,
     "autoenc_threshold": 0.6500000357627869,
     "autoenc_block": false

@@ -10,12 +10,30 @@ from tabulate import tabulate
 
 from Options import get_connection_string
 from Temperature_Measure.Control_RK import find_temperature_correction, \
-    find_temperature_correction_network, calculate_corrections, calculate_temperature_correction
+    find_temperature_correction_network, calculate_corrections, calculate_temperature_correction, \
+    calculate_rq_corrections
 from Temperature_Measure.measure_data_class import MEASURE_DATA
 
 
 # Параметры, которые зависят от температурного профиля.
 # В режиме одной точки они не вычисляются и не проверяются по спецификации.
+
+def _spc_flag(row, name, default=False):
+    """Безопасно читает булевый флаг спецификации (колонка может отсутствовать)."""
+    try:
+        if name not in row.index:
+            return default
+        v = row[name]
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            return default
+        if isinstance(v, (bool, int, float)):
+            return bool(v)
+        s = str(v).strip().lower()
+        return s in ("1", "true", "t", "yes", "y", "да")
+    except Exception:
+        return default
+
+
 TEMP_DEPENDENT_PARAMS = {
     'Fmin', 'Fmax', 'F_min_int', 'F_max_int', 'Fptp', 'Fptp/2',
     'ABS(Fmax, Fmin)',
@@ -317,22 +335,72 @@ def create_spc_map_otk(spc_map, row):
 
 
 # загружает MAP для таблицы спецификаций
+# Параметры фазовых шумов (Shum…Shum4). Есть в spc_map_table для
+# спецификаций/отчётов, но не измеряются в Temperature_Measure и
+# отсутствуют в psidata_map_table — при разбраковке их нужно игнорировать.
+PHASE_NOISE_PARAMS = {
+    'Shum', 'Shum1', 'Shum2', 'Shum3', 'Shum4',
+}
+
+
 def load_spc_map(row):
+    """Загружает активные параметры спецификации из spc_map_table.
+
+    Параметры фазовых шумов (Shum…Shum4) исключаются: они не участвуют
+    в обработке Temperature_Measure и не маппятся в psidata.
+    Доступ к колонкам Use/Max/Min — безопасный (нет KeyError, если
+    колонки ещё нет в specification).
+    """
     engine = create_engine(str(get_connection_string()))
 
     sql = "Select * from `spc_map_table` order by `ID`"
     spc_map = pd.read_sql(sql, engine)
-    filtered_spc = spc_map[spc_map.apply(lambda x: row[x['Use']] == 1, axis=1)]
 
-    result_df = filtered_spc.apply(
-        lambda spc_row: pd.Series({
-            'Parameter': spc_row['Parameter_Name'],
-            'Max': float(row[spc_row['Max']]) if row[spc_row['Max']] != 'no' else None,
-            'Min': float(row[spc_row['Min']]) if row[spc_row['Min']] != 'no' else None,
-            'Code': str(int(spc_row['Code']))
-        }),
-        axis=1
-    )
+    def _is_enabled(x):
+        use_col = x.get('Use')
+        if not use_col or use_col not in row.index:
+            return False
+        try:
+            return row[use_col] == 1
+        except Exception:
+            return False
+
+    filtered_spc = spc_map[spc_map.apply(_is_enabled, axis=1)].copy()
+
+    # Не использовать фазовые шумы в модуле температурных измерений
+    before = len(filtered_spc)
+    filtered_spc = filtered_spc[
+        ~filtered_spc['Parameter_Name'].isin(PHASE_NOISE_PARAMS)
+        & ~filtered_spc['Parameter_Name'].astype(str).str.startswith('Shum')
+    ]
+    excluded = before - len(filtered_spc)
+    if excluded:
+        print(f'Исключены параметры фазовых шумов (Shum*) из разбраковки ТИ: {excluded}')
+
+    def _bound(col_name):
+        if not col_name or col_name not in row.index:
+            return None
+        v = row[col_name]
+        if v is None or v == 'no':
+            return None
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    if filtered_spc.empty:
+        result_df = pd.DataFrame(columns=['Parameter', 'Max', 'Min', 'Code'])
+    else:
+        result_df = filtered_spc.apply(
+            lambda spc_row: pd.Series({
+                'Parameter': spc_row['Parameter_Name'],
+                'Max': _bound(spc_row['Max']),
+                'Min': _bound(spc_row['Min']),
+                'Code': str(int(spc_row['Code'])) if pd.notna(spc_row['Code']) else '',
+            }),
+            axis=1
+        )
+
     print('Спецификация ПСИ на изделие')
     print(tabulate(
         result_df,
@@ -880,6 +948,14 @@ def process_measure(slot):
         else:
             result_df['KO_F'] = 0
 
+
+        # Коррекция R и Q по контрольным образцам типа RK
+        if not single_point and len(MEASURE_DATA.get_control_data_RK()) > 0:
+            do_r = _spc_flag(row, 'R_correction')
+            do_q = _spc_flag(row, 'Q_correction')
+            if do_r or do_q:
+                print(f'Коррекция R/Q по контрольным RK: R={do_r}, Q={do_q}')
+                result_df, _ = calculate_rq_corrections(result_df, correct_r=do_r, correct_q=do_q)
         result_df = add_additional_columns(result_df, temps_dict['load_type'], temps_dict['fl_num'],
                                            row['F_correction'], row['TCH_Approx_Type'])
         result_df = check_and_add_columns(result_df, fill_value=0)
@@ -954,6 +1030,14 @@ def process_measure(slot):
                 print('Таблица коррекции температуры (датчик тип RK)')
                 temp_correction, numbers = find_temperature_correction_network(temps_dict['t_nastr'])
                 result_df, numbers = calculate_corrections(result_df)
+                # Коррекция R и Q по контрольным образцам типа RK
+                if len(MEASURE_DATA.get_control_data_RK()) > 0:
+                    do_r = _spc_flag(row, 'R_correction')
+                    do_q = _spc_flag(row, 'Q_correction')
+                    if do_r or do_q:
+                        print(f'Коррекция R/Q по контрольным RK (K.O.): R={do_r}, Q={do_q}')
+                        result_df, _ = calculate_rq_corrections(result_df, correct_r=do_r, correct_q=do_q)
+
 
     return measure_slot_index + 1
 
@@ -1085,6 +1169,14 @@ def process_measure_1(slot):
         else:
             result_df['KO_F'] = 0
 
+
+        # Коррекция R и Q по контрольным образцам типа RK
+        if not single_point and len(MEASURE_DATA.get_control_data_RK()) > 0:
+            do_r = _spc_flag(row, 'R_correction')
+            do_q = _spc_flag(row, 'Q_correction')
+            if do_r or do_q:
+                print(f'Коррекция R/Q по контрольным RK: R={do_r}, Q={do_q}')
+                result_df, _ = calculate_rq_corrections(result_df, correct_r=do_r, correct_q=do_q)
         result_df = add_additional_columns(result_df, temps_dict['load_type'], temps_dict['fl_num'],
                                            row['F_correction'], row['TCH_Approx_Type'])
         result_df = check_and_add_columns(result_df, fill_value=0)
@@ -1159,6 +1251,14 @@ def process_measure_1(slot):
                 print('Таблица коррекции температуры (датчик тип RK)')
                 temp_correction, numbers = find_temperature_correction_network(temps_dict['t_nastr'])
                 result_df, numbers = calculate_corrections(result_df)
+                # Коррекция R и Q по контрольным образцам типа RK
+                if len(MEASURE_DATA.get_control_data_RK()) > 0:
+                    do_r = _spc_flag(row, 'R_correction')
+                    do_q = _spc_flag(row, 'Q_correction')
+                    if do_r or do_q:
+                        print(f'Коррекция R/Q по контрольным RK (K.O.): R={do_r}, Q={do_q}')
+                        result_df, _ = calculate_rq_corrections(result_df, correct_r=do_r, correct_q=do_q)
+
 
     return measure_slot_index + 1
 
@@ -1916,10 +2016,38 @@ def prepare_print(data, data_status):
     rename_dict['Status'] = 'Статус'
     valid_rename = {k: v for k, v in rename_dict.items() if k in data.columns}
 
-    data = data.merge(
-        data_status[['Positions', 'Status', 'Status2']],
-        on='Positions',
-        how='left'
-    )
-    data['Status'] = data['Status'].map({True: 'Годен', False: 'Брак'})
+    # Статус сопоставляем строго по паре (Позиция, Номер), как на экране:
+    # при повторяющихся позициях (несколько настроек, история) совпадение
+    # только по позиции подтягивало статус чужой строки в протокол печати.
+    if 'Numbers' in data_status.columns and 'Numbers' in data.columns:
+        data = data.merge(
+            data_status[['Positions', 'Numbers', 'Status', 'Status2']],
+            on=['Positions', 'Numbers'],
+            how='left'
+        )
+        if data['Status'].isna().any():
+            # Фолбэк для строк без пары: статус по позиции.
+            pos_status = data_status.drop_duplicates('Positions').set_index('Positions')
+            mask = data['Status'].isna()
+            data.loc[mask, 'Status'] = data.loc[mask, 'Positions'].map(pos_status['Status'])
+            data.loc[mask, 'Status2'] = data.loc[mask, 'Positions'].map(pos_status['Status2'])
+    else:
+        data = data.merge(
+            data_status[['Positions', 'Status', 'Status2']],
+            on='Positions',
+            how='left'
+        )
+    # В data_status Status хранится как bool (True/False). На экране он
+    # мапится в «Годен»/«Брак» (см. Measure_Table_Window). Для PDF нужно
+    # то же самое — иначе в колонке «Статус» печатается True/False.
+    # Маппим только bool/0/1, чтобы повторный вызов (таблица на экране)
+    # не превращал уже строки «Годен»/«Брак» в NaN.
+    if 'Status' in data.columns:
+        def _to_status_label(v):
+            if v is True or v == 1:
+                return 'Годен'
+            if v is False or v == 0:
+                return 'Брак'
+            return v
+        data['Status'] = data['Status'].map(_to_status_label)
     return data, rename_dict

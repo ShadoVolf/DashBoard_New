@@ -1,4 +1,5 @@
-"""Assistant — LLM-ассистент с поддержкой модулей Статистика, Протоколы и Графики.
+"""Assistant — LLM-ассистент с поддержкой модулей Статистика, Протоколы,
+Графики, Архив и Спецификации (в т.ч. температурные интервалы).
 
 Публичный API:
     create_assistant_window, show_assistant_window,
@@ -6,15 +7,17 @@
     run_llm_report, stop_llm_report,
     launch_statistics, is_statistics_running,
     launch_protocol,   is_protocol_running,
-    launch_module,     is_module_running,   # в т.ч. key='graph'
+    launch_graph,      is_graph_running,
+    launch_archive,    is_archive_running,
+    launch_module,     is_module_running,   # key='stats'|'protocol'|'graph'|'archive'
 
 Импорты ленивые (PEP 562): тяжёлые модули (controller, window, launcher)
 подгружаются только при первом обращении к их атрибутам. Это позволяет
-тестам импортировать парсеры (graph_parser, protocol_parser) без побочных
-эффектов и без запуска GUI/БД-цепочек.
+тестам импортировать парсеры (graph_parser, protocol_parser, archive_parser,
+spec_parser) без побочных эффектов и без запуска GUI/БД-цепочек.
 """
 from __future__ import annotations
-
+from . import window  # noqa: F401  — якорь для PyInstaller
 from importlib import import_module
 
 # Публичные имена → модуль, где они определены.
@@ -32,6 +35,8 @@ _ATTR_TO_MODULE = {
     'launch_protocol':       '.launcher',
     'is_graph_running':      '.launcher',
     'launch_graph':          '.launcher',
+    'is_archive_running':    '.launcher',
+    'launch_archive':        '.launcher',
     'launch_module':         '.launcher',
     'is_module_running':     '.launcher',
     # window
@@ -49,6 +54,9 @@ _ATTR_TO_MODULE = {
 _SUBMODULES = frozenset({
     'constants', 'launcher', 'window', 'controller',
     'graph_parser', 'protocol_parser', 'protocol_tools',
+    'archive_parser', 'archive_tools',
+    # спецификации / температурные интервалы
+    'spec_parser', 'spec_tools', 'spc_map_fallback',
 })
 
 __all__ = list(_ATTR_TO_MODULE)
@@ -58,7 +66,7 @@ def __getattr__(name: str):
     mod_path = _ATTR_TO_MODULE.get(name)
     if mod_path is not None:
         value = getattr(import_module(mod_path, __name__), name)
-        globals()[name] = value          # кэшируем, чтобы не дёргать повторно
+        globals()[name] = value
         return value
 
     if name in _SUBMODULES:
