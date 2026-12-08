@@ -50,7 +50,7 @@ from Spektr_Komplekt.excel_export import (
 )
 from Spektr_Komplekt.komplekt import SpektrKomplekt, resonator_key
 from Spektr_Komplekt.models import MskAddLookupResult, PsiNumbers, SpektrBorders
-from Spektr_Komplekt.repository import SpektrRepository
+from Spektr_Komplekt.repository import SpektrRepository, _fmt_nominal_value
 
 MENU_OFFSET = 30
 MARGIN = 8
@@ -131,10 +131,18 @@ class SpektrModuleController:
         self.search_idx: int = -1
         self.selected_msk_idx: int = -1
 
+        # Пагинация списка МСК: тысячи строк виджетов DPG замедляют весь интерфейс,
+        # поэтому в таблице держим одну страницу, данные — целиком в msk_items
+        self._msk_page: int = 0
+        self._msk_page_size: int = 300
+        self._last_highlight_idx: int = -1
+
         # Сессионная блокировка уже собранных резонаторов: {(Measure_ID_or_MSK, N)}
         self.reserved_keys: set[tuple[str, str]] = set()
         self._is_matching: bool = False
+        self._komplekt_creating: bool = False
         self._resize_hooked: bool = False
+        self._main_loop_registered: bool = False
         self._msk_ui_lock = threading.Lock()
         self._msk_render_scheduled: bool = False
         self._ui_queue: queue.Queue = queue.Queue()
@@ -150,6 +158,7 @@ class SpektrModuleController:
         self.view_rows: list[dict[str, Any]] = []
         self.view_show_all: bool = False
         self.view_dirty: bool = False
+        self.view_loading: bool = False
 
         # Состояние окна addMskFrame
         self.add_lookup: MskAddLookupResult | None = None
@@ -160,6 +169,9 @@ class SpektrModuleController:
         # Состояние окна LoadSpektrKomplektForm
         self.saved_komplekts: list[dict[str, Any]] = []
         self.selected_saved_id: str = ""
+
+        # Состояние окна списка частот (FreqViewFrame)
+        self._freq_label_map: dict[str, str] = {}
 
         # Состояние окна View_Msk_Archive
         self.archive_rows: list[dict[str, str]] = []
@@ -394,6 +406,7 @@ class SpektrModuleController:
         # Сброс залипшего состояния кнопок подбора
         self._main_thread_id = threading.get_ident()
         self._is_matching = False
+        self._register_with_main_loop()
         self._ensure_ui_pump()
         if dpg.does_item_exist(WINDOW_MAIN_TAG):
             dpg.configure_item(WINDOW_MAIN_TAG, show=True)
@@ -662,7 +675,8 @@ class SpektrModuleController:
         return counts
 
     def _schedule_msk_table_render(self) -> None:
-        """Планирует перерисовку таблицы через UI-очередь (безопасно из worker/callback)."""
+        """Планирует перерисовку таблицы на следующий кадр через UI-очередь:
+        delete/rebuild внутри callback по этой же таблице ломает обработку событий."""
         if self._msk_render_scheduled:
             return
         self._msk_render_scheduled = True
@@ -671,8 +685,8 @@ class SpektrModuleController:
             self._msk_render_scheduled = False
             self._render_msk_table()
 
-        # Не используем set_frame_callback здесь: его перетирает UI-pump.
-        self._run_on_ui(_run)
+        self._ui_queue.put(_run)
+        self._ensure_ui_pump()
 
     def _render_msk_table(self) -> None:
         host = "sp_msk_table_host"
@@ -705,6 +719,16 @@ class SpektrModuleController:
                 )
                 return
 
+            total = len(self.msk_items)
+            page_size = self._msk_page_size
+            page_count = max(1, (total + page_size - 1) // page_size)
+            if self._msk_page >= page_count:
+                self._msk_page = page_count - 1
+            if self._msk_page < 0:
+                self._msk_page = 0
+            start = self._msk_page * page_size
+            end = min(total, start + page_size)
+
             table_id = dpg.add_table(
                 parent=host,
                 tag="sp_msk_table",
@@ -722,7 +746,8 @@ class SpektrModuleController:
             dpg.add_table_column(label="Код", parent=table_id, init_width_or_weight=0.16)
             dpg.add_table_column(label="Ост.", parent=table_id, init_width_or_weight=0.22)
 
-            for idx, item in enumerate(self.msk_items):
+            for idx in range(start, end):
+                item = self.msk_items[idx]
                 msk_str = _clean_text(item.get("msk") or "")
                 nom_str = _clean_text(item.get("nominal_str") or "")
                 nom_code = _clean_text(item.get("nom_code") or "")
@@ -739,6 +764,7 @@ class SpektrModuleController:
                 row_id = dpg.add_table_row(parent=table_id)
                 sel = dpg.add_selectable(
                     label=msk_str,
+                    tag=f"sp_msk_row_{idx}",
                     default_value=is_selected,
                     span_columns=True,
                     user_data=idx,
@@ -762,6 +788,23 @@ class SpektrModuleController:
                         dpg.highlight_table_row(table_id, idx, COLOR_PAIR_WARN)
                     except Exception:
                         pass
+
+            if page_count > 1:
+                with dpg.group(horizontal=True, parent=host):
+                    dpg.add_button(
+                        label="◄",
+                        enabled=self._msk_page > 0,
+                        callback=self._on_msk_prev_page,
+                    )
+                    dpg.add_text(
+                        f"Стр. {self._msk_page + 1} из {page_count} (показано {end - start} из {total})"
+                    )
+                    dpg.add_button(
+                        label="►",
+                        enabled=self._msk_page + 1 < page_count,
+                        callback=self._on_msk_next_page,
+                    )
+            self._last_highlight_idx = self.selected_msk_idx
         except Exception:
             traceback.print_exc()
             # После сбоя стека — пытаемся очистить host
@@ -796,6 +839,9 @@ class SpektrModuleController:
                     self.selected_msk_idx = -1
                 counts = res.get("counts") or {}
                 self._pending_msk_counts = counts
+                elapsed_ms = res.get("elapsed_ms")
+                # Фоновая перестройка справочника Spektr_MSK_Ref — ускоряет следующие загрузки
+                self.repo.schedule_msk_ref_refresh()
 
                 def _apply_ui() -> None:
                     try:
@@ -805,7 +851,14 @@ class SpektrModuleController:
                             dpg.set_value("sp_cnt_nom", f"| Ном.: {counts.get('Nominal', 0)}")
                     except Exception:
                         pass
+                    self._msk_page = 0
+                    self._last_highlight_idx = -1
                     self._render_msk_table()
+                    if elapsed_ms is not None:
+                        self.append_log(
+                            f"Список МСК: {counts.get('MSK', 0)} поз. за {elapsed_ms} ms",
+                            "INFO",
+                        )
 
                 self._run_on_ui(_apply_ui)
             except Exception as exc:
@@ -830,30 +883,74 @@ class SpektrModuleController:
         if not (0 <= idx < len(self.msk_items)):
             return
         self.selected_msk_idx = idx
+        self._ensure_msk_row_visible(idx)
         item = self.msk_items[idx]
         if "*" in str(item.get("nom_code") or ""):
             def _load_code(msk_name: str = item["msk"]) -> None:
                 code = self.repo.rq.get_nominal_code(msk_name)
-                if dpg.does_item_exist("sp_lbl_nom_code"):
-                    dpg.set_value("sp_lbl_nom_code", _clean_text(code) or "-")
+
+                def _apply() -> None:
+                    if dpg.does_item_exist("sp_lbl_nom_code"):
+                        dpg.set_value("sp_lbl_nom_code", _clean_text(code) or "-")
+
+                self._run_on_ui(_apply)
+
             threading.Thread(target=_load_code, daemon=True).start()
         else:
             if dpg.does_item_exist("sp_lbl_nom_code"):
                 dpg.set_value("sp_lbl_nom_code", _clean_text(item.get("nom_code")) or "-")
 
+    def _update_selection_highlight(self) -> None:
+        """Обновляет подсветку выбранной строки без пересоздания таблицы:
+        delete/rebuild внутри click-callback ломал контекстное меню и двойной щелчок.
+        Меняется состояние только прежней и новой строки — O(1) вместо прохода по всем."""
+        new_idx = self.selected_msk_idx
+        old_idx = self._last_highlight_idx
+        if old_idx == new_idx:
+            return
+        for idx in (old_idx, new_idx):
+            if not (0 <= idx < len(self.msk_items)):
+                continue
+            tag = f"sp_msk_row_{idx}"
+            if dpg.does_item_exist(tag):
+                try:
+                    dpg.set_value(tag, idx == new_idx)
+                except Exception:
+                    pass
+        self._last_highlight_idx = new_idx
+
+    def _ensure_msk_row_visible(self, idx: int) -> None:
+        """Переключает страницу списка так, чтобы строка idx стала видимой."""
+        if not (0 <= idx < len(self.msk_items)):
+            return
+        page = idx // self._msk_page_size
+        if page != self._msk_page:
+            self._msk_page = page
+            self._render_msk_table()
+
+    def _on_msk_prev_page(self, sender=None, app_data=None, user_data=None) -> None:
+        if self._msk_page > 0:
+            self._msk_page -= 1
+            self._schedule_msk_table_render()
+
+    def _on_msk_next_page(self, sender=None, app_data=None, user_data=None) -> None:
+        page_count = max(1, (len(self.msk_items) + self._msk_page_size - 1) // self._msk_page_size)
+        if self._msk_page + 1 < page_count:
+            self._msk_page += 1
+            self._schedule_msk_table_render()
+
     def _on_msk_row_clicked(self, sender=None, app_data=None, user_data=None) -> None:
         if user_data is None:
             return
         self._select_msk_index(int(user_data))
-        # Нельзя delete/rebuild таблицу внутри callback по её же строке — только на след. кадр
-        self._schedule_msk_table_render()
+        self._update_selection_highlight()
 
     def _on_msk_row_right_click(self, sender=None, app_data=None) -> None:
         item_id = app_data[1] if isinstance(app_data, (list, tuple)) and len(app_data) > 1 else app_data
         idx = dpg.get_item_user_data(item_id) if item_id else None
         if idx is not None:
             self._select_msk_index(int(idx))
-            self._schedule_msk_table_render()
+            self._update_selection_highlight()
         if dpg.does_item_exist("sp_msk_context_popup"):
             try:
                 dpg.configure_item("sp_msk_context_popup", show=True)
@@ -865,6 +962,7 @@ class SpektrModuleController:
         idx = dpg.get_item_user_data(item_id) if item_id else None
         if idx is not None:
             self._select_msk_index(int(idx))
+            self._update_selection_highlight()
         self._on_open_selected_msk()
 
     def _on_search_msk(self, sender=None, app_data=None) -> None:
@@ -896,7 +994,7 @@ class SpektrModuleController:
     def _select_search_match(self) -> None:
         idx = self.search_matches[self.search_idx]
         self._select_msk_index(idx)
-        self._render_msk_table()
+        self._update_selection_highlight()
         dpg.configure_item("sp_btn_search_prev", enabled=self.search_idx > 0)
         dpg.configure_item("sp_btn_search_next", enabled=self.search_idx + 1 < len(self.search_matches))
 
@@ -938,23 +1036,48 @@ class SpektrModuleController:
             self.append_log("Бронь сброшена. Выберите тип фильтра (1-15) для создания комплекта", "INFO")
             return
 
-        # Создание комплекта лёгкое (1 SQL) — делаем прямо в UI-потоке,
-        # чтобы не зависеть от frame-callback/очереди.
+        # Создание комплекта может упираться в медленный SQL — выполняем в worker,
+        # чтобы не блокировать UI-поток на 5-10 секунд.
         try:
             ftype = int(sel)
-            self.komplekt = SpektrKomplekt(filter_type=ftype, repo=self.repo)
-            if dpg.does_item_exist("sp_komplekt_type_lbl"):
-                dpg.set_value("sp_komplekt_type_lbl", str(ftype))
-            if dpg.does_item_exist("sp_edt_id"):
-                dpg.set_value("sp_edt_id", "")
-            if dpg.does_item_exist("sp_edt_serial"):
-                dpg.set_value("sp_edt_serial", "")
-            self.append_log(f"Создан новый комплект (Тип {ftype}), блокировка сброшена", "OK")
-            self._refresh_komplekt_views()
-            self.refresh_msk_list(filter_type=str(ftype), test_rq=False)
-        except Exception as exc:
-            self.append_log(f"Ошибка создания комплекта: {exc}", "ERR")
-            traceback.print_exc()
+        except ValueError:
+            return
+        if self._komplekt_creating:
+            self.append_log("Создание комплекта уже выполняется, подождите...", "WARN")
+            return
+        self._komplekt_creating = True
+        self.komplekt = None
+        if dpg.does_item_exist("sp_komplekt_type_lbl"):
+            dpg.set_value("sp_komplekt_type_lbl", str(ftype))
+        if dpg.does_item_exist("sp_edt_id"):
+            dpg.set_value("sp_edt_id", "")
+        if dpg.does_item_exist("sp_edt_serial"):
+            dpg.set_value("sp_edt_serial", "")
+        self._refresh_komplekt_views()
+        self.append_log(f"Создание комплекта (Тип {ftype})...", "INFO")
+
+        def _worker() -> None:
+            err = None
+            komplekt = None
+            try:
+                komplekt = SpektrKomplekt(filter_type=ftype, repo=self.repo)
+            except Exception as exc:
+                err = exc
+                traceback.print_exc()
+
+            def _finish() -> None:
+                self._komplekt_creating = False
+                if err is not None:
+                    self.append_log(f"Ошибка создания комплекта: {err}", "ERR")
+                    return
+                self.komplekt = komplekt
+                self.append_log(f"Создан новый комплект (Тип {ftype}), блокировка сброшена", "OK")
+                self._refresh_komplekt_views()
+                self.refresh_msk_list(filter_type=str(ftype), test_rq=False)
+
+            self._run_on_ui(_finish)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _set_matching_busy(self, busy: bool) -> None:
         self._is_matching = bool(busy)
@@ -967,19 +1090,47 @@ class SpektrModuleController:
                 except Exception:
                     pass
 
+    def process_queue(self) -> None:
+        """Точка интеграции с главным циклом main.py: слив UI-очереди каждый кадр."""
+        self._drain_ui_queue()
+
+    def _register_with_main_loop(self) -> None:
+        """Регистрирует контроллер в главном цикле main.py (process_queue каждый кадр)."""
+        if self._main_loop_registered:
+            return
+        register = None
+        try:
+            import builtins
+            register = getattr(builtins, "register_controller", None)
+        except Exception:
+            register = None
+        if register is None:
+            main_mod = sys.modules.get("main") or sys.modules.get("__main__")
+            register = getattr(main_mod, "register_controller", None) if main_mod else None
+        if callable(register):
+            try:
+                register(self)
+                self._main_loop_registered = True
+            except Exception:
+                pass
+
     def _ensure_ui_pump(self) -> None:
-        """Планирует слив UI-очереди на ближайших кадрах (всегда переустанавливает callback)."""
+        """Резервный слив очереди через frame callback. Вызывается ТОЛЬКО из UI-потока:
+        вызовы dpg.* из worker-потоков не потокобезопасны и приводили к отложенным
+        многократным срабатываниям."""
+        if getattr(self, "_main_thread_id", None) is not None:
+            if threading.get_ident() != self._main_thread_id:
+                return
+        if self._main_loop_registered:
+            return
+
         def _pump() -> None:
             self._drain_ui_queue()
             try:
                 pending = not self._ui_queue.empty()
             except Exception:
                 pending = False
-            if pending or getattr(self, "_ui_pump_keep", 0) > 0:
-                if not pending:
-                    self._ui_pump_keep = max(0, getattr(self, "_ui_pump_keep", 0) - 1)
-                else:
-                    self._ui_pump_keep = 2
+            if pending:
                 try:
                     dpg.set_frame_callback(dpg.get_frame_count() + 1, _pump)
                     self._ui_pump_hooked = True
@@ -988,7 +1139,6 @@ class SpektrModuleController:
                     self._ui_pump_hooked = False
             self._ui_pump_hooked = False
 
-        self._ui_pump_keep = 2
         try:
             dpg.set_frame_callback(dpg.get_frame_count() + 1, _pump)
             self._ui_pump_hooked = True
@@ -1007,7 +1157,8 @@ class SpektrModuleController:
                 traceback.print_exc()
 
     def _run_on_ui(self, fn) -> None:
-        """Выполнить fn на UI-потоке. Из worker — через очередь + frame callback."""
+        """Выполнить fn на UI-потоке. Из worker — только постановка в очередь,
+        без каких-либо прямых вызовов dpg.* (они не потокобезопасны)."""
         main_id = getattr(self, "_main_thread_id", None)
         if main_id is not None and threading.get_ident() == main_id:
             try:
@@ -1020,7 +1171,6 @@ class SpektrModuleController:
                 pass
             return
         self._ui_queue.put(fn)
-        self._ensure_ui_pump()
 
 
     @staticmethod
@@ -1053,6 +1203,9 @@ class SpektrModuleController:
         print("[Spektr_Komplekt] _on_work_full click")
         if self._is_matching:
             self.append_log("Подбор уже выполняется, подождите...", "WARN")
+            return
+        if self._komplekt_creating:
+            self.append_log("Идет создание комплекта, подождите...", "WARN")
             return
 
         # Если комплект ещё не создан — пробуем создать по выбранному типу
@@ -1173,6 +1326,9 @@ class SpektrModuleController:
         print("[Spektr_Komplekt] _on_work_empty click")
         if self._is_matching:
             self.append_log("Подбор уже выполняется, подождите...", "WARN")
+            return
+        if self._komplekt_creating:
+            self.append_log("Идет создание комплекта, подождите...", "WARN")
             return
         if self.komplekt is None:
             self.append_log("Сначала создайте или загрузите комплект", "WARN")
@@ -1430,8 +1586,13 @@ class SpektrModuleController:
             dpg.delete_item(container, children_only=True)
 
             if self.komplekt is None:
+                placeholder = (
+                    "Создание комплекта..."
+                    if self._komplekt_creating
+                    else "Создайте новый комплект или загрузите сохранённый для работы с позициями."
+                )
                 dpg.add_text(
-                    "Создайте новый комплект или загрузите сохранённый для работы с позициями.",
+                    placeholder,
                     parent=container,
                     color=COLOR_TEXT_MUTED,
                 )
@@ -1654,8 +1815,8 @@ class SpektrModuleController:
     def open_view_data_window(self, msk: str) -> None:
         self.view_msk = msk
         self.view_dirty = False
-        is_exist = not self.view_show_all
-        self.view_rows = self.repo.load_number_data(msk, n=None, is_exist=is_exist)
+        self.view_rows = []
+        self.view_loading = True
 
         pos, size = _dialog_rect(0.72, 0.75, min_w=720, min_h=460, max_w=1400, max_h=920)
         if not dpg.does_item_exist(WINDOW_VIEW_DATA_TAG):
@@ -1698,6 +1859,34 @@ class SpektrModuleController:
 
         _register_window(WINDOW_VIEW_DATA_TAG, "Данные МСК (Спектр)", lambda: self.open_view_data_window(self.view_msk))
         self._render_view_data_table()
+        self._load_view_data_async()
+
+    def _load_view_data_async(self) -> None:
+        """Загружает данные ПСИ в worker-потоке: SQL по psidata может занимать секунды."""
+        msk = self.view_msk
+        is_exist = not self.view_show_all
+
+        def _worker() -> None:
+            err = None
+            rows: list[dict[str, Any]] = []
+            try:
+                rows = self.repo.load_number_data(msk, n=None, is_exist=is_exist)
+            except Exception as exc:
+                err = exc
+                traceback.print_exc()
+
+            def _apply() -> None:
+                if self.view_msk != msk:
+                    return
+                self.view_loading = False
+                if err is not None:
+                    self.append_log(f"Ошибка загрузки данных МСК {msk}: {err}", "ERR")
+                self.view_rows = rows
+                self._render_view_data_table()
+
+            self._run_on_ui(_apply)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _render_view_data_table(self) -> None:
         host = "sp_vd_table_host"
@@ -1707,7 +1896,14 @@ class SpektrModuleController:
         if dpg.does_item_exist("sp_vd_save_btn"):
             dpg.configure_item("sp_vd_save_btn", enabled=self.view_dirty)
         if dpg.does_item_exist("sp_vd_status_lbl"):
-            dpg.set_value("sp_vd_status_lbl", f"МСК: {_clean_text(self.view_msk)} | Строк: {len(self.view_rows)}")
+            status = f"МСК: {_clean_text(self.view_msk)} | Строк: {len(self.view_rows)}"
+            if self.view_loading and not self.view_rows:
+                status = f"МСК: {_clean_text(self.view_msk)} | Загрузка данных..."
+            dpg.set_value("sp_vd_status_lbl", status)
+
+        if self.view_loading and not self.view_rows:
+            dpg.add_text("Загрузка данных ПСИ...", parent=host, color=COLOR_TEXT_MUTED)
+            return
 
         with dpg.table(
             parent=host,
@@ -1798,8 +1994,10 @@ class SpektrModuleController:
 
     def _on_view_data_toggle_all(self, sender, app_data) -> None:
         self.view_show_all = bool(app_data)
-        self.view_rows = self.repo.load_number_data(self.view_msk, n=None, is_exist=not self.view_show_all)
+        self.view_rows = []
+        self.view_loading = True
         self._render_view_data_table()
+        self._load_view_data_async()
 
     def _on_view_data_export(self, sender=None, app_data=None, user_data=None) -> None:
         path = export_psi_table_csv(self.view_msk, self.view_rows)
@@ -1811,10 +2009,8 @@ class SpektrModuleController:
 
     def open_freq_window(self, sender=None, app_data=None, user_data=None) -> None:
         ftype = str(dpg.get_value("sp_type_cmb") or "Все") if dpg.does_item_exist("sp_type_cmb") else "Все"
-        freq_rows = self.repo.get_freq_list(ftype)
-        labels = [f"{r['Position']} : {r['Freq']} кГц" for r in freq_rows]
 
-        pos, size = _dialog_rect(0.28, 0.65, min_w=320, min_h=400, max_w=460, max_h=760)
+        pos, size = _dialog_rect(0.32, 0.65, min_w=360, min_h=400, max_w=500, max_h=760)
         if not dpg.does_item_exist(WINDOW_FREQ_TAG):
             with dpg.window(
                 label="Список частот",
@@ -1825,7 +2021,7 @@ class SpektrModuleController:
             ):
                 dpg.add_text(f"Тип фильтра: {ftype}", tag="sp_freq_type_lbl")
                 dpg.add_listbox(
-                    items=labels,
+                    items=["Загрузка..."],
                     tag="sp_freq_listbox",
                     width=-1,
                     num_items=max(12, (size[1] - 80) // 22),
@@ -1833,19 +2029,93 @@ class SpektrModuleController:
                 )
         else:
             dpg.set_value("sp_freq_type_lbl", f"Тип фильтра: {ftype}")
-            dpg.configure_item("sp_freq_listbox", items=labels)
+            dpg.configure_item("sp_freq_listbox", items=["Загрузка..."])
             dpg.configure_item(WINDOW_FREQ_TAG, width=size[0], height=size[1], pos=list(pos), show=True)
             dpg.focus_item(WINDOW_FREQ_TAG)
 
+        if not dpg.does_item_exist("sp_freq_win_handlers"):
+            with dpg.item_handler_registry(tag="sp_freq_win_handlers"):
+                dpg.add_item_resize_handler(callback=self._on_freq_window_resized)
+        try:
+            dpg.bind_item_handler_registry(WINDOW_FREQ_TAG, "sp_freq_win_handlers")
+        except Exception:
+            pass
+
         _register_window(WINDOW_FREQ_TAG, "Список частот (Спектр)", self.open_freq_window)
+        self._schedule_freq_listbox_fit()
+        self._load_freq_list_async(ftype)
+
+    def _schedule_freq_listbox_fit(self) -> None:
+        """Подгонка listbox по фактической геометрии — через 2 кадра, когда окно
+        уже отрисовано и DPG возвращает реальные размеры."""
+        try:
+            dpg.set_frame_callback(dpg.get_frame_count() + 2, self._fit_freq_listbox)
+        except Exception:
+            self._run_on_ui(self._fit_freq_listbox)
+
+    def _fit_freq_listbox(self) -> None:
+        """Заполняет listbox частот по всей высоте окна: число видимых строк
+        вычисляется из фактической высоты строки, а не из примерной оценки."""
+        if not (dpg.does_item_exist(WINDOW_FREQ_TAG) and dpg.does_item_exist("sp_freq_listbox")):
+            return
+        try:
+            cur_items = max(1, int(dpg.get_configuration("sp_freq_listbox").get("num_items") or 12))
+            lb_height = dpg.get_item_height("sp_freq_listbox")
+            if lb_height <= 0:
+                return
+            item_h = lb_height / cur_items
+            win_h = dpg.get_item_height(WINDOW_FREQ_TAG)
+            win_y = dpg.get_item_pos(WINDOW_FREQ_TAG)[1]
+            top_gap = dpg.get_item_rect_min("sp_freq_listbox")[1] - win_y
+            new_items = max(1, int((win_h - top_gap - 10) // item_h))
+            if new_items != cur_items:
+                dpg.configure_item("sp_freq_listbox", num_items=new_items)
+        except Exception:
+            pass
+
+    def _on_freq_window_resized(self, *args, **kwargs) -> None:
+        self._fit_freq_listbox()
+
+    def _load_freq_list_async(self, ftype: str) -> None:
+        def _worker() -> None:
+            err = None
+            labels: list[str] = []
+            label_map: dict[str, str] = {}
+            try:
+                freq_rows = self.repo.get_freq_list(ftype)
+                counts = self.repo.get_freq_available_counts()
+                for r in freq_rows:
+                    freq_val = str(r.get("Freq") or "")
+                    try:
+                        cnt = counts.get(_fmt_nominal_value(freq_val), 0)
+                    except (TypeError, ValueError):
+                        cnt = 0
+                    label = f"{r['Position']} : {freq_val} кГц ({cnt})"
+                    labels.append(label)
+                    label_map[label] = freq_val
+            except Exception as exc:
+                err = exc
+                traceback.print_exc()
+
+            def _apply() -> None:
+                if err is not None:
+                    self.append_log(f"Ошибка загрузки списка частот: {err}", "ERR")
+                if not dpg.does_item_exist("sp_freq_listbox"):
+                    return
+                self._freq_label_map = label_map
+                dpg.configure_item("sp_freq_listbox", items=labels or ["Нет частот"])
+
+            self._run_on_ui(_apply)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _on_freq_selected(self, sender, app_data) -> None:
-        text_val = str(app_data or "")
-        if ":" not in text_val:
+        label = str(app_data or "")
+        freq_val = self._freq_label_map.get(label)
+        if freq_val is None:
             return
-        freq_part = text_val.split(":", 1)[1].replace("кГц", "").strip()
         ftype = str(dpg.get_value("sp_type_cmb") or "Все")
-        self.refresh_msk_list(filter_type=ftype, freq=freq_part, test_rq=False)
+        self.refresh_msk_list(filter_type=ftype, freq=freq_val, test_rq=False)
 
     # ------------------------------------------------------------------
     # Окно добавления МСК (addMskFrame)
