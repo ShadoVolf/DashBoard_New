@@ -238,6 +238,115 @@ def _auto_load_spec(spec_name, last_n=0, period_days=30):
     return result
 
 
+def _auto_load_msk(msk_name, slot=None):
+    """Загрузить ОДНУ МСК по имени через load_data (без спецификации).
+
+    Сценарий: пользователь спрашивает «статистика Tmin для 26-6538»,
+    а эта МСК ещё не добавлена в набор (msk_list пуст). Раньше get_stat
+    умел автозагрузку только спецификаций (_find_spec), имя МСК он искал
+    лишь среди уже загруженных — и отвечал «МСК не найдена», хотя МСК
+    есть в системе (архив находит по этому имени два измерения).
+
+    Проверяем существование МСК двумя запросами:
+      * marker (Begin/End) — регистрационная запись МСК;
+      * psidata/final_plating — данные замеров по точному имени MSK
+        или по маске вида '26-6530****' (подстрока имени).
+
+    Возвращает:
+      {found, loaded, status: 'loaded'|'already'|'not_found'|'error',
+       reason, msk}
+    """
+    res = {"found": False, "loaded": False, "msk": msk_name,
+           "status": None, "reason": None}
+
+    if not msk_name:
+        res["status"] = "error"
+        res["reason"] = "пустое имя МСК"
+        return res
+
+    engine = None
+    try:
+        from sqlalchemy import create_engine as _ce
+        from Options import get_connection_string as _gcs
+        engine = _ce(str(_gcs()))
+    except Exception as e:
+        res["status"] = "error"
+        res["reason"] = f"нет подключения к БД: {e}"
+        return res
+
+    # ---- 1. существует ли МСК в принципе ----
+    exists = False
+    try:
+        df_marker = pd.read_sql_query(
+            "Select `MSK` from `marker` where `MSK` = %s",
+            engine, params=(msk_name,))
+        exists = not df_marker.empty
+    except Exception as e:
+        print(f'[_auto_load_msk] marker: {e}')
+
+    # ---- 2. есть ли данные замеров по этой МСК ----
+    has_data = False
+    for table in ('psidata', 'final_plating'):
+        try:
+            df_t = pd.read_sql_query(
+                f"Select `MSK` from `{table}` where `MSK` = %s "
+                f"LIMIT 1", engine, params=(msk_name,))
+            if not df_t.empty:
+                has_data = True
+                break
+        except Exception as e:
+            print(f'[_auto_load_msk] {table}: {e}')
+
+    # маски вида '26-6530****' — точное имя не совпадает; ищем
+    # подстрокой (как в load_psi_data / get_pdf)
+    if not has_data:
+        try:
+            df_psi = pd.read_sql_query(
+                "Select distinct `MSK` from `psidata`", engine)
+            if not df_psi.empty:
+                mask = df_psi['MSK'].astype(str).str.contains(
+                    msk_name, na=False, case=False, regex=False)
+                has_data = not df_psi[mask].empty
+        except Exception as e:
+            print(f'[_auto_load_msk] psidata scan: {e}')
+
+    if not exists and not has_data:
+        res["status"] = "not_found"
+        return res
+
+    # ---- 3. уже загружена? ----
+    try:
+        if msk_name in Statistik.Data.Data.get_msk_list():
+            res["found"] = True
+            res["loaded"] = True
+            res["status"] = "already"
+            return res
+    except Exception:
+        pass
+
+    # ---- 4. загрузка через load_data (как _auto_load_spec) ----
+    try:
+        active_slot_list = Statistik.Data.Data.get_active_data()
+        current_slot_list = active_slot_list.copy()
+        current_slot_list['Mes_ID'] = 0
+        current_slot_list['Use'] = True
+        if slot is not None:
+            # грузим только слот, по которому спросили статистику
+            current_slot_list['Use'] = (
+                current_slot_list['Name'] == slot)
+        load_data(msk_name, current_slot_list)
+        res["found"] = True
+        res["loaded"] = True
+        res["status"] = "loaded"
+        _log(f'[_auto_load_msk] {msk_name}: загружена '
+             f'(слот {slot if slot is not None else "все"})')
+    except Exception as e:
+        res["found"] = True
+        res["status"] = "error"
+        res["reason"] = str(e)
+    return res
+
+
 # ===========================================================================
 # Обновление UI после NL-запроса (главный поток)
 # ===========================================================================
@@ -989,14 +1098,32 @@ def _make_tool_executor(field, clear, msk_names=None, context=None):
                         if matches:
                             msk = matches[0]
                         else:
-                            candidates = _find_specs(msk, limit=10)
-                            return {
-                                "error": f"МСК/спецификация {msk!r} "
-                                         f"не найдена",
-                                "candidates": candidates,
-                                "available_msks": sorted(msk_set)[:15],
-                                "hint": "list_msks или list_specs.",
-                            }
+                            # NEW: автозагрузка ОДНОЙ МСК по имени
+                            # (26-6538): раньше get_stat умел только
+                            # спецификации и отвечал «не найдена»,
+                            # хотя МСК есть в БД (архив её находит).
+                            msk_res = _auto_load_msk(msk, slot=slot)
+                            if msk_res.get("status") in ("loaded",
+                                                         "already"):
+                                msk_set.add(msk)
+                                if context is not None:
+                                    context.setdefault(
+                                        'loaded_specs', []).append({
+                                        'msk': msk,
+                                        'source': 'auto_load_msk',
+                                    })
+                                _log("[LLM..] auto-loaded msk "
+                                     f"{msk!r}")
+                            else:
+                                candidates = _find_specs(msk, limit=10)
+                                return {
+                                    "error": f"МСК/спецификация "
+                                             f"{msk!r} не найдена",
+                                    "candidates": candidates,
+                                    "available_msks":
+                                        sorted(msk_set)[:15],
+                                    "hint": "list_msks или list_specs.",
+                                }
 
                 _, _, stat = get_pdf(slot, f, clear, msk)
 
@@ -1778,14 +1905,32 @@ def _make_tool_executor_7(field, clear, msk_names=None, context=None):
                         if matches:
                             msk = matches[0]
                         else:
-                            candidates = _find_specs(msk, limit=10)
-                            return {
-                                "error": f"МСК/спецификация {msk!r} "
-                                         f"не найдена",
-                                "candidates": candidates,
-                                "available_msks": sorted(msk_set)[:15],
-                                "hint": "list_msks или list_specs.",
-                            }
+                            # NEW: автозагрузка ОДНОЙ МСК по имени
+                            # (26-6538): раньше get_stat умел только
+                            # спецификации и отвечал «не найдена»,
+                            # хотя МСК есть в БД (архив её находит).
+                            msk_res = _auto_load_msk(msk, slot=slot)
+                            if msk_res.get("status") in ("loaded",
+                                                         "already"):
+                                msk_set.add(msk)
+                                if context is not None:
+                                    context.setdefault(
+                                        'loaded_specs', []).append({
+                                        'msk': msk,
+                                        'source': 'auto_load_msk',
+                                    })
+                                _log("[LLM..] auto-loaded msk "
+                                     f"{msk!r}")
+                            else:
+                                candidates = _find_specs(msk, limit=10)
+                                return {
+                                    "error": f"МСК/спецификация "
+                                             f"{msk!r} не найдена",
+                                    "candidates": candidates,
+                                    "available_msks":
+                                        sorted(msk_set)[:15],
+                                    "hint": "list_msks или list_specs.",
+                                }
 
                 _, _, stat = get_pdf(slot, f, clear, msk)
 
@@ -2399,14 +2544,32 @@ def _make_tool_executor_7(field, clear, msk_names=None, context=None):
                         if matches:
                             msk = matches[0]
                         else:
-                            candidates = _find_specs(msk, limit=10)
-                            return {
-                                "error": f"МСК/спецификация {msk!r} "
-                                         f"не найдена",
-                                "candidates": candidates,
-                                "available_msks": sorted(msk_set)[:15],
-                                "hint": "list_msks или list_specs.",
-                            }
+                            # NEW: автозагрузка ОДНОЙ МСК по имени
+                            # (26-6538): раньше get_stat умел только
+                            # спецификации и отвечал «не найдена»,
+                            # хотя МСК есть в БД (архив её находит).
+                            msk_res = _auto_load_msk(msk, slot=slot)
+                            if msk_res.get("status") in ("loaded",
+                                                         "already"):
+                                msk_set.add(msk)
+                                if context is not None:
+                                    context.setdefault(
+                                        'loaded_specs', []).append({
+                                        'msk': msk,
+                                        'source': 'auto_load_msk',
+                                    })
+                                _log("[LLM..] auto-loaded msk "
+                                     f"{msk!r}")
+                            else:
+                                candidates = _find_specs(msk, limit=10)
+                                return {
+                                    "error": f"МСК/спецификация "
+                                             f"{msk!r} не найдена",
+                                    "candidates": candidates,
+                                    "available_msks":
+                                        sorted(msk_set)[:15],
+                                    "hint": "list_msks или list_specs.",
+                                }
 
                 _, _, stat = get_pdf(slot, f, clear, msk)
 
@@ -2937,14 +3100,32 @@ def _make_tool_executor_4(field, clear, msk_names=None, context=None):
                         if matches:
                             msk = matches[0]
                         else:
-                            candidates = _find_specs(msk, limit=10)
-                            return {
-                                "error": f"МСК/спецификация {msk!r} "
-                                         f"не найдена",
-                                "candidates": candidates,
-                                "available_msks": sorted(msk_set)[:15],
-                                "hint": "list_msks или list_specs.",
-                            }
+                            # NEW: автозагрузка ОДНОЙ МСК по имени
+                            # (26-6538): раньше get_stat умел только
+                            # спецификации и отвечал «не найдена»,
+                            # хотя МСК есть в БД (архив её находит).
+                            msk_res = _auto_load_msk(msk, slot=slot)
+                            if msk_res.get("status") in ("loaded",
+                                                         "already"):
+                                msk_set.add(msk)
+                                if context is not None:
+                                    context.setdefault(
+                                        'loaded_specs', []).append({
+                                        'msk': msk,
+                                        'source': 'auto_load_msk',
+                                    })
+                                _log("[LLM..] auto-loaded msk "
+                                     f"{msk!r}")
+                            else:
+                                candidates = _find_specs(msk, limit=10)
+                                return {
+                                    "error": f"МСК/спецификация "
+                                             f"{msk!r} не найдена",
+                                    "candidates": candidates,
+                                    "available_msks":
+                                        sorted(msk_set)[:15],
+                                    "hint": "list_msks или list_specs.",
+                                }
 
                 _, _, stat = get_pdf(slot, f, clear, msk)
 
@@ -3435,14 +3616,32 @@ def _make_tool_executor_1(field, clear, msk_names=None, context=None):
                         if matches:
                             msk = matches[0]
                         else:
-                            candidates = _find_specs(msk, limit=10)
-                            return {
-                                "error": f"МСК/спецификация {msk!r} "
-                                         f"не найдена",
-                                "candidates": candidates,
-                                "available_msks": sorted(msk_set)[:15],
-                                "hint": "list_msks или list_specs.",
-                            }
+                            # NEW: автозагрузка ОДНОЙ МСК по имени
+                            # (26-6538): раньше get_stat умел только
+                            # спецификации и отвечал «не найдена»,
+                            # хотя МСК есть в БД (архив её находит).
+                            msk_res = _auto_load_msk(msk, slot=slot)
+                            if msk_res.get("status") in ("loaded",
+                                                         "already"):
+                                msk_set.add(msk)
+                                if context is not None:
+                                    context.setdefault(
+                                        'loaded_specs', []).append({
+                                        'msk': msk,
+                                        'source': 'auto_load_msk',
+                                    })
+                                _log("[LLM..] auto-loaded msk "
+                                     f"{msk!r}")
+                            else:
+                                candidates = _find_specs(msk, limit=10)
+                                return {
+                                    "error": f"МСК/спецификация "
+                                             f"{msk!r} не найдена",
+                                    "candidates": candidates,
+                                    "available_msks":
+                                        sorted(msk_set)[:15],
+                                    "hint": "list_msks или list_specs.",
+                                }
 
                 _, _, stat = get_pdf(slot, f, clear, msk)
 

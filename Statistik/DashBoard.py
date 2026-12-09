@@ -49,7 +49,17 @@ from .dashboard_msk import (
     load_msk_dat, del_msk_from_list, test_msk_measure_types,
     select_last_n_msks, clear_msk_selection,          # <-- НОВЫЕ
 )
-def create_main_windows(dpg_):
+def create_main_windows(dpg_=None):
+    """Собрать все окна модуля статистики.
+
+    dpg_ необязателен: при None берётся глобальный dearpygui — так
+    запуск через Assistant.launcher.launch_module('stats') без
+    аргументов не падает с TypeError (раньше требовал dpg_ позиционно).
+    Main_Menu.py продолжает передавать dpg явно.
+    """
+    if dpg_ is None:
+        import dearpygui.dearpygui as _dpg_mod
+        dpg_ = _dpg_mod
     create_nom_window(dpg_)
     create_msk_window(dpg_)
     create_filtrnom_window(None, None, dpg_)
