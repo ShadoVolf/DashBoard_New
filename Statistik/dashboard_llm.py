@@ -493,6 +493,9 @@ def _make_tool_executor(field, clear, msk_names=None, context=None):
         'f': 'Fr', 'fr': 'Fr', 'fs': 'Fs', 'fl': 'FL', 'r': 'R',
         'c0': 'C0', 'c1': 'C1', 'cq': 'C1',
         'l': 'L1', 'l1': 'L1', 'q': 'Q',
+        # Tmax/Tmin — температуры экстремумов ТЧХ (только psidata/ПСИ)
+        'tmax': 'Tmax', 't_min': 'Tmin', 'tmin': 'Tmin',
+        't_max': 'Tmax', 'extr_1': 'Tmax', 'extr_2': 'Tmin',
     }
 
     def _as_field(v, default):
@@ -1006,7 +1009,8 @@ def _make_tool_executor(field, clear, msk_names=None, context=None):
                     if df_slot is not None and not df_slot.empty:
                         available = []
                         for col in ('Fr', 'Fs', 'FL', 'R',
-                                    'C0', 'C1', 'L1', 'Q'):
+                                    'C0', 'C1', 'L1', 'Q',
+                                    'Tmax', 'Tmin'):
                             if col in df_slot.columns:
                                 nn = pd.to_numeric(
                                     df_slot[col], errors='coerce'
@@ -1296,6 +1300,9 @@ def _make_tool_executor_7(field, clear, msk_names=None, context=None):
         'f': 'Fr', 'fr': 'Fr', 'fs': 'Fs', 'fl': 'FL', 'r': 'R',
         'c0': 'C0', 'c1': 'C1', 'cq': 'C1',
         'l': 'L1', 'l1': 'L1', 'q': 'Q',
+        # Tmax/Tmin — температуры экстремумов ТЧХ (только psidata/ПСИ)
+        'tmax': 'Tmax', 't_min': 'Tmin', 'tmin': 'Tmin',
+        't_max': 'Tmax', 'extr_1': 'Tmax', 'extr_2': 'Tmin',
     }
 
     def _as_field(v, default):
@@ -1790,7 +1797,8 @@ def _make_tool_executor_7(field, clear, msk_names=None, context=None):
                     if df_slot is not None and not df_slot.empty:
                         available = []
                         for col in ('Fr', 'Fs', 'FL', 'R',
-                                    'C0', 'C1', 'L1', 'Q'):
+                                    'C0', 'C1', 'L1', 'Q',
+                                    'Tmax', 'Tmin'):
                             if col in df_slot.columns:
                                 nn = pd.to_numeric(
                                     df_slot[col], errors='coerce'
@@ -2066,6 +2074,9 @@ def _make_tool_executor_7(field, clear, msk_names=None, context=None):
         'f': 'Fr', 'fr': 'Fr', 'fs': 'Fs', 'fl': 'FL', 'r': 'R',
         'c0': 'C0', 'c1': 'C1', 'cq': 'C1',
         'l': 'L1', 'l1': 'L1', 'q': 'Q',
+        # Tmax/Tmin — температуры экстремумов ТЧХ (только psidata/ПСИ)
+        'tmax': 'Tmax', 't_min': 'Tmin', 'tmin': 'Tmin',
+        't_max': 'Tmax', 'extr_1': 'Tmax', 'extr_2': 'Tmin',
     }
 
     def _as_field(v, default):
@@ -2408,7 +2419,8 @@ def _make_tool_executor_7(field, clear, msk_names=None, context=None):
                     if df_slot is not None and not df_slot.empty:
                         available = []
                         for col in ('Fr', 'Fs', 'FL', 'R',
-                                    'C0', 'C1', 'L1', 'Q'):
+                                    'C0', 'C1', 'L1', 'Q',
+                                    'Tmax', 'Tmin'):
                             if col in df_slot.columns:
                                 nn = pd.to_numeric(
                                     df_slot[col], errors='coerce'
@@ -2660,6 +2672,9 @@ def _make_tool_executor_4(field, clear, msk_names=None, context=None):
         'f': 'Fr', 'fr': 'Fr', 'fs': 'Fs', 'fl': 'FL', 'r': 'R',
         'c0': 'C0', 'c1': 'C1', 'cq': 'C1',
         'l': 'L1', 'l1': 'L1', 'q': 'Q',
+        # Tmax/Tmin — температуры экстремумов ТЧХ (только psidata/ПСИ)
+        'tmax': 'Tmax', 't_min': 'Tmin', 'tmin': 'Tmin',
+        't_max': 'Tmax', 'extr_1': 'Tmax', 'extr_2': 'Tmin',
     }
 
     def _as_field(v, default):
@@ -2942,7 +2957,8 @@ def _make_tool_executor_4(field, clear, msk_names=None, context=None):
                     if df_slot is not None and not df_slot.empty:
                         available = []
                         for col in ('Fr', 'Fs', 'FL', 'R',
-                                    'C0', 'C1', 'L1', 'Q'):
+                                    'C0', 'C1', 'L1', 'Q',
+                                    'Tmax', 'Tmin'):
                             if col in df_slot.columns:
                                 nn = pd.to_numeric(
                                     df_slot[col], errors='coerce'
@@ -3167,6 +3183,9 @@ def _make_tool_executor_1(field, clear, msk_names=None, context=None):
         'f': 'Fr', 'fr': 'Fr', 'fs': 'Fs', 'fl': 'FL', 'r': 'R',
         'c0': 'C0', 'c1': 'C1', 'cq': 'C1',
         'l': 'L1', 'l1': 'L1', 'q': 'Q',
+        # Tmax/Tmin — температуры экстремумов ТЧХ (только psidata/ПСИ)
+        'tmax': 'Tmax', 't_min': 'Tmin', 'tmin': 'Tmin',
+        't_max': 'Tmax', 'extr_1': 'Tmax', 'extr_2': 'Tmin',
     }
 
     def _as_field(v, default):

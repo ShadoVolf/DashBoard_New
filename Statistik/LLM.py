@@ -559,7 +559,8 @@ TOOLS = [
                         "НЕ массив. Пример: \"FL\", а не [\"FL\"]."
                     ),
                     "enum": ["Fr", "Fs", "FL", "R",
-                             "C0", "C1", "L1", "Q"],
+                             "C0", "C1", "L1", "Q",
+                             "Tmax", "Tmin"],
                 },
                 "slot_name": {
                     "type": "integer",
@@ -628,7 +629,8 @@ TOOLS = [
                         "НЕ массив. Пример: \"FL\", а не [\"FL\"]."
                     ),
                     "enum": ["Fr", "Fs", "FL", "R",
-                             "C0", "C1", "L1", "Q"],
+                             "C0", "C1", "L1", "Q",
+                             "Tmax", "Tmin"],
                 },
                 "slot_name": {
                     "type": "integer",
@@ -707,7 +709,10 @@ def _tool_system_prompt(msk_list=None, field=None) -> str:
         "Инструменты:\n" + _tools_description() + "\n\n"
          "КРИТИЧНЫЕ ПРАВИЛА:\n"
         "1. slot_name - целое число (1, 2, 3). Если не указан - 1.\n"
-        "2. field - один из: Fr, Fs, FL, R, C0, C1, L1, Q.\n"
+        "2. field - один из: Fr, Fs, FL, R, C0, C1, L1, Q, Tmax, "
+        "Tmin. Tmax/Tmin (температуры экстремумов ТЧХ, C) есть "
+        "ТОЛЬКО в замере ПСИ (psidata) — запрашивай их только для "
+        "PSI-слота (Measure_Type=6) или с measure_type='ПСИ'.\n"
         "3. args - всегда dict {ключ: значение}, НЕ массив.\n"
         "4. Параметры даты:\n"
         "   - period_days (default=30) - за сколько дней брать МСК\n"

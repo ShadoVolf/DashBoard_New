@@ -3,7 +3,7 @@ import numpy as np
 import dearpygui.dearpygui as dpg
 
 import Statistik.Data
-from Statistik.Operations import create_normal_dev, get_measure_parameters
+from Statistik.Operations import create_normal_dev, get_measure_parameters_for_slot
 from Statistik.Operations import get_resonator_types
 from Statistik.Operations import get_resonator_nominals_list
 
@@ -57,7 +57,16 @@ def create_filtrnom_window(sender, data, dpg_):
                 dpg_.add_selectable(label="Удалить", user_data=dpg_,
                                     tag='del_data_slot', callback=add_del_slot)
         dpg_.add_text("Выбор типа данных")
-        parameters_list = get_measure_parameters('1')
+        # Tmax/Tmin есть только в psidata (замер ПСИ): если среди
+        # активных слотов есть ПСИ (Value=6) — включаем их в список.
+        try:
+            _has_psi_slot = (6 in [int(v) for v in
+                                   Statistik.Data.Data.get_active_data()
+                                   ['Value'].tolist()])
+        except Exception:
+            _has_psi_slot = True
+        parameters_list = get_measure_parameters_for_slot(
+            '1', psi_slot=_has_psi_slot)
         dpg_.add_combo(parameters_list[0], tag='measure_select',
                        default_value=parameters_list[0][0],
                        callback=mes_select, user_data=dpg_)

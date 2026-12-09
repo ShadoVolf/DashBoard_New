@@ -362,6 +362,14 @@ class Data:
             data_current['Fs'] = data_current['Fr']
             data_current['FL'] = data_current['Fr']
 
+            # Tmax/Tmin: температуры экстремумов есть ТОЛЬКО в ПСИ.
+            # Приводим к числу (в psidata могут лежать строки/NULL),
+            # чтобы get_stat/get_pdf по ним считали статистику.
+            for _t_col in ('Tmax', 'Tmin'):
+                if _t_col in data_current.columns:
+                    data_current[_t_col] = pd.to_numeric(
+                        data_current[_t_col], errors='coerce')
+
             # PSI Fr уже в ppm; пересчитываем к spec nominal (если нужно)
             Data._normalize_psi_freq_units(data_current)
 

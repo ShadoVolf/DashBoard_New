@@ -8,10 +8,48 @@ from Statistik.Operations import (
     get_msk_plating_count,
     get_msk_psi_count,
     get_msk_psi_spc,
+    get_measure_parameters_for_slot,
 )
 
 from .dashboard_helpers import _get_single_selected_msk
 from .dashboard_results import update_result, update_msk_result, print_msk_plots
+
+
+def refresh_measure_select_items(dpg_):
+    """Обновить список параметров в комбо «Выбор типа данных».
+
+    Tmax/Tmin есть только в psidata (замер ПСИ): если среди активных
+    слотов есть ПСИ (Value=6) — добавляем их в список, иначе убираем.
+    Выбранное значение сохраняем, если оно осталось в списке.
+    """
+    if not dpg_.does_item_exist('measure_select'):
+        return
+    try:
+        active_slot_list = Statistik.Data.Data.get_active_data()
+        has_psi = (6 in [int(v) for v in active_slot_list['Value'].tolist()])
+    except Exception as e:
+        print(f'[refresh_measure_select] active_data: {e}')
+        return
+
+    try:
+        names, _units = get_measure_parameters_for_slot('1',
+                                                        psi_slot=has_psi)
+    except Exception as e:
+        print(f'[refresh_measure_select] get_measure_parameters: {e}')
+        return
+    if not names:
+        return
+
+    current = dpg_.get_value('measure_select')
+    try:
+        dpg_.configure_item('measure_select', items=names)
+    except Exception as e:
+        print(f'[refresh_measure_select] configure_item: {e}')
+        return
+    if current in names:
+        dpg_.set_value('measure_select', current)
+    else:
+        dpg_.set_value('measure_select', names[0])
 
 
 def set_slot_data(sender, data, dpg_):
@@ -24,6 +62,7 @@ def set_slot_data(sender, data, dpg_):
                 active_slot_list['Name'] == row['Name'], 'Value'] = int(
                 temp['ID'].to_string(index=False))
     Statistik.Data.Data.set_active_data(active_slot_list)
+    refresh_measure_select_items(dpg_)
     repaint_signal_window(None, None, dpg_)
     repaint_action_window(None, None, dpg_)
 
@@ -62,6 +101,7 @@ def add_del_slot(sender, data, dpg_):
         Statistik.Data.Data.set_active_data(df)
         if dpg_.does_item_exist('combo' + str(count) + "_Select"):
             dpg_.delete_item('combo' + str(count) + "_Select")
+    refresh_measure_select_items(dpg_)
     repaint_signal_window(None, None, dpg_)
     repaint_action_window(None, None, dpg_)
     update_slot_use_data(None, None, dpg_)
