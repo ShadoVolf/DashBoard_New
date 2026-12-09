@@ -73,7 +73,8 @@ def get_pdf(slot_name, field, clear_data=True, msk=None):
 
     Args:
         slot_name: номер слота ('1', '2', '3', ...) или int.
-        field:     параметр ('Fr', 'Fs', 'FL', 'R', 'C0', 'C1', 'L1', 'Q').
+        field:     параметр ('Fr', 'Fs', 'FL', 'R', 'C0', 'C1', 'L1', 'Q',
+                   'Tmax', 'Tmin' — последние два только для ПСИ/psidata).
         clear_data: если True — выбросы IQR 1.5x отсекаются до построения KDE.
         msk:       имя МСК; если задано — фильтруем данные по этой МСК.
 
@@ -511,6 +512,29 @@ def get_measure_parameters(type_s='1'):
     df = pd.read_sql_query(sql, engine)
     return df['Name'].tolist(), df['units'].tolist()
 
+
+# Параметры, доступные только в замере ПСИ (psidata). В final_plating
+# этих колонок нет, поэтому статистика по ним имеет смысл только для
+# слотов с Measure_Type=6.
+PSI_ONLY_PARAMETERS = ('Tmax', 'Tmin')
+
+
+def get_measure_parameters_for_slot(type_s='1', psi_slot=False):
+    """Список параметров для комбо «Выбор типа данных».
+
+    Для ПСИ-слота к базовому списку добавляются Tmax/Tmin:
+    температуры экстремумов ТЧХ лежат ТОЛЬКО в psidata (замер ПСИ).
+    """
+    names, units = get_measure_parameters(type_s)
+    if psi_slot:
+        names = list(names)
+        units = list(units)
+        for p in PSI_ONLY_PARAMETERS:
+            if p not in names:
+                names.append(p)
+                units.append('C')
+    return names, units
+
 def _dedup_psi_last_per_n(df):
     """PSI: оставить на каждый N одну строку - последнюю по Date.
 
@@ -605,6 +629,7 @@ def load_data(msk, current_slot_list):
                 if mes_id != 0:
                     sql = (
                         "Select `N`,`MSK`,`F`,`R`,`C0`,`Cq`,`L`,`Q`,"
+                        "`Tmax`,`Tmin`,"
                         "`Date`,`Status`,`Nominal`, `Measure_ID` "
                         "from `psidata` "
                         "where `Measure_ID`='" + str(mes_id) + "'"
@@ -632,6 +657,7 @@ def load_data(msk, current_slot_list):
                     for i in mes_list:
                         sql = (
                             "Select `N`,`MSK`,`F`,`R`,`C0`,`Cq`,`L`,`Q`,"
+                            "`Tmax`,`Tmin`,"
                             "`Date`,`Status`,`Nominal`, `Measure_ID` "
                             "from `psidata` "
                             "where `Measure_ID`='" + str(i) + "'"
@@ -928,7 +954,9 @@ def get_spc_norms(spc, measure_id: str = None):
     spec_df = pd.read_sql_query(
         "Select `C0`,`Cq`, `R`,`F`,`Q`, `L`, "
         "`Fmax`,`Fmin`,`Rmax`, `Rmin`,`C0max`,`C0min`,`Cqmax`, `Cqmin`, "
-        "`Lmax`,`Lmin`, `Qmax`, `Qmin`, `Name`, `ID` "
+        "`Lmax`,`Lmin`, `Qmax`, `Qmin`, "
+        "`Tmaxmax`,`Tmaxmin`,`Tminmax`,`Tminmin`, "
+        "`Name`, `ID` "
         "from `specification` where `Name` = %s",
         engine, params=(spc_name,))
 
