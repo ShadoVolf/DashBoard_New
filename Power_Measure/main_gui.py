@@ -17,6 +17,7 @@ from screeninfo import get_monitors
 import os
 
 from Temperature_Measure import _layout
+from theme_settings import ui_theme
 from .measurement_engine import MeasurementEngine
 from . import db_helper as db
 from . import relay_switch_m as rsm
@@ -175,55 +176,32 @@ class App:
 
     # ---------- Тема ----------
     def _apply_theme(self):
-        with dpg.theme() as theme:
-            with dpg.theme_component(dpg.mvAll):
-                dpg.add_theme_color(dpg.mvThemeCol_WindowBg, (28, 28, 30))
-                dpg.add_theme_color(dpg.mvThemeCol_ChildBg, (22, 22, 24))
-                dpg.add_theme_color(dpg.mvThemeCol_PopupBg, (35, 35, 38))
-                dpg.add_theme_color(dpg.mvThemeCol_Border, (70, 70, 75))
-                dpg.add_theme_color(dpg.mvThemeCol_FrameBg, (45, 45, 50))
-                dpg.add_theme_color(dpg.mvThemeCol_FrameBgHovered, (60, 60, 65))
-                dpg.add_theme_color(dpg.mvThemeCol_FrameBgActive, (75, 75, 80))
-                dpg.add_theme_color(dpg.mvThemeCol_TitleBg, (35, 35, 38))
-                dpg.add_theme_color(dpg.mvThemeCol_TitleBgActive, (50, 50, 55))
-                dpg.add_theme_color(dpg.mvThemeCol_MenuBarBg, (35, 35, 38))
-                dpg.add_theme_color(dpg.mvThemeCol_ScrollbarBg, (22, 22, 24))
-                dpg.add_theme_color(dpg.mvThemeCol_ScrollbarGrab, (60, 60, 65))
-                dpg.add_theme_color(dpg.mvThemeCol_CheckMark, (200, 200, 200))
-                dpg.add_theme_color(dpg.mvThemeCol_SliderGrab, (120, 120, 130))
-                dpg.add_theme_color(dpg.mvThemeCol_SliderGrabActive, (150, 150, 160))
-                dpg.add_theme_color(dpg.mvThemeCol_Button, (55, 55, 60))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (75, 75, 85))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (95, 95, 105))
-                dpg.add_theme_color(dpg.mvThemeCol_Header, (55, 55, 60))
-                dpg.add_theme_color(dpg.mvThemeCol_HeaderHovered, (75, 75, 85))
-                dpg.add_theme_color(dpg.mvThemeCol_HeaderActive, (95, 95, 105))
-                dpg.add_theme_color(dpg.mvThemeCol_Separator, (70, 70, 75))
-                dpg.add_theme_color(dpg.mvThemeCol_ResizeGrip, (80, 80, 90))
-                dpg.add_theme_color(dpg.mvThemeCol_TableHeaderBg, (50, 50, 55))
-                dpg.add_theme_color(dpg.mvThemeCol_TableBorderStrong, (90, 90, 95))
-                dpg.add_theme_color(dpg.mvThemeCol_TableBorderLight, (60, 60, 65))
-                dpg.add_theme_color(dpg.mvThemeCol_TableRowBg, (28, 28, 30))
-                dpg.add_theme_color(dpg.mvThemeCol_TableRowBgAlt, (34, 34, 37))
-                dpg.add_theme_color(dpg.mvThemeCol_Text, (215, 215, 220))
-                dpg.add_theme_color(dpg.mvThemeCol_TextDisabled, (120, 120, 125))
+        ui_theme.ensure()
 
-                dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 2)
-                dpg.add_theme_style(dpg.mvStyleVar_WindowRounding, 0)
-                dpg.add_theme_style(dpg.mvStyleVar_ChildRounding, 0)
-                dpg.add_theme_style(dpg.mvStyleVar_PopupRounding, 2)
-                dpg.add_theme_style(dpg.mvStyleVar_ScrollbarRounding, 2)
-                dpg.add_theme_style(dpg.mvStyleVar_GrabRounding, 2)
-                dpg.add_theme_style(dpg.mvStyleVar_TabRounding, 2)
-                dpg.add_theme_style(dpg.mvStyleVar_FrameBorderSize, 1)
-                dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 8, 4)
-                dpg.add_theme_style(dpg.mvStyleVar_ItemSpacing, 6, 4)
-        dpg.bind_theme(theme)
+    @staticmethod
+    def _pm_color(color):
+        if color is None:
+            return ui_theme.color_for("text")
+        rgb = tuple(color[:3])
+        if rgb in ((255, 100, 100), (255, 80, 80)):
+            return ui_theme.color_for("bad")
+        if rgb == (100, 255, 100):
+            return ui_theme.color_for("ok")
+        if rgb in ((255, 220, 100), (200, 200, 100), (255, 150, 100)):
+            return ui_theme.color_for("warn")
+        if rgb == (180, 200, 255):
+            return ui_theme.color_for("header")
+        if rgb == (100, 200, 255):
+            return ui_theme.color_for("accent")
+        if rgb in ((200, 200, 200), (215, 215, 220)):
+            return ui_theme.color_for("text")
+        return color
 
     # ---------- Построение ----------
     # ---------- Построение ----------
     def build(self):
         """Создать окно приложения (без create_context и viewport)."""
+        ui_theme.ensure()
         sw, sh = _layout.screen_size()
         margin = 8
         win_w = max(900, sw - margin * 2)
@@ -237,8 +215,10 @@ class App:
                 dpg.add_input_text(tag=self.input_tag, width=260,
                                    on_enter=True, callback=self.on_find)
                 dpg.add_button(label="  Найти  ", callback=self.on_find)
+                ui_theme.bind_primary(dpg.last_item())
                 dpg.add_spacer(width=20)
                 dpg.add_button(label="  Сохранить  ", callback=self.on_save)
+                ui_theme.bind_primary(dpg.last_item())
                 dpg.add_spacer(width=20)
                 dpg.add_button(label="  Экспорт PDF  ",
                                callback=self.on_export_pdf)
@@ -260,8 +240,8 @@ class App:
             dpg.add_spacer(height=4)
 
             # ---------- Информационная строка и статус ----------
-            dpg.add_text("", tag=self.info_tag, color=(180, 200, 255))
-            dpg.add_text("", tag=self.status_tag, color=(255, 220, 100))
+            ui_theme.text("", role="header", tag=self.info_tag)
+            ui_theme.text("", role="warn", tag=self.status_tag)
             dpg.add_separator()
 
             # ---------- Контейнер таблицы результатов ----------
@@ -270,6 +250,8 @@ class App:
 
             # ---------- Модальное окно редактора спецификаций ----------
             self._build_spec_editor()
+
+        ui_theme.bind(self.win_tag)
 
     def build__(self):
         """Создать окно приложения (без create_context и viewport)."""
@@ -302,12 +284,8 @@ class App:
                 )
 
             dpg.add_spacer(height=4)
-            dpg.add_text("", tag=self.info_tag, color=(180, 200, 255))
-            dpg.add_text("", tag=self.status_tag, color=(255, 220, 100))
-
-            dpg.add_spacer(height=4)
-            dpg.add_text("", tag=self.info_tag, color=(180, 200, 255))
-            dpg.add_text("", tag=self.status_tag, color=(255, 220, 100))
+            ui_theme.text("", role="header", tag=self.info_tag)
+            ui_theme.text("", role="warn", tag=self.status_tag)
             dpg.add_separator()
 
             dpg.add_child_window(tag=self.table_container, height=-1,
@@ -317,7 +295,7 @@ class App:
     def set_status(self, text: str, color=(255, 220, 100)):
         if dpg.does_item_exist(self.status_tag):
             dpg.set_value(self.status_tag, text)
-            dpg.configure_item(self.status_tag, color=color)
+            dpg.configure_item(self.status_tag, color=self._pm_color(color))
 
     # ==================================================================
     #  ВЫБОР СПЕЦИФИКАЦИИ (главный экран)
@@ -842,8 +820,7 @@ class App:
                 dpg.add_combo([], tag="se_freq_combo", width=420,
                               callback=self._on_se_freq_changed)
                 dpg.add_spacer(width=15)
-                dpg.add_text("NOM_ID: -", tag="se_nom_info",
-                             color=(180, 200, 255))
+                ui_theme.text("NOM_ID: -", role="header", tag="se_nom_info")
 
             dpg.add_separator()
 
@@ -898,10 +875,13 @@ class App:
             with dpg.group(horizontal=True):
                 dpg.add_button(label="  Новая  ",
                                callback=self._on_se_new)
+                ui_theme.bind_primary(dpg.last_item())
                 dpg.add_button(label="  Сохранить  ",
                                callback=self._on_se_save)
+                ui_theme.bind_primary(dpg.last_item())
                 dpg.add_button(label="  Удалить  ",
                                callback=self._on_se_delete)
+                ui_theme.bind_danger(dpg.last_item())
                 dpg.add_spacer(width=20)
                 dpg.add_button(label="  Обновить  ",
                                callback=self._on_se_refresh)
@@ -909,8 +889,9 @@ class App:
                 dpg.add_button(label="  Закрыть  ",
                                callback=self._on_se_close)
                 dpg.add_spacer(width=20)
-                dpg.add_text("", tag="se_status",
-                             color=(255, 220, 100))
+                ui_theme.text("", role="warn", tag="se_status")
+
+        ui_theme.bind("spec_editor_window")
 
     # ---------- Открытие / закрытие ----------
 
@@ -999,7 +980,7 @@ class App:
     def _se_set_status(self, text: str, color=(255, 220, 100)):
         if dpg.does_item_exist("se_status"):
             dpg.set_value("se_status", text)
-            dpg.configure_item("se_status", color=color)
+            dpg.configure_item("se_status", color=self._pm_color(color))
 
     @staticmethod
     def _se_rk_label(r: Dict) -> str:
@@ -2106,7 +2087,7 @@ class App:
         )
 
     def _color_row_red(self, idx: int):
-        red = (255, 80, 80)
+        red = ui_theme.color_for("bad")
         tags = [f"num_{idx}", f"n_{idx}", f"status_{idx}"]
         tags += [f"cell_{idx}_{p}" for p in range(1, 13)]
         for t in tags:
@@ -2115,7 +2096,7 @@ class App:
 
     def _color_row_green(self, idx: int):
         """Подсветить строку зелёным во время измерения."""
-        green = (100, 255, 100)
+        green = ui_theme.color_for("ok")
         tags = [f"num_{idx}", f"n_{idx}", f"status_{idx}"]
         tags += [f"cell_{idx}_{p}" for p in range(1, 13)]
         for t in tags:
@@ -2188,7 +2169,7 @@ class App:
                 continue
             specs_by_switch.setdefault(sw, []).append(s)
 
-        yellow = (255, 220, 100)
+        yellow = ui_theme.color_for("warn")
 
         for pos in range(1, 13):
             specs = specs_by_switch.get(pos, [])
@@ -2217,7 +2198,7 @@ class App:
 
     def _reset_row_color(self, idx: int):
         """Возвращает цвет текста всех элементов строки к стандартному."""
-        default = (215, 215, 220)   # совпадает с mvThemeCol_Text в теме
+        default = ui_theme.color_for("text")
         tags = [f"num_{idx}", f"n_{idx}", f"status_{idx}"]
         tags += [f"cell_{idx}_{p}" for p in range(1, 13)]
         for t in tags:

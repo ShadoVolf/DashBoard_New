@@ -1,3 +1,4 @@
+from theme_settings import ui_theme
 from typing import Optional
 
 from Options import get_connection_string
@@ -12,7 +13,7 @@ from sqlalchemy import create_engine, text
 
 def create_nom_rt_window(dpg):
     with dpg.window(label="Выбор номенклатуры", width=400, height=300, pos=(20, 0), tag='Nomenklatura'):
-        dpg.add_text("Номенклатура")
+        ui_theme.section("Номенклатура")
         resonator_types = get_resonator_types()
         dpg.add_combo(resonator_types, label='Тип резонатора', user_data=dpg, callback=get_res_nom,
                       tag='rt_measure_type_select')
@@ -23,10 +24,12 @@ def create_nom_rt_window(dpg):
                       callback=lambda: search_vna_spc(dpg, 'Измеритель РТ'))
         dpg.add_input_text(label='Код МСК', tag='RT_measure_select_msk', user_data=dpg, callback=msk_select_callback)
         dpg.add_spacer(height=20)
-        dpg.add_text('Измерительная спецификация')
+        ui_theme.section('Измерительная спецификация')
         dpg.add_combo(user_data=dpg, tag='measure_spc_select', callback=measure_spc_select)
         dpg.add_spacer(height=30)
         dpg.add_button(label='Новая', width=100, height=30)
+        ui_theme.bind_primary(dpg.last_item())
+    ui_theme.bind('Nomenklatura')
 
 
 # Загрузка номенклатуры по названию или коду мск

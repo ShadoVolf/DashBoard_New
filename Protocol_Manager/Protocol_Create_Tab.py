@@ -4,6 +4,7 @@ import dearpygui.dearpygui as dpg
 from collections import defaultdict
 
 from Temperature_Measure import _layout
+from theme_settings import ui_theme
 from Archive_View.Archive_Data import (
     get_archive_types, get_archive_specs_by_type, get_archive_msk_list,
     get_archive_dates_list, get_archive_files_list, load_archive_data,
@@ -307,7 +308,7 @@ def _pm_fill_table(df):
 
     if df is None or df.empty:
         dpg.add_text("- нет данных -", parent=_C.PM_TABLE_CONTAINER,
-                     color=(140, 140, 140))
+                     color=ui_theme.color_for("muted"))
         return
 
     spc_name = _pm_resolve_display_spc(df)
@@ -412,26 +413,30 @@ def _render_cr_dates_preview_table(rows: list):
             dpg.add_text("—")
             dpg.add_text("—")
             dpg.add_text("—")
-            dpg.add_text("Нет номеров для отображения", color=(180, 180, 180))
+            ui_theme.hint("Нет номеров для отображения")
         return
 
+    ok_c = ui_theme.color_for("ok")
+    warn_c = ui_theme.color_for("warn")
+    bad_c = ui_theme.color_for("bad")
+    txt_c = ui_theme.color_for("text")
     status_map = {
-        'matched':        ("OK", (120, 235, 140)),
-        'ambiguous':      ("Пересечение МСК", (255, 200, 90)),
-        'not_found':      ("Не найден в marker", (255, 115, 115)),
-        'no_date':        ("Нет Month/Year", (255, 165, 90)),
-        'no_launch_date': ("Нет даты запуска", (255, 165, 90)),
-        'invalid_number': ("Некорректный номер", (255, 115, 115)),
+        'matched':        ("OK", ok_c),
+        'ambiguous':      ("Пересечение МСК", warn_c),
+        'not_found':      ("Не найден в marker", bad_c),
+        'no_date':        ("Нет Month/Year", warn_c),
+        'no_launch_date': ("Нет даты запуска", warn_c),
+        'invalid_number': ("Некорректный номер", bad_c),
     }
     for mid, d in rows:
-        label, color = status_map.get(d.status, (d.status, (220, 220, 220)))
+        label, color = status_map.get(d.status, (d.status, txt_c))
         status_text = f"{label}: {d.note}" if d.note else label
         with dpg.table_row(parent='pm_cr_dates_preview_table'):
             dpg.add_text(str(mid))
             dpg.add_text(d.number or "—")
             dpg.add_text(d.msk or "—")
             dpg.add_text(d.date_str or "—",
-                         color=(140, 235, 160) if d.date_str else (255, 120, 120))
+                         color=ok_c if d.date_str else bad_c)
             dpg.add_text(status_text, color=color)
 
 
@@ -458,27 +463,22 @@ def _open_create_dates_dialog():
                     width=W, height=H,
                     pos=(max(20, (sw - W) // 2),
                          max(20, (sh - H) // 2))):
-        dpg.add_text(
+        ui_theme.text(
             f"Выбрано замеров: {len(by_mid)}   |   Отмечено номеров: {total_nums}",
-            color=(180, 220, 255),
+            role="header",
         )
-        dpg.add_separator()
         dpg.add_spacer(height=4)
 
-        dpg.add_text("1. Ручная установка дат (единая дата для выбранных номеров)",
-                     color=(220, 235, 255))
-        dpg.add_spacer(height=4)
+        ui_theme.section("1. Ручная установка дат (единая дата для выбранных номеров)")
         with dpg.group(horizontal=True):
-            dpg.add_text("Дата изготовления (MakeDate):",
-                         color=(200, 200, 200))
+            ui_theme.text("Дата изготовления (MakeDate):", role="muted")
             dpg.add_spacer(width=8)
             dpg.add_input_text(
                 tag='pm_cr_mk_date_input', width=-1,
                 hint="ММ.ГГГГ или ДД.ММ.ГГГГ",
             )
         with dpg.group(horizontal=True):
-            dpg.add_text("Дата перепроверки (MakeDate1):",
-                         color=(200, 200, 200))
+            ui_theme.text("Дата перепроверки (MakeDate1):", role="muted")
             dpg.add_spacer(width=4)
             dpg.add_input_text(
                 tag='pm_cr_mk_date1_input', width=-1,
@@ -486,20 +486,16 @@ def _open_create_dates_dialog():
             )
         dpg.add_spacer(height=6)
         with dpg.group(horizontal=True):
-            dpg.add_button(
+            b_apply = dpg.add_button(
                 label="Применить вручную", width=180,
                 callback=lambda: _save_create_dates(by_mid))
+            ui_theme.bind_primary(b_apply)
             dpg.add_button(
                 label="Закрыть", width=120,
                 callback=lambda: dpg.delete_item(_C.PM_CREATE_DATES_DLG))
 
         dpg.add_spacer(height=6)
-        dpg.add_separator()
-        dpg.add_spacer(height=4)
-
-        dpg.add_text("2. Автоматический подбор MakeDate (по маркировке)",
-                     color=(220, 235, 255))
-        dpg.add_spacer(height=4)
+        ui_theme.section("2. Автоматический подбор MakeDate (по маркировке)")
         dpg.add_checkbox(
             label="По дате запуска (из таблицы msk_rk)",
             tag='pm_cr_use_launch_date',
@@ -509,17 +505,19 @@ def _open_create_dates_dialog():
         dpg.add_text(
             _CR_DATE_HINT_MARKER,
             tag='pm_cr_dates_mode_hint',
-            color=(170, 205, 235),
+            color=ui_theme.color_for("accent"),
             wrap=W - 40,
         )
+        ui_theme.register_text('pm_cr_dates_mode_hint', "accent")
         dpg.add_spacer(height=6)
         with dpg.group(horizontal=True):
             dpg.add_button(
                 label="Проверить подбор", width=170,
                 callback=lambda: _preview_create_make_dates_from_marker(by_mid))
-            dpg.add_button(
+            b_fill = dpg.add_button(
                 label="Заполнить MakeDate", width=180,
                 callback=lambda: _apply_create_make_dates_from_marker(by_mid))
+            ui_theme.bind_primary(b_fill)
             dpg.add_button(
                 label="Обновить справочники", width=180,
                 callback=_reload_create_marker_cache)
@@ -528,11 +526,13 @@ def _open_create_dates_dialog():
         dpg.add_progress_bar(default_value=0.0, width=-1,
                              tag='pm_cr_dates_progress',
                              overlay="0 %")
+        ui_theme.bind_progress('pm_cr_dates_progress')
         dpg.add_text(
             "Нажмите «Проверить подбор» для предпросмотра или «Заполнить MakeDate» для записи в БД.",
             tag='pm_cr_dates_progress_text',
-            color=(170, 190, 210),
+            color=ui_theme.color_for("muted"),
         )
+        ui_theme.register_text('pm_cr_dates_progress_text', "muted")
         dpg.add_spacer(height=4)
 
         with dpg.table(
@@ -557,12 +557,15 @@ def _open_create_dates_dialog():
             dpg.add_text("—")
             dpg.add_text("—")
             dpg.add_text("—")
-            dpg.add_text("Предпросмотр ещё не запускался", color=(160, 165, 175))
+            ui_theme.hint("Предпросмотр ещё не запускался")
+    ui_theme.bind(_C.PM_CREATE_DATES_DLG)
 
 
 def _set_create_dates_progress(done: int, total: int,
                                text_msg: str | None = None,
-                               color=(120, 235, 140)):
+                               color=None):
+    if color is None:
+        color = ui_theme.color_for("ok")
     """Обновляет индикатор выполнения на форме установки дат."""
     if dpg.does_item_exist('pm_cr_dates_progress'):
         frac = (done / total) if total > 0 else 1.0
@@ -581,17 +584,17 @@ def _set_create_dates_progress(done: int, total: int,
 
 def _reload_create_marker_cache():
     clear_marker_dates_cache()
-    _set_create_dates_progress(0, 1, "Обновление справочников marker и msk_rk...", (180, 220, 255))
+    _set_create_dates_progress(0, 1, "Обновление справочников marker и msk_rk...", ui_theme.color_for("header"))
     try:
         ranges = load_marker_ranges(force_reload=True)
         launch = load_msk_launch_dates(force_reload=True)
         _set_create_dates_progress(
             1, 1,
             f"Справочники обновлены: marker={len(ranges)} диап., msk_rk={len(launch)} ключей.",
-            (120, 235, 140),
+            ui_theme.color_for("ok"),
         )
     except Exception as e:
-        _set_create_dates_progress(0, 1, f"Ошибка загрузки справочников: {e}", (255, 115, 115))
+        _set_create_dates_progress(0, 1, f"Ошибка загрузки справочников: {e}", ui_theme.color_for("bad"))
         _show_warning("Ошибка БД", f"Не удалось обновить справочники:\n{e}")
 
 
@@ -604,7 +607,7 @@ def _save_create_dates(by_mid: dict):
     total = 0
     done = 0
     total_mids = len(by_mid)
-    _set_create_dates_progress(0, total_mids, "Запись дат в psidata...", (180, 220, 255))
+    _set_create_dates_progress(0, total_mids, "Запись дат в psidata...", ui_theme.color_for("header"))
     for mid, nums in by_mid.items():
         try:
             total += update_psidata_make_dates(
@@ -655,7 +658,7 @@ def _preview_create_make_dates_from_marker(by_mid: dict):
     found = sum(1 for _, d in preview_rows if d.date_str)
     ambiguous = sum(1 for _, d in preview_rows if d.status == 'ambiguous')
     missing = total_nums - found
-    color = (120, 235, 140) if missing == 0 and ambiguous == 0 else (255, 200, 90)
+    color = ui_theme.color_for("ok") if missing == 0 and ambiguous == 0 else ui_theme.color_for("warn")
     mode_lbl = "по дате запуска (msk_rk)" if use_launch else "по маркировке (marker)"
     _set_create_dates_progress(
         total_mids, total_mids,
@@ -713,7 +716,7 @@ def _apply_create_make_dates_from_marker(by_mid: dict):
 
     _render_cr_dates_preview_table(preview_rows)
     ambiguous = sum(1 for _, d in preview_rows if d.status == 'ambiguous')
-    status_color = (120, 235, 140) if not missing_all and ambiguous == 0 else (255, 200, 90)
+    status_color = ui_theme.color_for("ok") if not missing_all and ambiguous == 0 else ui_theme.color_for("warn")
     _set_create_dates_progress(
         total_mids, total_mids,
         f"Готово ({mode_lbl}): обновлено {updated_total} из {total_nums}, "
@@ -790,8 +793,9 @@ def _build_create_tab():
                              tag='pm_only_good_check')
         with dpg.group(width=130):
             dpg.add_spacer(height=18)
-            dpg.add_button(label='Загрузить', width=130,
-                           callback=lambda s, a: _pm_reload_data())
+            b_load = dpg.add_button(label='Загрузить', width=130,
+                                    callback=lambda s, a: _pm_reload_data())
+            ui_theme.bind_primary(b_load)
 
     with dpg.group(horizontal=True):
         with dpg.group(width=420):
@@ -809,11 +813,13 @@ def _build_create_tab():
                 horizontal=True, default_value=MODE_ONLY_NUM)
         with dpg.group(width=140):
             dpg.add_spacer(height=18)
-            dpg.add_button(label='Очистить', width=140,
-                           callback=_pm_on_clear_numbers)
+            b_clr = dpg.add_button(label='Очистить', width=140,
+                                   callback=_pm_on_clear_numbers)
+            ui_theme.bind_danger(b_clr)
 
     dpg.add_separator()
-    dpg.add_text("", tag=_C.PM_STATUS_TAG, color=(100, 255, 100))
+    dpg.add_text("", tag=_C.PM_STATUS_TAG, color=ui_theme.color_for("ok"))
+    ui_theme.register_text(_C.PM_STATUS_TAG, "ok")
     dpg.add_separator()
 
     with dpg.child_window(tag='pm_main_area', width=-1, height=-70,
@@ -822,14 +828,14 @@ def _build_create_tab():
             with dpg.child_window(tag='pm_table_child', width=-360,
                                   height=-1, border=False):
                 with dpg.group(tag=_C.PM_TABLE_CONTAINER):
-                    dpg.add_text("- нажмите <Загрузить> для поиска -",
-                                 color=(140, 140, 140))
+                    ui_theme.hint("- нажмите <Загрузить> для поиска -")
             with dpg.child_window(width=340, height=-1, border=True):
                 _build_pm_info_panel()
 
     with dpg.group(horizontal=True):
-        dpg.add_button(label="Печать ПСИ", width=170, height=42,
-                       callback=lambda: _on_print_click("ПСИ"))
+        b_psi = dpg.add_button(label="Печать ПСИ", width=170, height=42,
+                               callback=lambda: _on_print_click("ПСИ"))
+        ui_theme.bind_primary(b_psi)
         dpg.add_button(label="Печать Предъявительский (ОТК)",
                        width=250, height=42,
                        callback=lambda: _on_print_click("ОТК"))
@@ -871,12 +877,11 @@ def _on_print_passport_click(psi_type: str):
             print(f"[Protocol] Ошибка печати паспорта ID={mid}: {e}")
 
 def _build_pm_info_panel():
-    dpg.add_text("Информация о записи", color=(180, 220, 255))
-    dpg.add_separator()
+    ui_theme.section("Информация о записи")
 
     def info_row(label, tag):
         with dpg.group(horizontal=True):
-            dpg.add_text(f"{label}:", color=(150, 200, 255))
+            ui_theme.text(f"{label}:", role="header")
             dpg.add_text("", tag=tag)
 
     info_row("МСК", 'pm_info_msk')
@@ -887,14 +892,14 @@ def _build_pm_info_panel():
     info_row("ID замера", 'pm_info_measure_id')
     info_row("Записей", 'pm_info_count')
 
-    dpg.add_separator()
-    dpg.add_text("Параметры спецификации", color=(180, 220, 255))
+    ui_theme.section("Параметры спецификации")
     with dpg.group(horizontal=True):
-        dpg.add_text("Тип протокола:", color=(150, 200, 255))
+        ui_theme.text("Тип протокола:", role="header")
         dpg.add_combo(['ПСИ', 'ОТК'],
                       tag='pm_psi_type_combo', width=120,
                       default_value='ОТК',
                       callback=_pm_on_psi_type_changed)
     with dpg.group(tag=_C.PM_NORMS_GROUP):
         dpg.add_text("- спецификация не выбрана -",
-                     tag='pm_norms_hint', color=(140, 140, 140))
+                     tag='pm_norms_hint', color=ui_theme.color_for("muted"))
+        ui_theme.register_text('pm_norms_hint', "muted")

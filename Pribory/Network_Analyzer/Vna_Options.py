@@ -1,12 +1,16 @@
+from theme_settings import ui_theme
 from Options import center_window
 import re
 
 
 def create_vna_options_window(sender, data, dpg):
+    ui_theme.ensure()
     with dpg.window(label="Настройки векторного анализатора цепей", width=900, height=300, tag='RT_VNA_Options_Window',
                     modal=True,
                     no_close=False):
-        dpg.add_text("Установка")
+        ui_theme.section("Установка")
+
+    ui_theme.bind('RT_VNA_Options_Window')
 
     center_window(dpg, 'RT_VNA_Options_Window')
 

@@ -4,13 +4,13 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy import update, MetaData, Table
 import pandas as pd
 
-from Options import get_connection_string
+from Options import get_shared_engine, get_connection_string
 
 
 # Функция получает идентификатор из БД
 def insert_msk_value(msk_value, filename, file_id, login, protokol_type):
     """Вставляет значение MSK и возвращает MeasureID с использованием pandas"""
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     metadata = MetaData()
 
     # Автоматически определяем структуру таблицы
@@ -60,7 +60,7 @@ def save_psidata(
         table_name: Базовое название таблицы
         temp: Если True, данные сохраняются в таблицу с суффиксом '_temporary'
     """
-    db_engine = create_engine(str(get_connection_string()))
+    db_engine = get_shared_engine()
     # Определение имен таблиц
     target_table_name = f"{table_name}_temporary" if temp else table_name
     map_table_name = f"{table_name}_map_table"  # map-таблица всегда без суффикса

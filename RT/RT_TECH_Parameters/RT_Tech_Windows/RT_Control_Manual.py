@@ -1,3 +1,4 @@
+from theme_settings import ui_theme
 from Pribory.Multimetr.VoltmeterController import VoltmeterController_Multy
 from Pribory.Network_Analyzer import VNA_Data
 from Pribory.Network_Analyzer.VNA import VNA
@@ -93,17 +94,18 @@ def create_control_panel_rt_manual_window(dpg):
                     dpg.add_button(label='Вкл', tag=f"Power_{j}_button",
                                    callback=set_power,
                                    user_data=dpg)
-                    dpg.bind_item_theme(f"Power_{j}_button", 'Use_button_theme_rt')
+                    ui_theme.bind_rt_button(f"Power_{j}_button", 'danger')
                     dpg.add_separator()
                     dpg.add_button(label='Мультиметр(Вкл)', tag=f"V_{j}_button",
                                    user_data=dpg,
                                    callback=set_multimetr)
-                    dpg.bind_item_theme(f"V_{j}_button", 'Use_button_theme_rt_1')
+                    ui_theme.bind_rt_button(f"V_{j}_button", 'info')
                     dpg.set_item_user_data(f"V_{j}_button", [dpg, tt_V, tt_A, tt_P])
                     dpg.add_button(label='Анализатор(Вкл)', tag=f"Network_Analyzer_{j}_button",
                                    user_data=dpg,
                                    callback=set_analazer)
-                    dpg.bind_item_theme(f"Network_Analyzer_{j}_button", 'Use_button_theme_rt_1')
+                    ui_theme.bind_rt_button(f"Network_Analyzer_{j}_button", 'info')
+    ui_theme.bind('result_RT_manual_Panel')
 
 
 # Обратный вызов для кнопки включения питания канала
@@ -120,18 +122,18 @@ def set_power(sender, data, dpg):
         dpg.configure_item(sender, label='Отключить')
         if result == 'OK':
             RT_DATA.set_current_channel(chanel)
-            dpg.bind_item_theme(sender, 'Use_button_theme_rt_3')
+            ui_theme.bind_rt_button(sender, 'teal')
         else:
-            dpg.bind_item_theme(sender, 'Use_button_theme_rt_2')
+            ui_theme.bind_rt_button(sender, 'purple')
     else:
         result = power_off(chanel)
         # Обновление цвета
         dpg.configure_item(f'slider_{int(slot) - 1}', default_value=0)
         dpg.configure_item(f'bg_{int(slot) - 1}', color=get_res_state_color(0), fill=get_res_state_color(0))
         if result == 'OK':
-            dpg.bind_item_theme(sender, 'Use_button_theme_rt')
+            ui_theme.bind_rt_button(sender, 'danger')
         else:
-            dpg.bind_item_theme(sender, 'Use_button_theme_rt_2')
+            ui_theme.bind_rt_button(sender, 'purple')
         dpg.configure_item(sender, label='Вкл')
 
 
@@ -172,9 +174,9 @@ def set_analazer(sender, data, user_data):
             RT_DATA.freq_timer.start()
             RT_DATA.freq_ppm_timer.start()
             RT_DATA.freq_r_timer.start()
-            dpg.bind_item_theme(sender, 'Use_button_theme_rt_3')
+            ui_theme.bind_rt_button(sender, 'teal')
         else:
-            dpg.bind_item_theme(sender, 'Use_button_theme_rt_2')
+            ui_theme.bind_rt_button(sender, 'purple')
     else:
         if RT_DATA.freq_timer is not None:
             RT_DATA.freq_timer.stop()
@@ -183,9 +185,9 @@ def set_analazer(sender, data, user_data):
         result = analyzer_off(chanel)
 
         if result == 'OK':
-            dpg.bind_item_theme(sender, 'Use_button_theme_rt_1')
+            ui_theme.bind_rt_button(sender, 'info')
         else:
-            dpg.bind_item_theme(sender, 'Use_button_theme_rt_2')
+            ui_theme.bind_rt_button(sender, 'purple')
         dpg.configure_item(sender, label='Анализатор(Вкл)')
     set_button(dpg)
 
@@ -210,9 +212,9 @@ def set_multimetr(sender, data, user_data):
         tt_P.start()
         dpg.configure_item(sender, label='Мультиметр(Выкл)')
         if result == 'OK':
-            dpg.bind_item_theme(sender, 'Use_button_theme_rt_3')
+            ui_theme.bind_rt_button(sender, 'teal')
         else:
-            dpg.bind_item_theme(sender, 'Use_button_theme_rt_2')
+            ui_theme.bind_rt_button(sender, 'purple')
     else:
 
         tt.stop()
@@ -221,9 +223,9 @@ def set_multimetr(sender, data, user_data):
         RT_DATA.Voltmetr.end_measure()
         result = multimetr_off(chanel)
         if result == 'OK':
-            dpg.bind_item_theme(sender, 'Use_button_theme_rt_1')
+            ui_theme.bind_rt_button(sender, 'info')
         else:
-            dpg.bind_item_theme(sender, 'Use_button_theme_rt_2')
+            ui_theme.bind_rt_button(sender, 'purple')
         dpg.configure_item(sender, label='Мультиметр(Вкл)')
     set_button(dpg)
 
@@ -234,25 +236,25 @@ def set_button(dpg, lamp_state=True):
     for key in analyzer_state:
         if analyzer_state[key]:
             dpg.configure_item(f"Network_Analyzer_{key}_button", label='Анализатор(Выкл)')
-            dpg.bind_item_theme(f"Network_Analyzer_{key}_button", 'Use_button_theme_rt_3')
+            ui_theme.bind_rt_button(f"Network_Analyzer_{key}_button", 'teal')
         else:
             dpg.configure_item(f"Network_Analyzer_{key}_button", label='Анализатор(Вкл)')
-            dpg.bind_item_theme(f"Network_Analyzer_{key}_button", 'Use_button_theme_rt_1')
+            ui_theme.bind_rt_button(f"Network_Analyzer_{key}_button", 'info')
     for key_1 in multimetr_state:
         if multimetr_state[key_1]:
             dpg.configure_item(f"V_{key_1}_button", label='Мультиметр(Выкл)')
-            dpg.bind_item_theme(f"V_{key_1}_button", 'Use_button_theme_rt_3')
+            ui_theme.bind_rt_button(f"V_{key_1}_button", 'teal')
         else:
             dpg.configure_item(f"V_{key_1}_button", label='Мультиметр(Вкл)')
-            dpg.bind_item_theme(f"V_{key_1}_button", 'Use_button_theme_rt_1')
+            ui_theme.bind_rt_button(f"V_{key_1}_button", 'info')
     for key_2 in power_state:
         if power_state[key_2]:
             dpg.configure_item(f"Power_{key_2}_button", label='Отключить')
-            dpg.bind_item_theme(f"Power_{key_2}_button", 'Use_button_theme_rt_3')
+            ui_theme.bind_rt_button(f"Power_{key_2}_button", 'teal')
             if lamp_state:
                 dpg.configure_item(f'bg_{int(key_2) - 1}', color=get_res_state_color(1), fill=get_res_state_color(1))
         else:
             dpg.configure_item(f"Power_{key_2}_button", label='Вкл')
-            dpg.bind_item_theme(f"Power_{key_2}_button", 'Use_button_theme_rt')
+            ui_theme.bind_rt_button(f"Power_{key_2}_button", 'danger')
             if lamp_state:
                 dpg.configure_item(f'bg_{int(key_2) - 1}', color=get_res_state_color(0), fill=get_res_state_color(0))

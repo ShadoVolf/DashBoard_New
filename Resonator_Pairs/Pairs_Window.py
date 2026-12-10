@@ -2,6 +2,7 @@
 import dearpygui.dearpygui as dpg
 
 from Temperature_Measure import _layout
+from theme_settings import ui_theme
 from .Pairs_Constants import (
     WINDOW_TAG, SEARCH_CONTAINER, POOL_CONTAINER, PAIRS_CONTAINER,
 )
@@ -38,25 +39,23 @@ def create_pairs_window(dpg_ctx=None):
     w = max(1000, sw - margin * 2)
     h = max(700, sh - margin * 2)
 
+    ui_theme.ensure()
+
     with dpg.window(label="Формирование пар резонаторов",
                     width=w, height=h, pos=(margin, margin),
                     tag=WINDOW_TAG, no_collapse=True):
 
-        dpg.add_text("Поиск замеров (аналогично «Архив БД»)",
-                     color=(180, 220, 255))
-        dpg.add_separator()
+        ui_theme.section("Поиск замеров (аналогично «Архив БД»)")
         _build_filter_bar()
 
-        dpg.add_text("Результаты поиска",
-                     tag='rp_status_text', color=(200, 220, 255))
+        ui_theme.text("Результаты поиска", role="header", tag='rp_status_text')
         dpg.add_group(tag=SEARCH_CONTAINER)
 
         dpg.add_separator()
 
         with dpg.group(horizontal=True):
-            dpg.add_text("Пул резонаторов", color=(180, 220, 255))
-            dpg.add_text("Свободных: —", tag='rp_pool_count',
-                         color=(160, 160, 160))
+            ui_theme.text("Пул резонаторов", role="header")
+            ui_theme.text("Свободных: —", role="muted", tag='rp_pool_count')
         dpg.add_group(tag=POOL_CONTAINER)
 
         dpg.add_separator()
@@ -65,12 +64,12 @@ def create_pairs_window(dpg_ctx=None):
 
         dpg.add_separator()
 
-        dpg.add_text("Сформированные пары",
-                     color=(180, 220, 255))
+        ui_theme.text("Сформированные пары", role="header")
         dpg.add_group(tag=PAIRS_CONTAINER)
 
         dpg.add_separator()
         _build_print_saved_section()  # <-- новая строка
 
+    ui_theme.bind(WINDOW_TAG)
     _bootstrap_pairs()
     _register_for_window_manager()

@@ -322,11 +322,12 @@ def create_stat_result_window(dpg):
                     width=size[0], height=size[1], pos=pos,
                     tag='stat_result_window'):
         with dpg.group(horizontal=True):
-            dpg.add_text("ИТОГ", color=_theme.ACCENT_RGB)
+            _theme.text("ИТОГ", role="accent")
             dpg.add_text(
                 "Таблица - сохранить в базу - печать протокола",
                 color=_theme.MUTED_RGB,
             )
+        _theme.register_text(dpg.last_item(), 'muted')
         dpg.add_separator()
         update_result_table(dpg)
     _theme.bind('stat_result_window')
@@ -361,6 +362,7 @@ def create_select_file_window(dpg):
             dpg.add_text("Файлы", color=_theme.MUTED_RGB)
             dpg.add_text("0", tag='file_select_count',
                          color=_theme.MUTED_RGB)
+        _theme.register_text('file_select_count', 'muted')
         dpg.add_listbox(width=-1, num_items=rows, tag='file_select',
                         user_data=dpg)
         with dpg.popup(dpg.last_item(), min_size=[80, 30]):
@@ -386,14 +388,18 @@ def create_select_file_window(dpg):
 #                        Работа с файлом и обработка
 # ============================================================================
 _FILE_LIST_CACHE = []
+_FILE_LIST_LOWER = []
+_MEAS_DYNAMIC_TAGS = []
+_RES_DYNAMIC_TAGS = []
 
 
 def get_file_list(sender, data, dpg):
-    global _FILE_LIST_CACHE
+    global _FILE_LIST_CACHE, _FILE_LIST_LOWER
     tt = dpg.get_value('measure_machine_select')
     if tt is not None:
         nom_list = get_files_types_list(machine_type=tt)
         _FILE_LIST_CACHE = list(nom_list) if nom_list else []
+        _FILE_LIST_LOWER = [(item, str(item).lower()) for item in _FILE_LIST_CACHE]
         _apply_file_filter(dpg)
 
 
@@ -401,9 +407,10 @@ def _apply_file_filter(dpg):
     query = ""
     if dpg.does_item_exist('file_select_filter'):
         query = (dpg.get_value('file_select_filter') or "").strip().lower()
-    items = _FILE_LIST_CACHE
     if query:
-        items = [item for item in items if query in str(item).lower()]
+        items = [item for item, low in _FILE_LIST_LOWER if query in low]
+    else:
+        items = _FILE_LIST_CACHE
     if dpg.does_item_exist('file_select'):
         dpg.configure_item('file_select', items=items)
     if dpg.does_item_exist('file_select_count'):
@@ -443,6 +450,7 @@ def get_file_inf(sender, data, dpg):
     if archive:
         dpg.add_text("Архив", color=_theme.BAD_RGB,
                      parent='file_inf_gr', tag='archive')
+        _theme.register_text('archive', 'bad')
 
     file_data = pd.DataFrame()
     if machine_type == 'KH7700':
@@ -458,13 +466,10 @@ def get_file_inf(sender, data, dpg):
         dpg.delete_item('measure_empty_hint')
     if dpg.does_item_exist('measure_table'):
         dpg.delete_item('measure_table')
-    for item in dpg.get_all_items():
-        alias = dpg.get_item_alias(item)
-        if alias and len(alias) > 1:
-            if any(p in alias for p in ('spc_set_', 'num_set_', 'msk_set_',
-                                        'control_set_', 'msk_wrt_',
-                                        'spc_ins_', 'start_set_')):
-                dpg.delete_item(alias)
+    for old_tag in _MEAS_DYNAMIC_TAGS:
+        if dpg.does_item_exist(old_tag):
+            dpg.delete_item(old_tag)
+    _MEAS_DYNAMIC_TAGS.clear()
 
     try:
         win_h = dpg.get_item_height('measure_window') or 420
@@ -551,6 +556,15 @@ def get_file_inf(sender, data, dpg):
                                        callback=show_msk_input_window,
                                        user_data=dpg,
                                        tag='msk_wrt_' + str(count) + '_select')
+                _MEAS_DYNAMIC_TAGS.extend([
+                    f'control_set_{count}_select',
+                    f'spc_ins_{count}_select',
+                    f'spc_set_{count}_select',
+                    f'num_set_{count}_select',
+                    f'msk_set_{count}_select',
+                    f'msk_wrt_{count}_select',
+                    f'start_set_{count}_select',
+                ])
                 dpg.add_button(label='ПУСК', user_data=dpg,
                                tag='start_' + str(count) + '_button',
                                callback=make_measure)
@@ -559,8 +573,7 @@ def get_file_inf(sender, data, dpg):
                     dpg.add_selectable(label="Обработать все",
                                        callback=auto_make_measure, user_data=dpg,
                                        tag='start_set_' + str(count) + '_select')
-            dpg.bind_item_theme('start_' + str(count) + '_button',
-                                "Use_button_theme")
+            _theme.bind_use('start_' + str(count) + '_button')
             MEASURE_DATA.slot_count = count
             count = count + 1
 
@@ -672,7 +685,7 @@ def make_measure(sender, data, dpg):
                        label=numbers_res)
     process_measure(setupnum)
     update_result_table(dpg)
-    dpg.bind_item_theme(sender, 'Not_Use_button_theme')
+    _theme.bind_not_use(sender)
 
 
 # ============================================================================
@@ -696,11 +709,10 @@ def update_result_table(dpg):
         if dpg.does_item_exist(tag):
             dpg.delete_item(tag)
 
-    for item in dpg.get_all_items():
-        alias = dpg.get_item_alias(item)
-        if alias and len(alias) > 1:
-            if 'save_set_' in alias or 'print_set' in alias:
-                dpg.delete_item(alias)
+    for old_tag in _RES_DYNAMIC_TAGS:
+        if dpg.does_item_exist(old_tag):
+            dpg.delete_item(old_tag)
+    _RES_DYNAMIC_TAGS.clear()
 
     with dpg.group(parent="stat_result_window",
                    tag="result_view_table_container",
@@ -756,7 +768,7 @@ def update_result_table(dpg):
                         dpg.add_text(spc['Name'])
                         msk = MEASURE_DATA.get_msk(value['File_Slot'])
                         dpg.add_text(msk)
-                        dpg.add_text('ПСИ', color=_theme.PSI_RGB)
+                        _theme.text('ПСИ', role='psi')
                         stt = analyze_quality_control(value['Psi_Data_Status'])
                         dpg.add_text(stt['total'])
                         dpg.add_text(stt['passed'], color=_count_color(stt['passed'], 'passed'))
@@ -832,13 +844,9 @@ def update_result_table(dpg):
                                              callback=save_protokol_type,
                                              user_data=dpg)
                         if status['Print_PSI']:
-                            dpg.bind_item_theme(
-                                f"Print_bd_PSI_result_{value['Slot']}_button",
-                                "Not_Use_button_theme")
+                            _theme.bind_not_use(f"Print_bd_PSI_result_{value['Slot']}_button")
                         else:
-                            dpg.bind_item_theme(
-                                f"Print_bd_PSI_result_{value['Slot']}_button",
-                                "Use_button_theme")
+                            _theme.bind_use(f"Print_bd_PSI_result_{value['Slot']}_button")
 
                     if len(value['OTK_Data']) > 0:
                         with dpg.table_row(parent='result_view_table'):
@@ -846,7 +854,7 @@ def update_result_table(dpg):
                             dpg.add_text(value['File_Slot'])
                             dpg.add_text(spc['Name'])
                             dpg.add_text(msk)
-                            dpg.add_text('ОТК', color=_theme.OTK_RGB)
+                            _theme.text('ОТК', role='otk')
                             stt = analyze_quality_control(value['OTK_Data_Status'])
                             dpg.add_text(stt['total'])
                             dpg.add_text(stt['passed'], color=_count_color(stt['passed'], 'passed'))
@@ -913,13 +921,9 @@ def update_result_table(dpg):
                                                  callback=save_protokol_type,
                                                  user_data=dpg)
                             if status['Print_OTK']:
-                                dpg.bind_item_theme(
-                                    f"Print_bd_OTK_result_{value['Slot']}_button",
-                                    "Not_Use_button_theme")
+                                _theme.bind_not_use(f"Print_bd_OTK_result_{value['Slot']}_button")
                             else:
-                                dpg.bind_item_theme(
-                                    f"Print_bd_OTK_result_{value['Slot']}_button",
-                                    "Use_button_theme")
+                                _theme.bind_use(f"Print_bd_OTK_result_{value['Slot']}_button")
 
 
 def save_protokol_type(sender, data, dpg):

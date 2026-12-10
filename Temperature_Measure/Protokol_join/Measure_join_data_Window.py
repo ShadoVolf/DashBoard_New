@@ -97,8 +97,7 @@ def create_join_data_windows(dpg):
                              default_value=0.0, width=-1, height=10)
 
     try:
-        dpg.bind_item_theme('join_data_start_button', 'Use_button_theme_rt_3')
-        dpg.bind_item_theme("join_data_progress", 'progress_bar_theme')
+        pass
     except Exception:
         pass
     _theme.bind('join_data_window')
@@ -136,7 +135,7 @@ def _build_content(dpg):
             callback=lambda: dpg.set_value('protokol_id_select', ''),
         )
     dpg.add_text("Формат: 253799, 253216 или 253799-253216",
-                 color=(140, 140, 140))
+                 color=_theme.MUTED_RGB)
 
     dpg.add_separator()
 
@@ -197,7 +196,7 @@ def _build_content(dpg):
         )
     dpg.add_text(
         "Пусто - все номера. Формат: XL0001, XL0005-XL0025, ...",
-        color=(140, 140, 140),
+        color=_theme.MUTED_RGB,
     )
 
     with dpg.group(horizontal=True):
@@ -228,7 +227,7 @@ def _build_content(dpg):
     with dpg.group(horizontal=True):
         dpg.add_text("Результаты объединения:")
         dpg.add_text("-----------", tag='Result_measure_ID',
-                     color=(200, 220, 255))
+                     color=_theme.ACCENT_RGB)
 
     dpg.add_spacer(height=4)
 
@@ -250,7 +249,7 @@ def _build_content(dpg):
 def _build_search_panel(dpg):
     """Поиск замеров по частичному МСК и по номеру резонатора."""
     # ---------------- Поиск по МСК ----------------
-    dpg.add_text("Поиск по МСК:", color=(200, 220, 255))
+    dpg.add_text("Поиск по МСК:", color=_theme.ACCENT_RGB)
     with dpg.group(horizontal=True):
         dpg.add_input_text(
             tag='join_msk_search_input', width=240,
@@ -261,10 +260,10 @@ def _build_search_panel(dpg):
         dpg.add_button(label='Найти МСК', width=110,
                        callback=lambda: _on_msk_search(dpg))
     with dpg.group(horizontal=True):
-        dpg.add_text("МСК:", color=(180, 200, 230))
+        dpg.add_text("МСК:", color=_theme.MUTED_RGB)
         dpg.add_combo([], tag='join_msk_combo', width=260,
                       callback=lambda: _on_msk_selected(dpg))
-        dpg.add_text("Замер:", color=(180, 200, 230))
+        dpg.add_text("Замер:", color=_theme.MUTED_RGB)
         dpg.add_combo([], tag='join_mid_by_msk_combo', width=400,
                       callback=lambda: _on_mid_by_msk_selected(dpg))
         dpg.add_button(
@@ -276,7 +275,7 @@ def _build_search_panel(dpg):
     dpg.add_spacer(height=6)
 
     # ---------------- Поиск по номеру резонатора ----------------
-    dpg.add_text("Поиск по номеру резонатора:", color=(200, 220, 255))
+    dpg.add_text("Поиск по номеру резонатора:", color=_theme.ACCENT_RGB)
     with dpg.group(horizontal=True):
         dpg.add_input_text(
             tag='join_number_search_input', width=240,
@@ -287,7 +286,7 @@ def _build_search_panel(dpg):
         dpg.add_button(label='Найти', width=110,
                        callback=lambda: _on_number_search(dpg))
     with dpg.group(horizontal=True):
-        dpg.add_text("Найденные замеры:", color=(180, 200, 230))
+        dpg.add_text("Найденные замеры:", color=_theme.MUTED_RGB)
         dpg.add_combo([], tag='join_mid_by_number_combo', width=520,
                       callback=lambda: _on_mid_by_number_selected(dpg))
         dpg.add_button(
@@ -298,13 +297,13 @@ def _build_search_panel(dpg):
 
     dpg.add_spacer(height=4)
     with dpg.group(horizontal=True):
-        dpg.add_text("Информация:", color=(200, 220, 255))
+        dpg.add_text("Информация:", color=_theme.ACCENT_RGB)
         dpg.add_text("-", tag='join_measure_info',
-                     color=(180, 200, 230))
+                     color=_theme.MUTED_RGB)
     dpg.add_text(
         'После выбора нажмите "+ В список" - Measure_ID добавится '
         'в поле "Номера протоколов для объединения"',
-        color=(140, 140, 140),
+        color=_theme.MUTED_RGB,
     )
 
 

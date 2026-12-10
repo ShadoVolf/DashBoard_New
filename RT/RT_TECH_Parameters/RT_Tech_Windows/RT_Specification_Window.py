@@ -1,3 +1,4 @@
+from theme_settings import ui_theme
 import pandas as pd
 from sqlalchemy import create_engine
 from collections import OrderedDict
@@ -21,6 +22,7 @@ def create_spc_rt_window(dpg, spc_id):
                 with dpg.table_row():
                     dpg.add_text(param)
                     dpg.add_text(value)
+    ui_theme.bind('RT_spc_view_window')
 
 
 def get_vna_spc_data(spc_id):

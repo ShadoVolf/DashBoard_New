@@ -25,6 +25,7 @@ import traceback
 import dearpygui.dearpygui as dpg
 import pandas as pd
 
+from theme_settings import ui_theme
 from Auto_Protocol import constants as C
 from Auto_Protocol import db
 from Auto_Protocol import numbers_form
@@ -132,7 +133,9 @@ def _create_window(dpg):
             dpg.add_button(label="Создать задание",
                            tag=C.CREATE_JOB_BUTTON_TAG,
                            callback=on_create_job, user_data=dpg)
-            dpg.add_text('', tag=C.AP_STATUS_TEXT_TAG, color=(255, 210, 60))
+            ui_theme.bind_primary(C.CREATE_JOB_BUTTON_TAG)
+            dpg.add_text('', tag=C.AP_STATUS_TEXT_TAG, color=ui_theme.color_for("warn"))
+            ui_theme.register_text(C.AP_STATUS_TEXT_TAG, "warn")
 
         # ------------------------------------------------ вкладки ----------
         with dpg.tab_bar(tag=C.TAB_BAR_TAG):
@@ -164,6 +167,7 @@ def _create_window(dpg):
                 with dpg.group(tag=C.LOG_CONTAINER_TAG):
                     _build_log_table(dpg)
 
+    ui_theme.bind(C.MAIN_WINDOW_TAG)
     # запуск монитора и подписка UI на события
     controller.on_event = _on_controller_event
     controller.start()
@@ -338,7 +342,7 @@ def on_create_job(sender, data, dpg):
 
 
 def _set_status(dpg, text, error=False):
-    color = (255, 90, 90) if error else (120, 255, 120)
+    color = ui_theme.color_for("bad") if error else ui_theme.color_for("ok")
     try:
         dpg.configure_item(C.AP_STATUS_TEXT_TAG,
                            default_value=to_ascii(text), color=color)
@@ -467,16 +471,17 @@ def _rebuild_active_branch(dpg, df):
                     dpg.add_text(_s(job['Psi_Type']))
                     status_label = C.STATUS_LABELS.get(job['Status'],
                                                        job['Status'])
-                    color = ((255, 200, 60) if job['Status'] == C.ST_WAITING
-                             else (90, 200, 255) if job['Status'] ==
-                             C.ST_PROCESSING else (255, 90, 90))
+                    color = (ui_theme.color_for("warn") if job['Status'] == C.ST_WAITING
+                             else ui_theme.color_for("accent") if job['Status'] ==
+                             C.ST_PROCESSING else ui_theme.color_for("bad"))
                     dpg.add_text(status_label, color=color)
                     dpg.add_text(_s(job['Error_Text']))
                     if job['Status'] == C.ST_WAITING:
-                        dpg.add_button(label="Отменить",
-                                       small=True,
-                                       user_data=[dpg, int(job['ID'])],
-                                       callback=on_cancel_job)
+                        b_cancel = dpg.add_button(label="Отменить",
+                                                  small=True,
+                                                  user_data=[dpg, int(job['ID'])],
+                                                  callback=on_cancel_job)
+                        ui_theme.bind_danger(b_cancel)
 
 
 def _refresh_done(dpg):
@@ -513,8 +518,8 @@ def _refresh_done(dpg):
                     dpg.add_text(_output_label(job['Output_Mode']))
                     status_label = C.STATUS_LABELS.get(job['Status'],
                                                        job['Status'])
-                    color = ((120, 255, 120) if job['Status'] == C.ST_DONE
-                             else (200, 200, 200))
+                    color = (ui_theme.color_for("ok") if job['Status'] == C.ST_DONE
+                             else ui_theme.color_for("muted"))
                     dpg.add_text(status_label, color=color)
                     dpg.add_text(_s(job['Measure_ID']))
                     dpg.add_text(_s(job['Protocol_File']))
@@ -553,9 +558,9 @@ def _refresh_log(dpg):
                     dpg.add_text(_s(rec['Operator']))
                     dpg.add_text(_s(rec['Job_ID']))
                     level = str(rec['Level'] or 'INFO')
-                    color = ((255, 90, 90) if level == 'ERROR'
-                             else (255, 200, 60) if level == 'WARN'
-                             else (220, 220, 220))
+                    color = (ui_theme.color_for("bad") if level == 'ERROR'
+                             else ui_theme.color_for("warn") if level == 'WARN'
+                             else ui_theme.color_for("text"))
                     dpg.add_text(level, color=color)
                     dpg.add_text(_s(rec['Message']))
 

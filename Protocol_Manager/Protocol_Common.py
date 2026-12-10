@@ -3,6 +3,7 @@ import pandas as pd
 import dearpygui.dearpygui as dpg
 
 from Temperature_Measure import _layout
+from theme_settings import ui_theme
 from Archive_View.Archive_Data import (
     rename_fields_to_parameters, resolve_param_column,
     apply_rounding, build_archive_status_df,
@@ -68,8 +69,10 @@ def _show_dialog(tag: str, title: str, message: str,
         dpg.add_text(message, wrap=width - 40)
         dpg.add_spacer(height=10)
         with dpg.group(horizontal=True):
-            dpg.add_button(label="OK", width=120,
-                           callback=lambda: dpg.delete_item(tag))
+            btn_ok = dpg.add_button(label="OK", width=120,
+                                    callback=lambda: dpg.delete_item(tag))
+            ui_theme.bind_primary(btn_ok)
+    ui_theme.bind(tag)
 
 
 def _show_warning(title: str, message: str):
@@ -177,10 +180,10 @@ def _render_data_table(df, parent_container, table_tag, spc_map,
     if not spc_map.empty:
         mapped = apply_rounding(mapped, spc_map)
 
-    ROW_BAD_COLOR   = (255, 220, 100)
-    PARAM_BAD_COLOR = (255,  90,  90)
-    STATUS_GOOD     = (100, 220, 100)
-    STATUS_BAD      = (255,  90,  90)
+    ROW_BAD_COLOR   = ui_theme.color_for("warn")
+    PARAM_BAD_COLOR = ui_theme.color_for("bad")
+    STATUS_GOOD     = ui_theme.color_for("ok")
+    STATUS_BAD      = ui_theme.color_for("bad")
 
     n_col   = ('N' if 'N' in mapped.columns
                else ('Numbers' if 'Numbers' in mapped.columns else None))
@@ -226,7 +229,7 @@ def _render_data_table(df, parent_container, table_tag, spc_map,
                 for key, _, param_name in display_cols:
                     if key == '__status__':
                         if spc_map.empty:
-                            dpg.add_text('-', color=(140, 140, 140))
+                            ui_theme.hint('-')
                         elif is_rejected:
                             dpg.add_text('Брак', color=STATUS_BAD)
                         else:
@@ -268,7 +271,8 @@ def _pm_fill_norms(spc_name: str):
     if not spc_name:
         dpg.add_text("- спецификация не выбрана -",
                      parent=_C.PM_NORMS_GROUP, tag='pm_norms_hint',
-                     color=(140, 140, 140))
+                     color=ui_theme.color_for("muted"))
+        ui_theme.register_text('pm_norms_hint', "muted")
         return
 
     psi_type = _pm_current_psi_type()
@@ -276,7 +280,8 @@ def _pm_fill_norms(spc_name: str):
     if spc_map.empty:
         dpg.add_text(f"- нормы для '{_screen_safe(spc_name)}' не заданы -",
                      parent=_C.PM_NORMS_GROUP, tag='pm_norms_hint',
-                     color=(140, 140, 140))
+                     color=ui_theme.color_for("muted"))
+        ui_theme.register_text('pm_norms_hint', "muted")
         return
 
     if 'Order' in spc_map.columns:
@@ -310,14 +315,16 @@ def _pm_fill_arch_norms(spc_name, psi_type='ОТК'):
     if not spc_name:
         dpg.add_text("- спецификация не выбрана -",
                      parent=_C.PM_ARCH_NORMS_GROUP, tag='pm_arch_norms_hint',
-                     color=(140, 140, 140))
+                     color=ui_theme.color_for("muted"))
+        ui_theme.register_text('pm_arch_norms_hint', "muted")
         return
 
     spc_map = _pm_load_spc_map_for_display(spc_name, psi_type)
     if spc_map.empty:
         dpg.add_text(f"- нормы для '{_screen_safe(spc_name)}' не заданы -",
                      parent=_C.PM_ARCH_NORMS_GROUP, tag='pm_arch_norms_hint',
-                     color=(140, 140, 140))
+                     color=ui_theme.color_for("muted"))
+        ui_theme.register_text('pm_arch_norms_hint', "muted")
         return
 
     if 'Order' in spc_map.columns:

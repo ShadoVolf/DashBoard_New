@@ -3,6 +3,7 @@
 с постраничной навигацией.
 """
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 
 from .constants import (
     WIN_GRID_TAG, TAG_GRID_INFO, TAG_GRID_CONTENT, TAG_GRID_REFRESH,

@@ -447,7 +447,8 @@ def create_assistant_window(dpg_, pos=None, size=None):
 
         # ---- строка 1: выбор модели ----
         with dpg_.group(horizontal=True):
-            dpg_.add_text("Модель:", color=(170, 170, 170))
+            from theme_settings import ui_theme
+            ui_theme.text("Модель:", role="muted")
             keys = LLM.get_provider_keys()
             labels = [LLM.get_provider_label(k) for k in keys]
             dpg_.add_combo(labels, tag='llm_provider_combo',
@@ -457,15 +458,15 @@ def create_assistant_window(dpg_, pos=None, size=None):
                            callback=_on_provider_changed, user_data=dpg_)
             dpg_.add_button(label="Проверить", callback=check_llm,
                             user_data=dpg_, tag='llm_check_btn')
-            dpg_.add_text("", tag='llm_status_text',
-                          color=(200, 200, 200))
+            ui_theme.text("", tag='llm_status_text', role='text')
 
         # ---- строка 2: активная модель ----
         with dpg_.group(horizontal=True):
-            dpg_.add_text("Активная:", color=(170, 170, 170))
+            ui_theme.text("Активная:", role="muted")
             dpg_.add_text(LLM.get_active_model_name(),
                           tag='llm_active_model_text',
-                          color=(200, 220, 255))
+                          color=ui_theme.ACCENT_RGB)
+            ui_theme.register_text('llm_active_model_text', 'accent')
 
         dpg_.add_separator()
 
@@ -477,7 +478,8 @@ def create_assistant_window(dpg_, pos=None, size=None):
                 "  - \"Какие МСК добавлены?\"\n"
                 "  - \"Покажи статистику по Fr в слоте 1\"\n"
                 "  - \"Выход годных по Q в слоте 2 для МСК <имя>\"",
-                color=(150, 150, 150))
+                color=ui_theme.MUTED_RGB)
+            ui_theme.register_text(dpg_.last_item(), 'muted')
 
         dpg_.add_separator()
 
@@ -493,8 +495,9 @@ def create_assistant_window(dpg_, pos=None, size=None):
                             callback=run_nl_query, user_data=dpg_)
             dpg_.add_button(label='Очистить лог',
                             callback=clear_assistant_log, user_data=dpg_)
-            dpg_.add_text("", tag='assistant_status',
-                          color=(255, 220, 150))
+            ui_theme.text("", tag='assistant_status', role='warn')
+    ui_theme.bind('assistant')
+    ui_theme.bind_primary('assistant_ask_btn')
 def _clear_assistant_input(dpg_):
     """Очистить поле ввода и вернуть в него фокус."""
     try:
@@ -3884,7 +3887,7 @@ def _run_nl_query_impl(sender, data, dpg_):
         dpg_.set_value('assistant_status', 'Думаю...')
     dpg_.set_value('assistant_input', '')
 
-    _append_assistant_log(dpg_, f"Вы: {text}", color=(180, 220, 255))
+    _append_assistant_log(dpg_, f"Вы: {text}", color=ui_theme.ACCENT_RGB)
 
     _ASSISTANT_TASK.submit(LLM.nl_query, text, executor,
                            msk_names=msk_names, field=field)
@@ -3956,7 +3959,7 @@ def run_nl_query_3(sender, data, dpg_):
         dpg_.set_value('assistant_status', 'Думаю...')
     dpg_.set_value('assistant_input', '')
 
-    _append_assistant_log(dpg_, f"Вы: {text}", color=(180, 220, 255))
+    _append_assistant_log(dpg_, f"Вы: {text}", color=ui_theme.ACCENT_RGB)
 
     _ASSISTANT_TASK.submit(LLM.nl_query, text, executor,
                            msk_names=msk_names, field=field)
@@ -4030,13 +4033,13 @@ def _poll_assistant(dpg_):
     try:
         if status == "ok":
             _append_assistant_log(
-                dpg_, f"Ассистент: {val}", color=(200, 255, 200))
+                dpg_, f"Ассистент: {val}", color=ui_theme.OK_RGB)
             _refresh_ui_after_llm(dpg_)
             if _LAST_REPORT_CONTEXT.get('plots'):
                 _finalize_nl_report(dpg_)
         else:
             _append_assistant_log(
-                dpg_, f"Ошибка LLM: {val}", color=(255, 150, 150))
+                dpg_, f"Ошибка LLM: {val}", color=ui_theme.BAD_RGB)
             LLM.close_figures(_LAST_REPORT_CONTEXT.get('plots'))
             _LAST_REPORT_CONTEXT['plots'] = []
     except Exception as e:
@@ -4061,14 +4064,14 @@ def _poll_assistant_4(dpg_):
     status, val = res
     if status == "ok":
         _append_assistant_log(dpg_, f"Ассистент: {val}",
-                              color=(200, 255, 200))
+                              color=ui_theme.OK_RGB)
         _refresh_ui_after_llm(dpg_)
         # NEW: если во время запроса собирались графики - сохраняем PDF
         if _LAST_REPORT_CONTEXT.get('plots'):
             _finalize_nl_report(dpg_)
     else:
         _append_assistant_log(dpg_, f"Ошибка LLM: {val}",
-                              color=(255, 150, 150))
+                              color=ui_theme.BAD_RGB)
         # даже при ошибке закрываем фигуры, если они накопились
         LLM.close_figures(_LAST_REPORT_CONTEXT.get('plots'))
         _LAST_REPORT_CONTEXT['plots'] = []
@@ -4350,7 +4353,7 @@ def _finalize_nl_report(dpg_):
             (f"PDF: {path}  "
              f"(графиков: {len(all_plots)}, "
              f"таблиц: {len(tables_to_save)})"),
-            color=(180, 220, 180),
+            color=ui_theme.OK_RGB,
         )
         try:
             LLM.open_file(path)
@@ -4358,7 +4361,7 @@ def _finalize_nl_report(dpg_):
             _log(f'[_finalize_nl_report] open_file: {e}')
     else:
         _append_assistant_log(dpg_, f"PDF не создан: {msg}",
-                              color=(255, 150, 150))
+                              color=ui_theme.BAD_RGB)
 
 
 

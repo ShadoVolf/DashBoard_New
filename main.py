@@ -68,8 +68,8 @@ monitors = get_monitors()
 # Вывод размеров каждого монитора
 setup_fonts(dpg, 'MonoCondensed')
 # Устанавливаем размеры окна
-window_width = 400
-window_height = 150
+window_width = 440
+window_height = 230
 '''
 if "NUITKA_ONEFILE_PARENT" in os.environ:
    splash_filename = os.path.join(
@@ -110,15 +110,22 @@ screen_height = dpg.get_viewport_height()
 # Вычисление позиций для центрирования окна
 pos_x = (screen_width - window_width) // 2
 pos_y = (screen_height - window_height) // 2
-with dpg.window(label="Авторизация", width=window_width, height=window_height, pos=(pos_x, pos_y), tag='login'):
-    cmb_Login = dpg.add_combo(label='Пользователь', tag='cmb_login')
+from Options import get_ui_theme
+from theme_settings import ui_theme
+
+with dpg.window(label="Авторизация", width=window_width, height=window_height, pos=(pos_x, pos_y), tag='login', no_collapse=True):
+    ui_theme.section("Вход в систему")
+    ui_theme.hint("Выберите пользователя и введите пароль или штрих-код.")
+    cmb_Login = dpg.add_combo(label='Пользователь', tag='cmb_login', width=240)
     edt_pass = dpg.add_input_text(label='Пароль', password=True, on_enter=True, callback=open_main_window,
-                                  tag='password')
+                                  tag='password', width=240)
     edt_id = dpg.add_input_text(label='Идентификатор', decimal=True, on_enter=True, callback=open_main_window,
-                                tag='bar_code')
+                                tag='bar_code', width=240)
 fill_list(dpg, 'cmb_login')
 
 load_themes(dpg)
+ui_theme.apply_theme(get_ui_theme())
+ui_theme.bind('login')
 
 dpg.setup_dearpygui()
 dpg.show_viewport()

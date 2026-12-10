@@ -1,6 +1,7 @@
 """Сборка фильтр-бара, инфо-панели, заполнение таблицы/норм/инфо, lookup UI."""
 import pandas as pd
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 
 from ResonatorGraph import open_for_measure_id, open_for_msk
 
@@ -156,7 +157,7 @@ def _build_filter_bar():
 
     # Источник данных
     with dpg.group(horizontal=True):
-        dpg.add_text("Источник данных:", color=(180, 220, 255))
+        dpg.add_text("Источник данных:", color=ui_theme.ACCENT_RGB)
         dpg.add_combo([lbl for lbl, _, _ in SOURCES],
                       tag='archive_source_combo',
                       width=160, default_value='Основная',
@@ -218,7 +219,7 @@ def _build_filter_bar():
                              tag='archive_only_good_check')
         with dpg.group(width=130):
             dpg.add_spacer(height=18)
-            dpg.add_button(label='Загрузить', width=130,
+            dpg.add_button(label='Загрузить', tag='archive_load_btn', width=130,
                            callback=lambda s, a: reload_archive_data())
 
     # Номера
@@ -257,12 +258,12 @@ def _build_info_panel():
         print_archive_presentation_protocol, print_archive_temperatures,
         print_archive_protocol_selected, print_archive_msk_label,
     )
-    dpg.add_text("Информация о записи", color=(180, 220, 255))
+    dpg.add_text("Информация о записи", color=ui_theme.ACCENT_RGB)
     dpg.add_separator()
 
     def info_row(label, tag):
         with dpg.group(horizontal=True):
-            dpg.add_text(f"{label}:", color=(150, 200, 255))
+            dpg.add_text(f"{label}:", color=ui_theme.MUTED_RGB)
             dpg.add_text("", tag=tag)
 
     info_row("МСК", 'archive_info_msk')
@@ -275,9 +276,9 @@ def _build_info_panel():
     info_row("Записей", 'archive_info_count')
 
     dpg.add_separator()
-    dpg.add_text("Параметры спецификации", color=(180, 220, 255))
+    dpg.add_text("Параметры спецификации", color=ui_theme.ACCENT_RGB)
     with dpg.group(horizontal=True):
-        dpg.add_text("Тип протокола:", color=(150, 200, 255))
+        dpg.add_text("Тип протокола:", color=ui_theme.MUTED_RGB)
         dpg.add_combo(['ПСИ', 'ОТК'],
                       tag='archive_psi_type_combo', width=120,
                       default_value='ОТК',
@@ -285,7 +286,7 @@ def _build_info_panel():
 
     with dpg.group(tag=NORMS_GROUP):
         dpg.add_text("- спецификация не выбрана -",
-                     tag='archive_norms_hint', color=(140, 140, 140))
+                     tag='archive_norms_hint', color=ui_theme.MUTED_RGB)
 
     # ---- Протоколы ----
     dpg.add_separator()
@@ -313,7 +314,7 @@ def _build_info_panel():
                        tag='archive_print_temps_button',
                        callback=lambda s, a: print_archive_temperatures())
         dpg.add_spacer(height=4)
-        dpg.add_text("Печать выбранного замера", color=(180, 220, 255))
+        dpg.add_text("Печать выбранного замера", color=ui_theme.ACCENT_RGB)
         dpg.add_combo([], tag='archive_print_measure_combo', width=-1)
         dpg.add_button(label='Печать выбранного', width=-1, height=28,
                        callback=lambda s, a: print_archive_protocol_selected())
@@ -336,7 +337,7 @@ def _build_info_panel():
 
     # ---- Инструменты ----
     dpg.add_separator()
-    dpg.add_text("Инструменты", color=(180, 220, 255))
+    dpg.add_text("Инструменты", color=ui_theme.ACCENT_RGB)
     dpg.add_button(label='Справочник номеров...', width=-1, height=28,
                    tag='archive_lookup_button',
                    callback=lambda s, a: _open_lookup_window())
@@ -350,12 +351,12 @@ def _build_info_panel_1():
     from .Archive_Transfer_UI import (
         _on_open_overwrite, _on_open_archive, _on_open_actions_log,
     )
-    dpg.add_text("Информация о записи", color=(180, 220, 255))
+    dpg.add_text("Информация о записи", color=ui_theme.ACCENT_RGB)
     dpg.add_separator()
 
     def info_row(label, tag):
         with dpg.group(horizontal=True):
-            dpg.add_text(f"{label}:", color=(150, 200, 255))
+            dpg.add_text(f"{label}:", color=ui_theme.MUTED_RGB)
             dpg.add_text("", tag=tag)
 
     info_row("МСК", 'archive_info_msk')
@@ -368,9 +369,9 @@ def _build_info_panel_1():
     info_row("Записей", 'archive_info_count')
 
     dpg.add_separator()
-    dpg.add_text("Параметры спецификации", color=(180, 220, 255))
+    dpg.add_text("Параметры спецификации", color=ui_theme.ACCENT_RGB)
     with dpg.group(horizontal=True):
-        dpg.add_text("Тип протокола:", color=(150, 200, 255))
+        dpg.add_text("Тип протокола:", color=ui_theme.MUTED_RGB)
         dpg.add_combo(['ПСИ', 'ОТК'],
                       tag='archive_psi_type_combo',
                       width=120,
@@ -378,7 +379,7 @@ def _build_info_panel_1():
                       callback=_on_psi_type_changed)
 
     with dpg.group(tag=NORMS_GROUP):
-        dpg.add_text("- спецификация не выбрана -", color=(140, 140, 140))
+        dpg.add_text("- спецификация не выбрана -", color=ui_theme.MUTED_RGB)
 
     dpg.add_separator()
     dpg.add_button(label='Печать всех протоколов', width=-1, height=32,
@@ -396,13 +397,13 @@ def _build_info_panel_1():
                    callback=lambda s, a: print_archive_temperatures())
 
     dpg.add_separator()
-    dpg.add_text("Печать выбранного замера", color=(180, 220, 255))
+    dpg.add_text("Печать выбранного замера", color=ui_theme.ACCENT_RGB)
     dpg.add_combo([], tag='archive_print_measure_combo', width=-1)
     dpg.add_button(label='Печать выбранного замера',
                    width=-1, height=30,
                    callback=lambda s, a: print_archive_protocol_selected())
     dpg.add_separator()
-    dpg.add_text("Просмотр в других модулях", color=(180, 220, 255))
+    dpg.add_text("Просмотр в других модулях", color=ui_theme.ACCENT_RGB)
     dpg.add_button(label='Открыть в Графиках', width=-1, height=32,
                    tag='archive_open_graphs_button',
                    callback=lambda s, a: _on_open_in_graphs())
@@ -422,7 +423,7 @@ def _build_info_panel_1():
     # ---- Удаление номеров резонаторов ----
     dpg.add_separator()
     dpg.add_text("Управление номерами резонаторов",
-                 color=(180, 220, 255))
+                 color=ui_theme.ACCENT_RGB)
     dpg.add_button(label='Удалить номер(а) из замера...',
                    width=-1, height=30,
                    tag='archive_delete_button',
@@ -435,14 +436,14 @@ def _build_info_panel_1():
     # ---- Источник данных ----
     from .Archive_Transfer_UI import on_source_changed, SOURCES
     with dpg.group(horizontal=True):
-        dpg.add_text("Источник данных:", color=(180, 220, 255))
+        dpg.add_text("Источник данных:", color=ui_theme.ACCENT_RGB)
         dpg.add_combo([lbl for lbl, _, _ in SOURCES],
                       tag='archive_source_combo',
                       width=160, default_value='Основная',
                       callback=on_source_changed)
 
     dpg.add_separator()
-    dpg.add_text("Управление таблицами", color=(180, 220, 255))
+    dpg.add_text("Управление таблицами", color=ui_theme.ACCENT_RGB)
     dpg.add_button(label='Перезапись: временная → основная',
                    width=-1, height=30,
                    tag='archive_overwrite_button',
@@ -456,9 +457,9 @@ def _build_info_panel_1():
                    tag='archive_actions_log_button',
                    callback=lambda s, a: _on_open_actions_log())
     dpg.add_text("Справочник номеров резонаторов",
-                 color=(180, 220, 255))
+                 color=ui_theme.ACCENT_RGB)
     dpg.add_text("***", tag='archive_lookup_status',
-                 color=(150, 200, 255))
+                 color=ui_theme.MUTED_RGB)
     dpg.add_button(label='Проверить', width=-1,
                    callback=lambda s, a: _on_lookup_check())
     dpg.add_button(label='Досинхронизировать', width=-1,
@@ -478,7 +479,7 @@ def _fill_table(df: pd.DataFrame):
     if df is None or df.empty:
         dpg.set_value('archive_status_text', 'Данные не найдены')
         dpg.add_text("- нет данных -", parent=TABLE_CONTAINER,
-                     tag='archive_table_hint', color=(140, 140, 140))
+                     tag='archive_table_hint', color=ui_theme.MUTED_RGB)
         return
 
     spc_name = _resolve_display_spc(df)
@@ -552,7 +553,7 @@ def _fill_table(df: pd.DataFrame):
     if not display_cols:
         dpg.set_value('archive_status_text', 'Нет столбцов для отображения')
         dpg.add_text("- нет столбцов по спецификации -",
-                     parent=TABLE_CONTAINER, color=(140, 140, 140))
+                     parent=TABLE_CONTAINER, color=ui_theme.MUTED_RGB)
         return
 
     ROW_BAD_COLOR      = (255, 220, 100)
@@ -596,7 +597,7 @@ def _fill_table(df: pd.DataFrame):
                 for key, _, param_name in display_cols:
                     if key == '__status__':
                         if spc_map.empty:
-                            dpg.add_text('-', color=(140, 140, 140))
+                            dpg.add_text('-', color=ui_theme.MUTED_RGB)
                         elif is_rejected:
                             dpg.add_text('Брак', color=STATUS_BAD)
                         else:
@@ -675,7 +676,7 @@ def _fill_table_1(df: pd.DataFrame):
     if df is None or df.empty:
         dpg.set_value('archive_status_text', 'Данные не найдены')
         dpg.add_text("- нет данных -", parent=TABLE_CONTAINER,
-                     tag='archive_table_hint', color=(140, 140, 140))
+                     tag='archive_table_hint', color=ui_theme.MUTED_RGB)
         return
 
     spc_name = _resolve_display_spc(df)
@@ -745,7 +746,7 @@ def _fill_table_1(df: pd.DataFrame):
     if not display_cols:
         dpg.set_value('archive_status_text', 'Нет столбцов для отображения')
         dpg.add_text("- нет столбцов по спецификации -",
-                     parent=TABLE_CONTAINER, color=(140, 140, 140))
+                     parent=TABLE_CONTAINER, color=ui_theme.MUTED_RGB)
         return
 
     ROW_BAD_COLOR      = (255, 220, 100)
@@ -789,7 +790,7 @@ def _fill_table_1(df: pd.DataFrame):
                 for key, _, param_name in display_cols:
                     if key == '__status__':
                         if spc_map.empty:
-                            dpg.add_text('-', color=(140, 140, 140))
+                            dpg.add_text('-', color=ui_theme.MUTED_RGB)
                         elif is_rejected:
                             dpg.add_text('Брак', color=STATUS_BAD)
                         else:
@@ -868,7 +869,7 @@ def _fill_norms(spc_name: str):
     if not spc_name:
         dpg.add_text("- спецификация не выбрана -",
                      parent=NORMS_GROUP, tag='archive_norms_hint',
-                     color=(140, 140, 140))
+                     color=ui_theme.MUTED_RGB)
         return
 
     psi_type = _current_psi_type()
@@ -876,7 +877,7 @@ def _fill_norms(spc_name: str):
     if spc_map.empty:
         dpg.add_text("- нормы не заданы -",
                      parent=NORMS_GROUP, tag='archive_norms_hint',
-                     color=(140, 140, 140))
+                     color=ui_theme.MUTED_RGB)
         return
 
     if 'Order' in spc_map.columns:

@@ -3,6 +3,7 @@ from PIL import Image
 import numpy as np
 
 import Options
+from theme_settings import ui_theme
 from RT.RT_TECH_Parameters.RT_Data import RT_DATA
 from RT.RT_TECH_Parameters.RT_Tech_Windows.RT_Control_Manual import get_res_state_color
 from RT.RT_TECH_Parameters.RT_Tech_Windows.RT_R_Magazine_Window import create_rt_r_magazine_window
@@ -110,6 +111,7 @@ class LampController:
             main_group = self.dpg.add_group(horizontal=True, horizontal_spacing=20)
             for i in range(5):
                 self._create_lamp_element(main_group, i)
+        ui_theme.bind(self.window_tag)
 
     @staticmethod
     def _show_r_window(sender, data, dpg):

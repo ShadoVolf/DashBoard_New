@@ -4,6 +4,7 @@ import logging
 import threading
 
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 import pandas as pd
 
 from .PhaseNoise_Constants import (
@@ -280,21 +281,21 @@ def _on_add_to_psi_1():
 
 def build_info_panel():
     with dpg.group(horizontal=True):
-        dpg.add_text("График PN(Freq)", color=(180, 220, 255))
+        dpg.add_text("График PN(Freq)", color=ui_theme.ACCENT_RGB)
         dpg.add_spacer(width=12)
         dpg.add_button(label="Увеличить", width=100, callback=lambda: series_ui.on_enlarge())
     with dpg.child_window(height=340, tag=GRAPH_CONTAINER, border=True):
-        dpg.add_text("(график появится после <Загрузить>)", color=(120, 120, 120))
+        dpg.add_text("(график появится после <Загрузить>)", color=ui_theme.MUTED_RGB)
     dpg.add_separator()
-    dpg.add_text("Спецификация ФШ", color=(180, 220, 255))
+    dpg.add_text("Спецификация ФШ", color=ui_theme.ACCENT_RGB)
     with dpg.group(tag=NORMS_GROUP):
-        dpg.add_text("- спецификация не выбрана -", tag="pn_norms_hint", color=(140, 140, 140))
+        dpg.add_text("- спецификация не выбрана -", tag="pn_norms_hint", color=ui_theme.MUTED_RGB)
     dpg.add_separator()
-    dpg.add_text("Статистика по отстройкам", color=(180, 220, 255))
+    dpg.add_text("Статистика по отстройкам", color=ui_theme.ACCENT_RGB)
     with dpg.child_window(height=160, tag=STATS_GROUP, border=True):
-        dpg.add_text("- загрузите данные -", color=(140, 140, 140))
+        dpg.add_text("- загрузите данные -", color=ui_theme.MUTED_RGB)
     dpg.add_separator()
-    dpg.add_text("Действия", color=(180, 220, 255))
+    dpg.add_text("Действия", color=ui_theme.ACCENT_RGB)
     # в PhaseNoise_UI.py, внутри build_action_panel (рядом с другими кнопками)
 
     dpg.add_button(
@@ -312,8 +313,8 @@ def build_info_panel():
     dpg.add_button(label="Экспорт (протокол+графики)", width=-1, height=26, callback=lambda s, a: _on_pdf("both"))
     dpg.add_button(label="Только графики PDF", width=-1, height=26, callback=lambda s, a: _on_pdf("graphs"))
     dpg.add_separator()
-    dpg.add_text("Справочник номеров", color=(180, 220, 255))
-    dpg.add_text("не проверен", tag=LOOKUP_STATUS_TAG, color=(150, 200, 255), wrap=400)
+    dpg.add_text("Справочник номеров", color=ui_theme.ACCENT_RGB)
+    dpg.add_text("не проверен", tag=LOOKUP_STATUS_TAG, color=ui_theme.ACCENT_RGB, wrap=400)
     dpg.add_button(label="Проверить", width=-1, height=26, callback=lambda s, a: _on_lookup_check())
     dpg.add_button(label="Досинхронизировать", width=-1, height=26, callback=lambda s, a: _on_lookup_sync(False))
     dpg.add_button(label="Полная пересборка", width=-1, height=26, callback=lambda s, a: _on_lookup_sync(True))
@@ -458,21 +459,21 @@ def _fill_norms(spc: str | None, norms: list | None = None):
     dpg.delete_item(NORMS_GROUP, children_only=True)
     if norms is None:
         if not spc:
-            dpg.add_text("- спецификация не выбрана -", parent=NORMS_GROUP, color=(140, 140, 140))
+            dpg.add_text("- спецификация не выбрана -", parent=NORMS_GROUP, color=ui_theme.MUTED_RGB)
             return
         norms = ensure_norms(build_norms(load_specification(spc)))
     if not norms:
-        dpg.add_text("Нет отстроек", parent=NORMS_GROUP, color=(180, 140, 80))
+        dpg.add_text("Нет отстроек", parent=NORMS_GROUP, color=ui_theme.WARN_RGB)
         return
     note = ""
     if spc:
         raw = build_norms(load_specification(spc))
         if not raw:
             note = " (стандарт 1/10/100/1000 Гц)"
-        dpg.add_text(f"Spc: {spc}{note}", parent=NORMS_GROUP, color=(150, 200, 255))
+        dpg.add_text(f"Spc: {spc}{note}", parent=NORMS_GROUP, color=ui_theme.ACCENT_RGB)
     else:
         dpg.add_text("Отстройки (стандарт 1/10/100/1000 Гц)", parent=NORMS_GROUP,
-                     color=(150, 200, 255))
+                     color=ui_theme.ACCENT_RGB)
     for nm in norms:
         vmin, vmax = nm.get("min"), nm.get("max")
         vmin_s = f"{vmin:g}" if vmin is not None else "---"
@@ -485,7 +486,7 @@ def _fill_norms(spc: str | None, norms: list | None = None):
 def _fill_stats(measurements: pd.DataFrame, norms: list[dict]):
     dpg.delete_item(STATS_GROUP, children_only=True)
     if measurements is None or measurements.empty or not norms:
-        dpg.add_text("- нет данных -", parent=STATS_GROUP, color=(140, 140, 140))
+        dpg.add_text("- нет данных -", parent=STATS_GROUP, color=ui_theme.MUTED_RGB)
         return
     oy = overall_yield(measurements, norms)
     pct = oy["pct_good"]

@@ -2,6 +2,7 @@
 import numpy as np
 import dearpygui.dearpygui as dpg
 
+from theme_settings import ui_theme
 import Statistik.Data
 from Statistik.Operations import create_normal_dev, get_measure_parameters_for_slot
 from Statistik.Operations import get_resonator_types
@@ -56,7 +57,7 @@ def create_filtrnom_window(sender, data, dpg_):
                                     tag='add_data_slot', callback=add_del_slot)
                 dpg_.add_selectable(label="Удалить", user_data=dpg_,
                                     tag='del_data_slot', callback=add_del_slot)
-        dpg_.add_text("Выбор типа данных")
+        ui_theme.section("Параметры и нормы")
         # Tmax/Tmin есть только в psidata (замер ПСИ): если среди
         # активных слотов есть ПСИ (Value=6) — включаем их в список.
         try:
@@ -73,10 +74,12 @@ def create_filtrnom_window(sender, data, dpg_):
         with dpg_.table(header_row=True, row_background=True,
                         borders_innerH=True, borders_outerH=True,
                         borders_innerV=True, borders_outerV=True,
+                        scrollY=True, scrollX=True, freeze_rows=1, height=-1,
                         user_data=dpg_, tag='spc_norm_table', label='Нормы'):
             dpg_.add_table_column(label='Параметр')
             dpg_.add_table_column(label='Норма снизу')
             dpg_.add_table_column(label='Норма сверху')
+    ui_theme.bind('Filtr')
 
 def create_nom_window(dpg_):
     if dpg_.does_item_exist('Nomenklatura'):
@@ -86,7 +89,7 @@ def create_nom_window(dpg_):
     with dpg_.window(label="Выбор номенклатуры", width=L['left_w'],
                      height=L['nom_h'], pos=(L['left_x'], L['nom_y']),
                      tag='Nomenklatura'):
-        dpg_.add_text("Номенклатура")
+        ui_theme.section("Номенклатура")
         resonator_types = get_resonator_types()
         dpg_.add_combo(resonator_types, label='Тип резонатора', user_data=dpg_,
                        callback=get_res_nom, tag='type_select')
@@ -102,6 +105,7 @@ def create_nom_window(dpg_):
 
         dpg_.add_combo(label='Спецификация', user_data=dpg_,
                        tag='spc_select', callback=get_msk_list)
+    ui_theme.bind('Nomenklatura')
 
 def create_msk_window(dpg_):
     if dpg_.does_item_exist('MSK'):
@@ -112,7 +116,8 @@ def create_msk_window(dpg_):
     with dpg_.window(label="Выбор МСК", width=L['left_w'],
                      height=L['msk_h'], pos=(L['left_x'], L['msk_y']),
                      tag='MSK'):
-        dpg_.add_text("Список МСК (ЛКМ - выбрать, ПКМ - меню)")
+        ui_theme.section("Список МСК")
+        ui_theme.hint("ЛКМ - выбрать, ПКМ - меню")
 
         # --- поиск ---
         with dpg_.group(horizontal=True):
@@ -133,8 +138,7 @@ def create_msk_window(dpg_):
                             callback=select_last_n_msks, user_data=dpg_)
             dpg_.add_button(label='Снять все',
                             callback=clear_msk_selection, user_data=dpg_)
-        dpg_.add_text("(N применяется к видимому списку, сортировка по дате)",
-                      color=(160, 160, 160))
+        ui_theme.hint("(N применяется к видимому списку, сортировка по дате)")
 
         # --- единый контейнер списка ---
         with dpg_.child_window(tag='msk_list_container',
@@ -143,6 +147,8 @@ def create_msk_window(dpg_):
                             scrollY=True, height=-1):
                 dpg_.add_table_column(label='МСК', width_stretch=True,
                                       init_width_or_weight=1.0)
+    ui_theme.bind('MSK')
+    ui_theme.bind_primary('last_n_btn')
 
 def create_msk_window_4(dpg_):
     if dpg_.does_item_exist('MSK'):
@@ -153,7 +159,8 @@ def create_msk_window_4(dpg_):
     with dpg_.window(label="Выбор МСК", width=L['left_w'],
                      height=L['msk_h'], pos=(L['left_x'], L['msk_y']),
                      tag='MSK'):
-        dpg_.add_text("Список МСК (ЛКМ - выбрать, ПКМ - меню)")
+        ui_theme.section("Список МСК")
+        ui_theme.hint("ЛКМ - выбрать, ПКМ - меню")
 
         with dpg_.group(horizontal=True):
             dpg_.add_text("Поиск")
@@ -172,6 +179,8 @@ def create_msk_window_4(dpg_):
                             scrollY=True, height=-1):
                 dpg_.add_table_column(label='МСК', width_stretch=True,
                                       init_width_or_weight=1.0)
+    ui_theme.bind('MSK')
+    ui_theme.bind_primary('last_n_btn')
 
 
 
@@ -198,6 +207,7 @@ def create_plot_window(dpg_):
             dpg_.fit_axis_data('y_axis')
     ch = dpg_.get_item_children('graph_plot', 0)
     Statistik.Data.Data.plot_children.append(ch)
+    ui_theme.bind('Stat_plot')
 
 
 def create_result_table_window(dpg_):
@@ -238,7 +248,7 @@ def create_result_table_window(dpg_):
                                   tag='clear_check', default_value=False,
                                   callback=mes_select, user_data=dpg_)
                 dpg_.add_separator()
-                dpg_.add_text("Тип данных", color=(200, 200, 255))
+                dpg_.add_text("Тип данных", color=ui_theme.color_for("header"))
                 dpg_.add_combo(data_types['Name'].tolist(),
                                tag='data_slot_select', width=220,
                                default_value=default_slot)
@@ -272,6 +282,7 @@ def create_result_table_window(dpg_):
                 dpg_.add_table_column(label='Всего', tag='Count',
                                       width_fixed=True, init_width_or_weight=60)
                 dpg_.add_table_column(label='Выход годных', tag='out')
+    ui_theme.bind('result_window')
 
 
 def create_result_msk_table_window(dpg_):
@@ -286,6 +297,7 @@ def create_result_msk_table_window(dpg_):
         with dpg_.table(header_row=True, row_background=True,
                         borders_innerH=True, borders_outerH=True,
                         borders_innerV=True, borders_outerV=True,
+                        scrollY=True, scrollX=True, freeze_rows=1, height=-1,
                         user_data=dpg_, tag='result_msk_table'):
             dpg_.add_table_column(label='N', width_fixed=True,
                                   init_width_or_weight=30)
@@ -309,6 +321,7 @@ def create_result_msk_table_window(dpg_):
             dpg_.add_table_column(label='Всего', width_fixed=True,
                                   init_width_or_weight=60)
             dpg_.add_table_column(label='Выход годных')
+    ui_theme.bind('result_msk_window')
 
 
 def create_action_window(dpg_):
@@ -319,8 +332,8 @@ def create_action_window(dpg_):
     with dpg_.window(label="Действия", width=L['mid_w'],
                      height=L['act_h'], pos=(L['mid_x'], L['act_y']),
                      tag='actions'):
-        dpg_.add_text("МСК", tag='msk_text_label', color=[255, 0, 0])
-        dpg_.bind_item_font('msk_text_label', 'second_font')
+        ui_theme.text("МСК", tag='msk_text_label', role='accent')
+        ui_theme.bind_font_bold('msk_text_label')
         data_types = Statistik.Data.Data.get_measure_type_list()
         active_slot_list = Statistik.Data.Data.get_active_data()
         dpg_.add_separator()
@@ -346,7 +359,7 @@ def create_action_window(dpg_):
         dpg_.add_separator()
         # NEW — группа LLM
         with dpg_.group(horizontal=True):
-            dpg_.add_text("LLM:", color=(200, 200, 255))
+            ui_theme.text("LLM:", role='accent')
             dpg_.add_button(label='Отчёт', tag='llm_report_btn',
                             user_data=dpg_, callback=run_llm_report)
             dpg_.add_button(label='Стоп', tag='llm_report_stop_btn',
@@ -368,6 +381,11 @@ def create_action_window(dpg_):
                         default_value=False, tag=tag_str,
                         callback=update_slot_use_data, user_data=dpg_)
                     dpg_.add_text("0 шт.", tag=tag_str2)
+    ui_theme.bind('actions')
+    ui_theme.bind_primary('add_data_button')
+    ui_theme.bind_danger('del_data_button')
+    ui_theme.bind_danger('del_all_data_button')
+    ui_theme.bind_danger('llm_report_stop_btn')
 
 def create_data_signal_windows(dpg_):
     if dpg_.does_item_exist('view_msk'):
@@ -410,8 +428,8 @@ def create_data_signal_windows(dpg_):
                                     tag='msk_info_header',
                                     default_open=not is_multi):
             with dpg_.child_window(tag='msk_info_area', height=-1, width=-1):
-                dpg_.add_text("Клик по МСК в списке - информация о ней",
-                              color=(150, 150, 150))
+                ui_theme.hint("Клик по МСК в списке - информация о ней")
+    ui_theme.bind('view_msk')
 
 
 
@@ -435,6 +453,7 @@ def create_plot_msk_window(dpg_):
             dpg_.fit_axis_data('y_axis_msk')
     ch = dpg_.get_item_children('graph_plot_msk', 0)
     Statistik.Data.Data.plot1_children.append(ch)
+    ui_theme.bind('view_msk_plot')
 
 
 # ===========================================================================

@@ -7,6 +7,7 @@ import datetime
 import traceback
 
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 
 from .constants import (
     WIN_TAG, WIN_CTRL_TAG, WIN_METRICS_TAG, OPT_TAG, ERR_TAG, PLOT_TAG,
@@ -391,13 +392,13 @@ def _show_statistics(stats):
     else:
         head = (f"МСК {controller.msk}  |  {stats['label']} "
                 f"при T = {stats['T_ref']:.1f} C")
-    dpg.add_text(head, parent=TAG_METRICS_GROUP, color=(200, 200, 255))
+    dpg.add_text(head, parent=TAG_METRICS_GROUP, color=ui_theme.ACCENT_RGB)
     dpg.add_separator(parent=TAG_METRICS_GROUP)
 
     if stats.get("skipped"):
         dpg.add_text(
             f"Пропущено (нет данных при T_ref): {len(stats['skipped'])}",
-            parent=TAG_METRICS_GROUP, color=(230, 180, 100),
+            parent=TAG_METRICS_GROUP, color=ui_theme.WARN_RGB,
         )
         with dpg.tooltip(dpg.last_item()):
             dpg.add_text(", ".join(stats["skipped"][:50]) +
@@ -405,7 +406,7 @@ def _show_statistics(stats):
         dpg.add_spacer(height=4, parent=TAG_METRICS_GROUP)
 
     dpg.add_text("Статистические параметры",
-                 parent=TAG_METRICS_GROUP, color=(180, 220, 180))
+                 parent=TAG_METRICS_GROUP, color=ui_theme.OK_RGB)
 
     with dpg.table(parent=TAG_METRICS_GROUP, header_row=False,
                    borders_innerH=False, borders_innerV=False,
@@ -464,7 +465,7 @@ def _show_statistics(stats):
 
     dpg.add_spacer(height=4, parent=TAG_METRICS_GROUP)
     dpg.add_text("Критерий: |z| > 3  или  выход за 1.5*IQR",
-                 parent=TAG_METRICS_GROUP, color=(140, 140, 140))
+                 parent=TAG_METRICS_GROUP, color=ui_theme.MUTED_RGB)
 
 
 # ---------------------------------------------------------------------------
@@ -493,11 +494,11 @@ def _show_statistics_old(stats):
         dpg.delete_item(ch)
 
     dpg.add_text(f"МСК {controller.msk}  |  {stats['label']}",
-                 parent=TAG_METRICS_GROUP, color=(200, 200, 255))
+                 parent=TAG_METRICS_GROUP, color=ui_theme.ACCENT_RGB)
     dpg.add_separator(parent=TAG_METRICS_GROUP)
 
     dpg.add_text("Статистические параметры",
-                 parent=TAG_METRICS_GROUP, color=(180, 220, 180))
+                 parent=TAG_METRICS_GROUP, color=ui_theme.OK_RGB)
     with dpg.table(parent=TAG_METRICS_GROUP, header_row=False,
                    borders_innerH=False, borders_innerV=False,
                    policy=dpg.mvTable_SizingStretchProp):
@@ -587,7 +588,7 @@ def _update_metrics():
         header = f"N{controller.number}  |  ID {controller.measure_id}"
     else:
         header = f"N{controller.number}  |  МСК {controller.msk}"
-    dpg.add_text(header, parent=TAG_METRICS_GROUP, color=(200, 200, 255))
+    dpg.add_text(header, parent=TAG_METRICS_GROUP, color=ui_theme.ACCENT_RGB)
     dpg.add_separator(parent=TAG_METRICS_GROUP)
 
     groups = {
@@ -607,7 +608,7 @@ def _update_metrics():
         present = [k for k in keys if k in m]
         if not present:
             continue
-        dpg.add_text(title, parent=TAG_METRICS_GROUP, color=(180, 220, 180))
+        dpg.add_text(title, parent=TAG_METRICS_GROUP, color=ui_theme.OK_RGB)
         with dpg.table(parent=TAG_METRICS_GROUP,
                        header_row=False, borders_innerH=False,
                        borders_innerV=False, policy=dpg.mvTable_SizingStretchProp):
@@ -1430,7 +1431,7 @@ def _create_control_window():
             dpg.add_spacer(height=3)
 
             with dpg.group(horizontal=True):
-                dpg.add_button(label="Построить", width=105,
+                dpg.add_button(label="Построить", tag="rg_btn_plot", width=105,
                                callback=_on_build)
                 dpg.add_button(label="Аппроксимация", width=105,
                                callback=_on_approx)
@@ -1477,6 +1478,9 @@ def _create_metrics_window():
     if dpg.does_item_exist(WIN_METRICS_TAG):
         dpg.configure_item(WIN_METRICS_TAG, show=True)
         return
+    ui_theme.bind(WIN_TAG)
+    ui_theme.bind(WIN_CTRL_TAG)
+    ui_theme.bind_primary("rg_btn_plot")
     with dpg.window(label="Расчётные величины", tag=WIN_METRICS_TAG,
                     width=360, height=460,
                     no_close=True):

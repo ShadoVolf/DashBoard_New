@@ -1,3 +1,4 @@
+from theme_settings import ui_theme
 import numpy as np
 
 from Pribory.Network_Analyzer import VNA_Data
@@ -71,35 +72,35 @@ def create_rt_measure_freq_window(dpg):
             dpg.add_text("Динамическая индуктивность, мГн")
             dpg.add_text("0.0", tag="dynamic_inductance_val")
 
-    # Темы с подсветкой и стилями
-    with dpg.theme(tag="freq_theme"):
-        with dpg.theme_component(dpg.mvChildWindow):
-            dpg.add_theme_color(dpg.mvThemeCol_ChildBg, (204, 153, 255, 80))  # Yellow background
-            dpg.add_theme_style(dpg.mvStyleVar_ChildRounding, 12)
-            dpg.add_theme_style(dpg.mvStyleVar_WindowPadding, 20, 20)
-        with dpg.theme_component(dpg.mvText):
-            dpg.add_theme_color(dpg.mvThemeCol_Text, (204, 153, 255))
+    def _sync_freq_card_themes(_mode=None):
+        is_light_m = ui_theme.is_light()
+        cards = (
+            ("freq_theme", "freq_panel",
+             (237, 233, 254, 220) if is_light_m else (204, 153, 255, 80),
+             (110, 56, 178) if is_light_m else (204, 153, 255)),
+            ("freq_ppm_theme", "freq_ppm_panel",
+             (224, 242, 254, 220) if is_light_m else (135, 206, 250, 80),
+             (12, 102, 168) if is_light_m else (135, 206, 250)),
+            ("R_theme", "R_panel",
+             (220, 252, 231, 220) if is_light_m else (144, 238, 144, 80),
+             (14, 124, 72) if is_light_m else (144, 238, 144)),
+        )
+        for ttag, ptag, bg_col, txt_col in cards:
+            if dpg.does_item_exist(ttag):
+                dpg.delete_item(ttag)
+            with dpg.theme(tag=ttag):
+                with dpg.theme_component(dpg.mvChildWindow):
+                    dpg.add_theme_color(dpg.mvThemeCol_ChildBg, bg_col)
+                    dpg.add_theme_style(dpg.mvStyleVar_ChildRounding, 10)
+                    dpg.add_theme_style(dpg.mvStyleVar_WindowPadding, 20, 20)
+                with dpg.theme_component(dpg.mvText):
+                    dpg.add_theme_color(dpg.mvThemeCol_Text, txt_col)
+            if dpg.does_item_exist(ptag):
+                dpg.bind_item_theme(ptag, ttag)
 
-    with dpg.theme(tag="freq_ppm_theme"):
-        with dpg.theme_component(dpg.mvChildWindow):
-            dpg.add_theme_color(dpg.mvThemeCol_ChildBg, (135, 206, 250, 80))  # Blue background
-            dpg.add_theme_style(dpg.mvStyleVar_ChildRounding, 12)
-            dpg.add_theme_style(dpg.mvStyleVar_WindowPadding, 20, 20)
-        with dpg.theme_component(dpg.mvText):
-            dpg.add_theme_color(dpg.mvThemeCol_Text, (135, 206, 250))
-
-    with dpg.theme(tag="R_theme"):
-        with dpg.theme_component(dpg.mvChildWindow):
-            dpg.add_theme_color(dpg.mvThemeCol_ChildBg, (144, 238, 144, 80))  # Orange background
-            dpg.add_theme_style(dpg.mvStyleVar_ChildRounding, 12)
-            dpg.add_theme_style(dpg.mvStyleVar_WindowPadding, 20, 20)
-        with dpg.theme_component(dpg.mvText):
-            dpg.add_theme_color(dpg.mvThemeCol_Text, (173, 255, 47))
-
-    # Применяем темы к панелям
-    dpg.bind_item_theme("freq_panel", "freq_theme")
-    dpg.bind_item_theme("freq_ppm_panel", "freq_ppm_theme")
-    dpg.bind_item_theme("R_panel", "R_theme")
+    ui_theme.bind("RT_Measurements_freq")
+    _sync_freq_card_themes()
+    ui_theme.register_theme_callback(_sync_freq_card_themes)
 
     # Привязываем шрифты к тексту
     dpg.bind_item_font("freq_val", 'large_font')

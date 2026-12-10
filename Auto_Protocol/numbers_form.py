@@ -29,6 +29,7 @@ import traceback
 import dearpygui.dearpygui as dpg
 import pandas as pd
 
+from theme_settings import ui_theme
 from Auto_Protocol import constants as C
 from Auto_Protocol import db
 
@@ -86,9 +87,11 @@ def open_numbers_form(dpg, machine):
     with dpg.window(label="Задание номеров", width=size[0], height=size[1],
                     pos=pos, tag=C.NUMBERS_WINDOW_TAG, no_collapse=True):
         dpg.add_text(f"Установка: {machine} (тип {machine_type})",
-                     tag=C.NUM_INFO_TEXT_TAG)
-        dpg.add_text("Выберите тип круга и круг; при необходимости отметьте "
-                     "позицию под нагрузочную ёмкость")
+                     tag=C.NUM_INFO_TEXT_TAG,
+                     color=ui_theme.color_for("header"))
+        ui_theme.register_text(C.NUM_INFO_TEXT_TAG, "header")
+        ui_theme.hint("Выберите тип круга и круг; при необходимости отметьте "
+                      "позицию под нагрузочную ёмкость")
         with dpg.group(horizontal=True):
             type_names = db.list_circle_type_names()
             if not type_names:
@@ -123,12 +126,16 @@ def open_numbers_form(dpg, machine):
             dpg.add_button(label='<<<', width=50,
                            callback=on_fill_range, user_data=dpg)
         dpg.add_separator()
-        dpg.add_text('', tag=C.NUM_STATUS_TAG, color=(255, 210, 60))
+        dpg.add_text('', tag=C.NUM_STATUS_TAG, color=ui_theme.color_for("warn"))
+        ui_theme.register_text(C.NUM_STATUS_TAG, "warn")
         with dpg.group(horizontal=True):
             dpg.add_button(label='Сохранить', tag=C.NUM_SAVE_BUTTON_TAG,
                            callback=on_save, user_data=dpg)
+            ui_theme.bind_primary(C.NUM_SAVE_BUTTON_TAG)
             dpg.add_button(label='Очистить', tag=C.NUM_CLEAR_BUTTON_TAG,
                            callback=on_clear, user_data=dpg)
+            ui_theme.bind_danger(C.NUM_CLEAR_BUTTON_TAG)
+    ui_theme.bind(C.NUMBERS_WINDOW_TAG)
 
     # выбор типа и круга по умолчанию -> заполнение таблицы позиций
     try:
@@ -182,7 +189,7 @@ def _visible_positions():
 
 
 def _set_status(text, error=False):
-    color = (255, 90, 90) if error else (120, 255, 120)
+    color = ui_theme.color_for("bad") if error else ui_theme.color_for("ok")
     try:
         dpg.configure_item(C.NUM_STATUS_TAG, default_value=text, color=color)
     except Exception:

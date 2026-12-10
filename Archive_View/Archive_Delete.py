@@ -12,6 +12,7 @@ from datetime import datetime
 
 import pandas as pd
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 from sqlalchemy import create_engine, text, bindparam
 
 import Options
@@ -311,13 +312,14 @@ def open_delete_dialog():
     with dpg.window(label='Удаление номеров резонаторов',
                     tag=DELETE_DIALOG_TAG, modal=True,
                     width=520, height=360, no_collapse=True):
-        dpg.add_text(f'Оператор: {_get_operator()}', color=(150, 200, 255))
+        ui_theme.bind(DELETE_DIALOG_TAG)
+        dpg.add_text(f'Оператор: {_get_operator()}', color=ui_theme.MUTED_RGB)
         dpg.add_separator()
         if mid:
             dpg.add_text(f'Measure_ID: {mid}')
         else:
             dpg.add_text('Measure_ID не определён — введите вручную',
-                         color=(255, 180, 100))
+                         color=ui_theme.WARN_RGB)
         dpg.add_input_int(label='Measure_ID', tag='archive_delete_mid',
                           default_value=mid or 0, width=150)
         if msk:
@@ -330,7 +332,7 @@ def open_delete_dialog():
             hint="JN4450  |  JN4450,JN4451  |  JN4450-JN4460")
         dpg.add_spacer(height=8)
         dpg.add_text('', tag='archive_delete_status',
-                     color=(255, 180, 100), wrap=500)
+                     color=ui_theme.WARN_RGB, wrap=500)
         dpg.add_spacer(height=10)
         with dpg.group(horizontal=True):
             dpg.add_button(label='Удалить', width=130,
@@ -387,6 +389,7 @@ def open_log_window():
 
     with dpg.window(label='Журнал удалений резонаторов',
                     tag=LOG_WINDOW_TAG, width=1100, height=650):
+        ui_theme.bind(LOG_WINDOW_TAG)
         with dpg.group(horizontal=True):
             dpg.add_text('Measure_ID:')
             dpg.add_input_text(
@@ -402,7 +405,7 @@ def open_log_window():
             dpg.add_button(label='Обновить',
                            callback=lambda s, a: _refresh_log_table())
         dpg.add_separator()
-        dpg.add_text('', tag='archive_log_status', color=(150, 200, 255))
+        dpg.add_text('', tag='archive_log_status', color=ui_theme.MUTED_RGB)
         dpg.add_separator()
         with dpg.group(tag=LOG_TABLE_GROUP):
             pass
@@ -504,9 +507,9 @@ def _refresh_log_table():
                 dpg.add_text(str(int(mid_v)) if pd.notna(mid_v) else '')
                 dpg.add_text(str(r['n_number'] or ''))
                 if r['restored']:
-                    dpg.add_text('восстановлен', color=(140, 220, 140))
+                    dpg.add_text('восстановлен', color=ui_theme.OK_RGB)
                 else:
-                    dpg.add_text('удалён', color=(255, 180, 100))
+                    dpg.add_text('удалён', color=ui_theme.WARN_RGB)
                 if not r['restored']:
                     lid = int(r['id'])
                     dpg.add_button(

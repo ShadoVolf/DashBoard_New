@@ -1,4 +1,5 @@
 {
   "fast_spec_search": true,
-  "use_ai_spec": true
+  "use_ai_spec": true,
+  "ui_theme": "default"
 }

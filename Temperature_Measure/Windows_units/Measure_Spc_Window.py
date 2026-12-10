@@ -98,10 +98,10 @@ def create_set_specification_windows(sender, dpg):
 
         dpg.add_separator()
         _theme.section("Спецификация")
-        dpg.add_text("Тип резонатора", color=_theme.MUTED_RGB)
+        _theme.text("Тип резонатора", role="muted")
         dpg.add_combo(r_type, user_data=dpg, callback=get_spc_callback,
                       tag='spc_resonator_type_select', default_value=r_type[0])
-        dpg.add_text("Список спецификаций", color=_theme.MUTED_RGB)
+        _theme.text("Список спецификаций", role="muted")
 
         dpg.add_combo([], user_data=dpg, callback=get_spc_sel_callback,
                       tag='spc_resonator_select', default_value='Нет')

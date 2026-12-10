@@ -1,3 +1,4 @@
+from theme_settings import ui_theme
 import time
 
 from Options import get_current_time
@@ -16,41 +17,6 @@ from Utils.math_functions_user import safe_float
 def create_control_panel_rt_manual__regime_window(dpg):
     with dpg.window(label="Панель управления", width=525, height=190, pos=(1350, 895),
                     tag='result_RT_manual_control_regime_Panel'):
-        with dpg.theme(tag='Use_button_theme_rt_regime'):
-            # Добавляем компонент для кнопок (mvButton)
-            with dpg.theme_component(dpg.mvButton):
-                # Устанавливаем цвет фона кнопки
-                dpg.add_theme_color(dpg.mvThemeCol_Button, (255, 0, 0, 100),
-                                    )  # Красный
-                # Цвет при наведении
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (255, 0, 0, 120),
-                                    )  # Желтый
-                # Цвет при нажатии
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (255, 0, 0, 150))
-                # Настройка закругления углов (радиус 5px)
-                dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 20)
-        with dpg.theme(tag='Use_button_theme_rt_regime_1'):
-            with dpg.theme_component(dpg.mvButton):
-                # Устанавливаем цвет фона кнопки
-                dpg.add_theme_color(dpg.mvThemeCol_Button, (135, 206, 250, 80),
-                                    )  # Красный
-                # Цвет при наведении
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (135, 206, 250, 120),
-                                    )  # Желтый
-                # Цвет при нажатии
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (135, 206, 250, 150))
-                # Настройка закругления углов (радиус 5px)
-                dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 20)
-        with dpg.theme(tag='Use_button_theme_green_regime_1'):
-            with dpg.theme_component(dpg.mvButton):
-                # Основной цвет кнопки (светло-зеленый)
-                dpg.add_theme_color(dpg.mvThemeCol_Button, (144, 238, 144, 80))
-                # Цвет при наведении (более насыщенный)
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (144, 238, 144, 120))
-                # Цвет при нажатии (самый насыщенный)
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (144, 238, 144, 150))
-                # Закругление углов (радиус 20px)
-                dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 20)
 
         dpg.add_combo(label='Режим работы',
                       items=['Измерение', 'Измерение с нагревом', 'Выход на режим', 'Поиск экстремума'],
@@ -68,7 +34,8 @@ def create_control_panel_rt_manual__regime_window(dpg):
             timer_display = dpg.add_text("00:00", tag='timer_work_view')
             # Инициализируем контроллер
             # timer = Timer_Controller(dpg, btn, timer_display)
-            dpg.bind_item_theme('Start_button', 'Use_button_theme_green_regime_1')
+            ui_theme.bind_rt_button('Start_button', 'teal')
+    ui_theme.bind('result_RT_manual_control_regime_Panel')
 
 
 # Выполнение нагрева
@@ -134,9 +101,11 @@ def start_measure(sender, data, dpg):
     if dpg.get_item_label(f"Start_button") == 'Старт':
         work_status = True
         dpg.configure_item(f"Start_button", label='Стоп')
+        ui_theme.bind_rt_button('Start_button', 'danger')
     else:
         work_status = False
         dpg.configure_item(f"Start_button", label='Старт')
+        ui_theme.bind_rt_button('Start_button', 'teal')
     if work_status:
         # обновляем статус измерения позиций
         RT_DATA.rt_numbers_init()

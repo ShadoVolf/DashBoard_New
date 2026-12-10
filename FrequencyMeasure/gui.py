@@ -5,6 +5,7 @@ import subprocess
 
 import numpy as np
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 
 from .calculations import to_ppm
 from .config import load_config
@@ -188,33 +189,28 @@ class ResonatorGUI:
 
     # =========================================================== GUI build
     def build_gui(self):
-        with dpg.font_registry():
-            font_path = self.c.cfg['pdf'].get('font_path', '')
-            candidates = [font_path,
-                          'C:/Windows/Fonts/DejaVuSans.ttf',
-                          'C:/Windows/Fonts/arial.ttf']
-            font_loaded = None
-            for p in candidates:
-                if p and os.path.exists(p):
-                    try:
-                        font_loaded = dpg.add_font(p, 16)
-                        break
-                    except Exception:
-                        pass
-            if font_loaded is None:
-                font_loaded = dpg.add_font_range_hint(
-                    dpg.mvFontRangeHint_Cyrillic)
-            dpg.bind_font(font_loaded)
+        ui_theme.ensure()
 
-        with dpg.theme(tag='theme_bad_row'):
-            with dpg.theme_component(dpg.mvAll):
-                dpg.add_theme_color(dpg.mvThemeCol_Text, (255, 60, 60, 255))
-            with dpg.theme_component(dpg.mvTableRow):
-                dpg.add_theme_color(dpg.mvThemeCol_Header, (120, 0, 0, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_HeaderHovered,
-                                    (160, 0, 0, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_HeaderActive,
-                                    (160, 0, 0, 255))
+        def _sync_bad_row_theme(_mode=None):
+            if dpg.does_item_exist('theme_bad_row'):
+                dpg.delete_item('theme_bad_row')
+            bad_col = ui_theme.color_for("bad")
+            if ui_theme.is_light():
+                hdr = (254, 226, 226, 255)
+                hdr_h = (254, 202, 202, 255)
+            else:
+                hdr = (120, 0, 0, 255)
+                hdr_h = (160, 0, 0, 255)
+            with dpg.theme(tag='theme_bad_row'):
+                with dpg.theme_component(dpg.mvAll):
+                    dpg.add_theme_color(dpg.mvThemeCol_Text, bad_col)
+                with dpg.theme_component(dpg.mvTableRow):
+                    dpg.add_theme_color(dpg.mvThemeCol_Header, hdr)
+                    dpg.add_theme_color(dpg.mvThemeCol_HeaderHovered, hdr_h)
+                    dpg.add_theme_color(dpg.mvThemeCol_HeaderActive, hdr_h)
+
+        _sync_bad_row_theme()
+        ui_theme.register_theme_callback(_sync_bad_row_theme)
 
         sw, sh = _get_screen_size()
         w = int(sw * 0.85)
@@ -232,6 +228,7 @@ class ResonatorGUI:
                 dpg.add_text('| Номинал:')
                 dpg.add_text('-', tag='lbl_nominal')
                 dpg.add_button(label='Новая МСК', callback=self.on_new_mcu)
+                ui_theme.bind_primary(dpg.last_item())
                 dpg.add_spacer(width=20)
                 dpg.add_text('Устройство:')
                 dpg.add_text('-', tag='status_device')
@@ -257,6 +254,7 @@ class ResonatorGUI:
                                callback=self.on_open_settings)
                 dpg.add_button(label='Сохранить в БД',
                                callback=self.on_save_db)
+                ui_theme.bind_primary(dpg.last_item())
                 dpg.add_button(label='PDF: сводная таблица',
                                callback=self.on_pdf_table)
                 dpg.add_button(label='PDF: графики',
@@ -338,6 +336,7 @@ class ResonatorGUI:
             with dpg.group(horizontal=True):
                 dpg.add_button(label='OK', callback=self.on_mcu_ok,
                                width=100)
+                ui_theme.bind_primary(dpg.last_item())
                 dpg.add_button(label='Отмена', callback=self.on_mcu_cancel,
                                width=100)
 
@@ -362,6 +361,7 @@ class ResonatorGUI:
             with dpg.group(horizontal=True):
                 dpg.add_button(label='Начать', callback=self.on_res_ok,
                                width=100)
+                ui_theme.bind_primary(dpg.last_item())
                 dpg.add_button(label='Пропустить',
                                callback=self.on_res_skip, width=100)
 
@@ -372,14 +372,13 @@ class ResonatorGUI:
             dpg.add_text('', tag='lbl_done_info', wrap=540)
             dpg.add_spacer(height=10)
             dpg.add_button(label='OK', callback=self.on_done_ok, width=100)
+            ui_theme.bind_primary(dpg.last_item())
 
         with dpg.window(tag='dlg_settings', modal=True, show=False,
                         no_title_bar=True, width=560, height=620,
                         pos=(440, 140)):
-            dpg.add_text('Настройки (config.json)')
-            dpg.add_separator()
-
-            dpg.add_text('Измерение')
+            ui_theme.section('Настройки (config.json)')
+            ui_theme.text('Измерение', role='header')
             with dpg.group(horizontal=True):
                 dpg.add_text('Epsilon (ppm):')
                 dpg.add_input_float(tag='set_epsilon', width=120,
@@ -407,7 +406,7 @@ class ResonatorGUI:
                                     step=0.1, format='%.2f')
 
             dpg.add_separator()
-            dpg.add_text('Устройство')
+            ui_theme.text('Устройство', role='header')
             with dpg.group(horizontal=True):
                 dpg.add_text('Gate time, с:')
                 dpg.add_input_float(tag='set_gate_time', width=120,
@@ -418,7 +417,7 @@ class ResonatorGUI:
                                     step=0.01, format='%.3f')
 
             dpg.add_separator()
-            dpg.add_text('Допусковый контроль (Статус)')
+            ui_theme.text('Допусковый контроль (Статус)', role='header')
             with dpg.group(horizontal=True):
                 dpg.add_text('Макс. отклонение, ppm:')
                 dpg.add_input_float(tag='set_max_ppm', width=120,
@@ -440,10 +439,14 @@ class ResonatorGUI:
             with dpg.group(horizontal=True):
                 dpg.add_button(label='Сохранить',
                                callback=self.on_save_settings, width=120)
+                ui_theme.bind_primary(dpg.last_item())
                 dpg.add_button(label='Отмена',
                                callback=lambda *_: dpg.configure_item(
                                    'dlg_settings', show=False),
                                width=120)
+
+        for wtag in (self.window_tag, 'dlg_mcu', 'dlg_res', 'dlg_done', 'dlg_settings'):
+            ui_theme.bind(wtag)
 
     # =========================================================== dialogs
     def on_new_mcu(self, s=None, a=None):
@@ -580,7 +583,7 @@ class ResonatorGUI:
             if c.cur_f and c.current_mcu_nominal_khz:
                 ref_hz = c.current_mcu_nominal_khz * 1e3
                 y_ppm = [to_ppm(v, ref_hz) for v in c.cur_f]
-                color = CYCLE_COLORS.get(c.current_cycle, (255, 255, 255))
+                color = CYCLE_COLORS.get(c.current_cycle, ui_theme.color_for("text")[:3])
                 label = f"LIVE {c.current_resonator} ({c.current_cycle})"
                 dpg.add_line_series(c.cur_t, y_ppm, parent='y_axis',
                                     tag='series_live', label=label)
@@ -620,7 +623,7 @@ class ResonatorGUI:
             label = f"{m['resonator']} ({m['cycle']})"
             dpg.add_line_series(m['t'], y_ppm, parent='y_axis',
                                 tag=tag, label=label)
-            color = CYCLE_COLORS.get(m['cycle'], (255, 255, 255))
+            color = CYCLE_COLORS.get(m['cycle'], ui_theme.color_for("text")[:3])
             dpg.bind_item_theme(tag, self._make_series_theme(color))
             self._plot_series_tags.append(tag)
             shown += 1

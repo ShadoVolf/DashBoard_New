@@ -17,7 +17,7 @@ def create_add_spur_window(dpg):
                     width=size[0], height=size[1], pos=pos,
                     tag='spur_add_measure_window'):
         _theme.section("Протокол")
-        dpg.add_text("Как сопоставлять файлы", color=_theme.MUTED_RGB)
+        _theme.text("Как сопоставлять файлы", role="muted")
         dpg.add_radio_button(
             items=["По номеру", "По позиции"], horizontal=True,
             tag="measure_spur_add_select_type")
@@ -57,7 +57,7 @@ def create_add_spur_window(dpg):
         _theme.section("Ход записи")
         dpg.add_progress_bar(tag="add_spur_progress", default_value=0.0,
                              width=-1, height=12)
-        dpg.add_text('Журнал', color=_theme.MUTED_RGB)
+        _theme.text('Журнал', role='muted')
         dpg.add_input_text(tag='add_spur_log_process_window',
                            multiline=True, readonly=True,
                            width=-1, height=-1,

@@ -5,6 +5,7 @@ import sys
 
 import dearpygui.dearpygui as dpg
 
+from theme_settings import ui_theme
 from .Temp_profile_data import (
     get_profile_names_list, get_profile_data, get_profile_meta,
     get_profile_list_by_interval, build_profile_df,
@@ -185,8 +186,7 @@ def create_profile_select_window():
     with dpg.window(label="Выбор температурной таблицы",
                     width=size[0], height=size[1],
                     pos=pos, tag="select_profile_windows"):
-        dpg.add_text("Температурный профиль")
-        dpg.add_separator()
+        ui_theme.section("Температурный профиль")
         dpg.add_combo(get_profile_names_list(), tag="profile_select",
                       callback=_on_profile_selected, width=-1)
 
@@ -201,9 +201,11 @@ def create_profile_select_window():
             for _ in range(4):
                 dpg.add_table_column()
             with dpg.table_row():
-                dpg.add_button(label="Новый",    width=-1, callback=_on_new_clicked)
+                b_new = dpg.add_button(label="Новый",    width=-1, callback=_on_new_clicked)
+                ui_theme.bind_primary(b_new)
                 dpg.add_button(label="Изменить", width=-1, callback=_on_edit_clicked)
-                dpg.add_button(label="Удалить",  width=-1, callback=_on_delete_clicked)
+                b_del = dpg.add_button(label="Удалить",  width=-1, callback=_on_delete_clicked)
+                ui_theme.bind_danger(b_del)
                 dpg.add_button(label="Обновить", width=-1,
                                callback=_refresh_profiles_list)
 
@@ -220,6 +222,7 @@ def create_profile_select_window():
                                callback=lambda: _show_window("trash_profile_window"))
                 dpg.add_button(label="Журнал",  width=-1,
                                callback=_open_log_window)
+    ui_theme.bind("select_profile_windows")
 
 
 def _refresh_profiles_list():
@@ -243,7 +246,8 @@ def create_profile_view_window():
                     width=size[0], height=size[1],
                     pos=pos, tag="view_profile_window"):
         with dpg.group(tag="view_profile_container"):
-            dpg.add_text("(выберите профиль сверху)")
+            ui_theme.hint("(выберите профиль сверху)")
+    ui_theme.bind("view_profile_window")
 
 
 def _render_profile_view(df, name):
@@ -256,6 +260,7 @@ def _render_profile_view(df, name):
                    header_row=True, row_background=True,
                    borders_innerH=True, borders_outerH=True,
                    borders_innerV=True, borders_outerV=True,
+                   scrollY=True, freeze_rows=1,
                    tag="result_msk_table"):
         dpg.add_table_column(label="N",      init_width_or_weight=0.15)
         dpg.add_table_column(label="T, °C",  init_width_or_weight=0.55)
@@ -287,8 +292,7 @@ def create_profile_create_window():
                     pos=pos, tag="new_profile_window"):
 
         # ---------- Идентификация ----------
-        dpg.add_text("Идентификация")
-        dpg.add_separator()
+        ui_theme.section("Идентификация")
         with dpg.table(header_row=False,
                        policy=dpg.mvTable_SizingStretchProp,
                        borders_innerH=False, borders_innerV=False,
@@ -308,8 +312,7 @@ def create_profile_create_window():
         dpg.add_spacer(height=8)
 
         # ---------- Генератор интервала ----------
-        dpg.add_text("Генератор линейного интервала")
-        dpg.add_separator()
+        ui_theme.section("Генератор линейного интервала")
         with dpg.table(header_row=False,
                        policy=dpg.mvTable_SizingStretchProp,
                        borders_innerH=False, borders_innerV=False,
@@ -343,9 +346,10 @@ def create_profile_create_window():
             dpg.add_table_column(init_width_or_weight=0.70)
             dpg.add_table_column(init_width_or_weight=0.30)
             with dpg.table_row():
-                dpg.add_text("Точки профиля")
-                dpg.add_button(label="Очистить", width=-1,
-                               callback=_on_clear_points)
+                ui_theme.text("Точки профиля", role="accent")
+                b_clr = dpg.add_button(label="Очистить", width=-1,
+                                       callback=_on_clear_points)
+                ui_theme.bind_danger(b_clr)
 
         dpg.add_separator()
 
@@ -357,8 +361,7 @@ def create_profile_create_window():
         dpg.add_spacer(height=8)
 
         # ---------- Вставка точки: строка ввода ----------
-        dpg.add_text("Вставить точку")
-        dpg.add_separator()
+        ui_theme.section("Вставить точку")
 
         # Значения для новой точки — три равных поля
         with dpg.table(header_row=True,
@@ -407,10 +410,12 @@ def create_profile_create_window():
             dpg.add_table_column()
             dpg.add_table_column()
             with dpg.table_row():
-                dpg.add_button(label="Сохранить", width=-1,
-                               callback=_on_save_profile)
+                b_save = dpg.add_button(label="Сохранить", width=-1,
+                                        callback=_on_save_profile)
+                ui_theme.bind_primary(b_save)
                 dpg.add_button(label="Отмена", width=-1,
                                callback=_on_cancel_edit)
+    ui_theme.bind("new_profile_window")
 
 
 # =====================================================================
@@ -670,13 +675,13 @@ def create_trash_window():
     with dpg.window(label="Корзина профилей",
                     width=size[0], height=size[1],
                     pos=pos, tag="trash_profile_window", show=False):
-        dpg.add_text("Удалённые профили (можно восстановить)")
-        dpg.add_separator()
+        ui_theme.section("Удалённые профили (можно восстановить)")
         with dpg.child_window(height=-40, tag="trash_table_container",
                               border=True):
             _rebuild_trash_table()
         with dpg.group(horizontal=True):
             dpg.add_button(label="Обновить", callback=_rebuild_trash_table)
+    ui_theme.bind("trash_profile_window")
 
 
 def _cb_restore(sender, app_data, user_data):
@@ -693,6 +698,7 @@ def _rebuild_trash_table():
     with dpg.table(parent="trash_table_container",
                    header_row=True, row_background=True,
                    borders_innerH=True, borders_innerV=True,
+                   scrollY=True, freeze_rows=1,
                    policy=dpg.mvTable_SizingStretchProp):
         dpg.add_table_column(label="Профиль")
         dpg.add_table_column(label="Удалил")
@@ -750,6 +756,7 @@ def _open_log_window():
         with dpg.child_window(height=-1, border=False):
             with dpg.table(header_row=True, row_background=True,
                            borders_innerH=True, borders_innerV=True,
+                           scrollY=True, freeze_rows=1,
                            policy=dpg.mvTable_SizingStretchProp):
                 dpg.add_table_column(label="Действие",     init_width_or_weight=0.12)
                 dpg.add_table_column(label="Профиль",      init_width_or_weight=0.20)
@@ -769,6 +776,7 @@ def _open_log_window():
                             dpg.add_text(ch[:80] + ("..." if len(ch) > 80 else ""))
                             dpg.add_text(str(row.get("UserLogin") or ""))
                             dpg.add_text(str(row.get("DateTime") or ""))
+    ui_theme.bind(tag)
 
 
 # =====================================================================
@@ -781,5 +789,7 @@ def _popup(text: str):
     with dpg.window(label="Сообщение", modal=True, autosize=True,
                     pos=(500, 350), tag=tag):
         dpg.add_text(text, wrap=400)
-        dpg.add_button(label="OK",
-                       callback=lambda: dpg.delete_item(tag))
+        btn_ok = dpg.add_button(label="OK", width=110,
+                                callback=lambda: dpg.delete_item(tag))
+        ui_theme.bind_primary(btn_ok)
+    ui_theme.bind(tag)

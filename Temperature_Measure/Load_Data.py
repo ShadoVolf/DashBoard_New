@@ -4,7 +4,7 @@ from sqlalchemy import create_engine, text
 import re
 from tabulate import tabulate
 
-from Options import get_connection_string, parse_connection_string
+from Options import get_shared_engine, get_connection_string, parse_connection_string
 from Temperature_Measure.measure_data_class import MEASURE_DATA
 import mysql.connector
 from mysql.connector import Error
@@ -15,7 +15,7 @@ def get_resonator_type_psi():
     Метод возвращает список типов резонаторов для измерительных спецификаций
     :return:
     """
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     sql = "Select `Type` from `resonatortype` ORDER by `Type`"
     df = pd.read_sql_query(sql, engine)  # Запращиваем список типов резонаторов
     return df['Type'].tolist()
@@ -26,7 +26,7 @@ def get_resonator_spc_psi_type(spc_name):
     Метод возвращает список типов резонаторов для измерительных спецификаций
     :return:
     """
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     sql = ("Select `Name`, `ID`, `NameR` from `specification` where `Name`='" + spc_name + "'")
     df = pd.read_sql_query(sql, engine)  # Запрашиваем список типов спецификаций для типа резонатора
     return df['NameR'].tolist()
@@ -37,7 +37,7 @@ def get_resonator_spc_type_nominal(spc_name):
     Метод возвращает номинал и тип резонатора для выбранной номенклатуры
     :return:
     """
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     # Запрашиваем список типов спецификаций для типа резонатора
     sql = ("Select `наименование`,`частота`, `РКНомер`,`Гармоника` from `nomeklatura_rk` where `наименование`='"
            + spc_name + "'")
@@ -60,7 +60,7 @@ def get_resonator_spc_psi(type_res: str):
     :param type_res:
     :return:
     """
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     sql = ("Select `Name`, `ID`, `NameR` from `specification` where `NameR`='" + type_res +
            "' ORDER by `Name`")
     df = pd.read_sql_query(sql, engine)  # Запрашиваем список типов спецификаций для типа резонатора
@@ -73,7 +73,7 @@ def get_resonator_spc_psi_data(spc_name: str) -> pd.DataFrame():
     :param spc_name:
     :return:
     """
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     sql = ("Select `Name`, `ID`, `Nominal`, `Profile`, `LoadType`, `Loadvalue`, `Multy` from `specification`"
            " where `Name`='" + spc_name + "'")
     df = pd.read_sql_query(sql, engine)  # Запрашиваем спецификацию по названию
@@ -223,7 +223,7 @@ def process_batch_data(input_str):
     # Добавляем колонку Numbers, если её нет
     if 'Numbers' not in df.columns:
         df['Numbers'] = None
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     if re.match(r'^\d+-\d+$', input_str):
         query_type = 'msk'
         query_value = input_str
@@ -278,7 +278,7 @@ def process_batch_data(input_str):
 def add_numbers_by_msk(start_pos, end_pos, input_str: str):
     # Добавляем колонку Numbers, если её нет
     df = load_numbers_list(MEASURE_DATA.active_slot_number)
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     if 'Numbers' not in df.columns:
         df['Numbers'] = None
     if re.match(r'^\d+-\d+$', input_str):
@@ -366,7 +366,7 @@ def make_number_str(df):
 
 # Функция возвращает МСК/ номеклатуру / тип резонатора и его номинала по штрих коду
 def get_msk_by_id(input_str, code=True):
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     msk_field = 'мск'
     if not code:
         msk_field = 'мскРеал'
@@ -408,7 +408,7 @@ def get_msk_by_id(input_str, code=True):
 
 # Функция возвращает информацию на выбранную мск
 def get_msk_inf(msk_str):
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
 
     # Первый запрос для базовой информации MSK
     msk_query = f"SELECT `мскРеал`, `статус шт`, `Cn`, `КодНоменклатуры` FROM `msk_rk` WHERE `мскРеал` = '{msk_str}'"
@@ -459,7 +459,7 @@ def get_msk_inf(msk_str):
 
 # Функция проверяет соответсвие номинальной часто измерительного файла и выбранной мск
 def test_nominal_freq(msk_str, slot):
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
 
     query = f"""
         SELECT n.`частота` 
@@ -485,7 +485,7 @@ def test_nominal_freq(msk_str, slot):
 
 # Возвращает номенклатуру RQ для указанной МСК (Название)
 def get_msk_nom(msk_str):
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
 
     query = f"""
             SELECT n.`частота`, n.`наименование` 
@@ -502,7 +502,7 @@ def get_msk_nom(msk_str):
 
 # Функция автоматической задачи номеров для заданного мск
 def set_numbers_auto_msk(msk_str):
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     slot = MEASURE_DATA.active_slot_number
 
     # Получаем начальный номер маркировки
@@ -550,7 +550,7 @@ def process_nominal(df):
 
 
 def test_spcecification(slot):
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     data = MEASURE_DATA.get_setupnum_data(slot)
     spc_sel_df = MEASURE_DATA.get_spc_sel_list(slot)
     if spc_sel_df is None:
@@ -628,7 +628,7 @@ def check_serial_numbers(slot, msk_str):
     """
     df = MEASURE_DATA.get_numbers_list(slot)
     if df is not None and not df.empty and 'Numbers' in df.columns:
-        engine = create_engine(str(get_connection_string()))
+        engine = get_shared_engine()
         # Получаем начальный номер маркировки
         marker_df = pd.read_sql(f"SELECT `Begin`, `End` FROM marker WHERE MSK = '{msk_str}'", engine)
         if not marker_df.empty:
@@ -660,7 +660,7 @@ def check_serial_numbers(slot, msk_str):
 
 # Возвращает значение ИД МСК по ее названию
 def get_msk_id_by_name(msk_str):
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     sql = "Select `мск`, `мскРеал` from `msk_rk` where `мскРеал`='" + msk_str + "'"
     msk_df = pd.read_sql(sql, engine)
     return msk_df['мск'].iloc[0]
@@ -668,7 +668,7 @@ def get_msk_id_by_name(msk_str):
 
 # Возвращает список суффиксов МСК
 def get_msk_suffix_list():
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     sql = "Select `Name` from `msk_sufix` order by `Name`"
     suf_df = pd.read_sql(sql, engine)
     return suf_df['Name'].tolist()
@@ -760,7 +760,7 @@ def manage_suffix(input_str):
     :param db_url: URL подключения к базе данных (например, 'mysql+pymysql://user:pass@localhost/dbname')
     :return: Список всех значений Name
     """
-    engine = create_engine(get_connection_string())
+    engine = get_shared_engine()
 
     with engine.begin() as connection:  # Автоматическое управление транзакцией
         # Проверка существования значения
@@ -782,7 +782,7 @@ def manage_suffix(input_str):
 
 # Создает связку спецификации и номенклатуры из RQ
 def save_map_spc(spc_name, nom_name):
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     sql = "Select `Name`, `ID` from  `specification` where `Name`='" + spc_name + "'"
     spc_temp = pd.read_sql(sql, engine)
     if len(spc_temp) > 0:
@@ -818,7 +818,7 @@ def save_map_spc(spc_name, nom_name):
 # Тип МСК задется через таблицу spc_special
 def get_auto_suffix(type_, msk_str):
     suf = None
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     sql = f"Select * from  `spc_special` where `Type`='{type_}'"
     type_df = pd.read_sql(sql, engine)
     if not type_df.empty:
@@ -835,7 +835,7 @@ def get_auto_suffix(type_, msk_str):
 
 # Возвразщает значение поля ПМИ для строчки МСК
 def get_msk_pmi_status(msk_str):
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     sql = f"Select `КодНоменклатуры` from `msk_rk` where `мскРеал`='{msk_str}'"
     nom_df = pd.read_sql(sql, engine)
     pmi_str = ""
@@ -855,7 +855,7 @@ def get_msk_pmi_status(msk_str):
 
 # Функция возвращает код номенклатуры при известном названии
 def get_nom_id_by_name(input_str):
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
 
     nom_query = f"""
         SELECT `номенклатура`,`наименование`, `частота`, `РКНомер`, `Гармоника` 

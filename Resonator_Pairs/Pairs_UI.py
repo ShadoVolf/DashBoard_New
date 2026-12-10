@@ -1,6 +1,7 @@
 """UI-сборка модуля формирования пар."""
 import pandas as pd
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 
 from Archive_View.Archive_Data import (
     get_archive_types, get_archive_specs_by_type,
@@ -150,7 +151,7 @@ def _fill_search_table(df: pd.DataFrame):
 
     if df is None or df.empty:
         dpg.add_text('- нет данных -', parent=SEARCH_CONTAINER,
-                     color=(140, 140, 140))
+                     color=ui_theme.color_for("muted"))
         return
 
     cols = [c for c in ('Measure_ID', 'N', 'Position', 'Spc', 'MSK',
@@ -216,10 +217,10 @@ def _reload_pool_view():
 
     if free.empty:
         dpg.add_text('- пул пуст -', parent=POOL_CONTAINER,
-                     color=(140, 140, 140))
+                     color=ui_theme.color_for("muted"))
     else:
         dpg.add_text(f'Свободных резонаторов: {len(free)}',
-                     parent=POOL_CONTAINER, color=(200, 220, 255))
+                     parent=POOL_CONTAINER, color=ui_theme.color_for("header"))
 
         cols = [c for c in ('id', 'measure_id', 'spc', 'msk',
                             'n_normalized', 'f_value', 'r_value')
@@ -537,7 +538,7 @@ def _fill_pairs_table(pairs: pd.DataFrame | None):
 
     if pairs is None or pairs.empty:
         dpg.add_text('- нет пар -', parent=PAIRS_CONTAINER,
-                     color=(140, 140, 140))
+                     color=ui_theme.color_for("muted"))
         return
 
     cols = [c for c in (
@@ -730,7 +731,7 @@ def _fill_print_pairs_table(df: pd.DataFrame | None):
     if df is None or df.empty:
         dpg.add_text('- нет сохранённых пар -',
                      parent=PRINT_PAIRS_CONTAINER,
-                     color=(140, 140, 140))
+                     color=ui_theme.color_for("muted"))
         return
 
     cols = [c for c in (
@@ -888,18 +889,21 @@ def _build_filter_bar():
             dpg.add_spacer(height=18)
             dpg.add_button(label='Найти', width=130,
                            callback=lambda s, a: _on_search())
+            ui_theme.bind_primary(dpg.last_item())
         with dpg.group(width=170):
             dpg.add_spacer(height=18)
             dpg.add_button(label='Добавить в пул', width=170,
                            callback=lambda s, a: _on_add_to_pool())
+            ui_theme.bind_primary(dpg.last_item())
         with dpg.group(width=140):
             dpg.add_spacer(height=18)
             dpg.add_button(label='Очистить пул', width=140,
                            callback=lambda s, a: _on_clear_pool())
+            ui_theme.bind_danger(dpg.last_item())
 
 
 def _build_pairs_controls():
-    dpg.add_text("Параметры подбора пар", color=(180, 220, 255))
+    ui_theme.section("Параметры подбора пар")
     with dpg.group(horizontal=True):
         with dpg.group(width=260):
             dpg.add_text("Спецификация 1")
@@ -910,8 +914,7 @@ def _build_pairs_controls():
             dpg.add_combo([], tag='rp_spec2_combo', width=260,
                           callback=_on_spec_selection_changed)
 
-    dpg.add_text('Пул: —', tag='rp_spec_counts',
-                 color=(150, 200, 255))
+    ui_theme.text('Пул: —', role="accent", tag='rp_spec_counts')
 
     with dpg.group(horizontal=True):
         dpg.add_checkbox(label='F (ppm)', tag='rp_use_f_check',
@@ -942,7 +945,7 @@ def _build_pairs_controls():
                             format='%.3f')
         dpg.add_text(
             "(0 = равны; +N = F1 выше F2 на N; -N = F1 ниже F2)",
-            color=(150, 150, 150))
+            color=ui_theme.color_for("muted"))
 
     with dpg.group(horizontal=True):
         dpg.add_text("Алгоритм:")
@@ -963,8 +966,10 @@ def _build_pairs_controls():
     with dpg.group(horizontal=True):
         dpg.add_button(label='Сформировать пары', width=200, height=32,
                        callback=lambda s, a: _on_form_pairs())
+        ui_theme.bind_primary(dpg.last_item())
         dpg.add_button(label='Сохранить выбранные пары', width=240, height=32,
                        callback=lambda s, a: _on_save_pairs())
+        ui_theme.bind_primary(dpg.last_item())
         dpg.add_button(label='Экспорт XLS', width=160, height=32,
                        callback=lambda s, a: _on_export_xls())
         dpg.add_button(label='Экспорт PDF', width=160, height=32,
@@ -975,8 +980,8 @@ def _build_pairs_controls():
     with dpg.group(horizontal=True):
         dpg.add_progress_bar(tag='rp_progress_bar', width=400,
                              default_value=0.0, show=False)
-        dpg.add_text("", tag='rp_progress_text',
-                     color=(200, 220, 255))
+        ui_theme.bind_progress('rp_progress_bar')
+        ui_theme.text("", role="header", tag='rp_progress_text')
 
 
 def _build_print_saved_section():
@@ -1021,8 +1026,7 @@ def _build_print_saved_section():
                            callback=lambda s, a: _on_uncheck_all_print())
 
         # --- Статус ---
-        dpg.add_text('', tag='rp_print_status_text',
-                     color=(200, 220, 255))
+        ui_theme.text('', role="header", tag='rp_print_status_text')
 
         # --- Таблица ---
         dpg.add_group(tag=PRINT_PAIRS_CONTAINER)

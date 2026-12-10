@@ -283,12 +283,12 @@ class SortResultWindow:
         # ---- Результат ----
         dpg.add_text("Результат совмещения")
         with dpg.group(horizontal=True):
-            dpg.add_text("Статус:", color=(180, 180, 180))
+            dpg.add_text("Статус:", color=_theme.MUTED_RGB)
             dpg.add_text("-", tag="merge_status_text")
         with dpg.group(horizontal=True):
-            dpg.add_text("Measure_ID:", color=(180, 180, 180))
+            dpg.add_text("Measure_ID:", color=_theme.MUTED_RGB)
             dpg.add_text("-", tag="merge_protocol_text",
-                         color=(150, 150, 150))
+                         color=_theme.MUTED_RGB)
         with dpg.group(horizontal=True):
             dpg.add_button(label="Просмотр результата",
                            tag="btnOpenMerged",
@@ -298,9 +298,9 @@ class SortResultWindow:
                            callback=self.on_print_pdf,
                            enabled=False, width=140)
         with dpg.group(horizontal=True):
-            dpg.add_text("Результат:", color=(180, 180, 180))
+            dpg.add_text("Результат:", color=_theme.MUTED_RGB)
             dpg.add_text("-", tag="merge_result_text",
-                         color=(140, 200, 140))
+                         color=_theme.OK_RGB)
 
     # --------------------------------------------------- панель поиска
     def _build_search_panel(self):
@@ -310,7 +310,7 @@ class SortResultWindow:
         (через существующий _on_mid_direct, без дублирования логики).
         """
         # ---------------- Поиск по МСК ----------------
-        dpg.add_text("Поиск по МСК:", color=(200, 220, 255))
+        dpg.add_text("Поиск по МСК:", color=_theme.ACCENT_RGB)
         with dpg.group(horizontal=True):
             dpg.add_input_text(
                 tag='sort_search_msk_input', width=240,
@@ -321,10 +321,10 @@ class SortResultWindow:
             dpg.add_button(label='Найти МСК', width=110,
                            callback=lambda: self._on_search_msk())
         with dpg.group(horizontal=True):
-            dpg.add_text("МСК:", color=(180, 200, 230))
+            dpg.add_text("МСК:", color=_theme.MUTED_RGB)
             dpg.add_combo([], tag='sort_search_msk_combo', width=260,
                           callback=lambda: self._on_search_msk_selected())
-            dpg.add_text("Замер:", color=(180, 200, 230))
+            dpg.add_text("Замер:", color=_theme.MUTED_RGB)
             dpg.add_combo([], tag='sort_search_mid_by_msk_combo',
                           width=420,
                           callback=self._on_search_mid_selected)
@@ -333,7 +333,7 @@ class SortResultWindow:
 
         # ---------------- Поиск по номеру резонатора ----------------
         dpg.add_text("Поиск по номеру резонатора:",
-                     color=(200, 220, 255))
+                     color=_theme.ACCENT_RGB)
         with dpg.group(horizontal=True):
             dpg.add_input_text(
                 tag='sort_search_number_input', width=240,
@@ -344,20 +344,20 @@ class SortResultWindow:
             dpg.add_button(label='Найти', width=110,
                            callback=lambda: self._on_search_number())
         with dpg.group(horizontal=True):
-            dpg.add_text("Найденные:", color=(180, 200, 230))
+            dpg.add_text("Найденные:", color=_theme.MUTED_RGB)
             dpg.add_combo([], tag='sort_search_mid_by_number_combo',
                           width=520,
                           callback=self._on_search_mid_selected)
 
         dpg.add_spacer(height=4)
         with dpg.group(horizontal=True):
-            dpg.add_text("Информация:", color=(200, 220, 255))
+            dpg.add_text("Информация:", color=_theme.ACCENT_RGB)
             dpg.add_text("-", tag='sort_search_info',
-                         color=(180, 200, 230))
+                         color=_theme.MUTED_RGB)
         dpg.add_text(
             'Выбор замера автоматически заполнит Тип / Спецификацию / '
             'МСК / ID основного замера',
-            color=(140, 140, 140),
+            color=_theme.MUTED_RGB,
         )
 
     # ------------------------------------ поиск: обработчики
@@ -1483,17 +1483,17 @@ class SortResultWindow:
         ):
             dpg.add_text(
                 f"Спецификация: {spc_name}   |   Тип норм: {psi_type}",
-                color=(200, 220, 255),
+                color=_theme.ACCENT_RGB,
             )
             if psi_type == 'ОТК':
                 dpg.add_text(
                     "Нормы ОТК (с технологическим запасом).",
-                    color=(180, 200, 230),
+                    color=_theme.MUTED_RGB,
                 )
             else:
                 dpg.add_text(
                     "Нормы ПСИ (без технологического запаса).",
-                    color=(180, 200, 230),
+                    color=_theme.MUTED_RGB,
                 )
             dpg.add_separator()
 
@@ -1927,7 +1927,7 @@ class SortResultWindow:
         with self.dpg.window(label="Ошибка", modal=True,
                              width=560, height=220, tag=tag,
                              no_resize=True):
-            self.dpg.add_text(message, wrap=540, color=(220, 80, 80))
+            self.dpg.add_text(message, wrap=540, color=_theme.BAD_RGB)
             self.dpg.add_separator()
             self.dpg.add_button(label="OK",
                                 callback=lambda: self.dpg.delete_item(tag),

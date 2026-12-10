@@ -35,6 +35,7 @@ import traceback
 
 import dearpygui.dearpygui as dpg
 
+from theme_settings import ui_theme
 from . import db as doc_db
 from .seed import seed_all
 from .seed import seed_all
@@ -70,14 +71,14 @@ TEX_REGISTRY      = "doc_tex_registry"
 FONT_REGISTRY     = "doc_font_registry"
 SECTION_THEME_TAG = "doc_section_theme"
 
-COLOR_SECTION = (200, 225, 200)
-COLOR_HEADER  = (210, 220, 255)
-COLOR_HINT    = (140, 140, 140)
-COLOR_WARN    = (220, 160, 120)
-COLOR_CODE    = (180, 220, 255)
+COLOR_SECTION = ui_theme.ACCENT_RGB
+COLOR_HEADER  = ui_theme.HEADER_RGB
+COLOR_HINT    = ui_theme.MUTED_RGB
+COLOR_WARN    = ui_theme.WARN_RGB
+COLOR_CODE    = ui_theme.ACCENT_RGB
 
-# Заголовки разделов в дереве: насыщенный зелёный + крупный жирный шрифт
-SECTION_TREE_COLOR        = (150, 220, 170)
+# Заголовки разделов в дереве: крупный жирный шрифт и контраст под текущую тему
+SECTION_TREE_COLOR        = ui_theme.OK_RGB
 SECTION_FONT_SIZE         = 18   # крупнее стандартного 13
 SECTION_FONT_SIZE_FALLBK  = 20   # если bold не найден — ещё крупнее
 
@@ -186,8 +187,10 @@ def _show_error(msg, exc=None):
     with dpg.window(label="Сообщение", modal=True, autosize=True,
                     pos=(500, 300), tag=tag):
         dpg.add_text(text, wrap=520)
-        dpg.add_button(label="OK",
-                       callback=lambda: dpg.delete_item(tag))
+        btn = dpg.add_button(label="OK", width=110,
+                             callback=lambda: dpg.delete_item(tag))
+        ui_theme.bind_primary(btn)
+    ui_theme.bind(tag)
 
 
 def _show_info(msg: str):
@@ -197,8 +200,10 @@ def _show_info(msg: str):
     with dpg.window(label="Готово", modal=True, autosize=True,
                     pos=(500, 300), tag=tag):
         dpg.add_text(msg, wrap=520)
-        dpg.add_button(label="OK",
-                       callback=lambda: dpg.delete_item(tag))
+        btn = dpg.add_button(label="OK", width=110,
+                             callback=lambda: dpg.delete_item(tag))
+        ui_theme.bind_primary(btn)
+    ui_theme.bind(tag)
 
 
 # ---------------------------------------------------------------------------
@@ -288,9 +293,10 @@ def _get_section_font():
     for path in bold_candidates:
         if os.path.isfile(path):
             try:
-                _section_font_tag = dpg.add_font(
-                    path, SECTION_FONT_SIZE, parent=FONT_REGISTRY
-                )
+                with dpg.font(path, SECTION_FONT_SIZE,
+                              parent=FONT_REGISTRY) as _f_id:
+                    dpg.add_font_range_hint(dpg.mvFontRangeHint_Cyrillic)
+                _section_font_tag = _f_id
                 print(f"[Documentation] section bold font: {path} "
                       f"({SECTION_FONT_SIZE}px)")
                 return _section_font_tag
@@ -313,9 +319,10 @@ def _get_section_font():
     for path in regular_candidates:
         if os.path.isfile(path):
             try:
-                _section_font_tag = dpg.add_font(
-                    path, SECTION_FONT_SIZE_FALLBK, parent=FONT_REGISTRY
-                )
+                with dpg.font(path, SECTION_FONT_SIZE_FALLBK,
+                              parent=FONT_REGISTRY) as _f_id:
+                    dpg.add_font_range_hint(dpg.mvFontRangeHint_Cyrillic)
+                _section_font_tag = _f_id
                 print(f"[Documentation] section regular font (larger): "
                       f"{path} ({SECTION_FONT_SIZE_FALLBK}px)")
                 return _section_font_tag
@@ -327,37 +334,54 @@ def _get_section_font():
     return None
 
 
-def _get_section_theme():
-    """Тема для tree_node разделов: цветной текст + мягкий фон."""
-    global _section_theme_ready
-    if _section_theme_ready and dpg.does_item_exist(SECTION_THEME_TAG):
-        return SECTION_THEME_TAG
+_section_theme_cb_registered = False
 
-    if not dpg.does_item_exist(SECTION_THEME_TAG):
-        with dpg.theme(tag=SECTION_THEME_TAG):
-            with dpg.theme_component(dpg.mvTreeNode):
-                dpg.add_theme_color(
-                    dpg.mvThemeCol_Text,
-                    (*SECTION_TREE_COLOR, 255)
-                )
-                # Мягкий фон заголовка раздела — усиливает «толщину»
-                try:
-                    dpg.add_theme_color(
-                        dpg.mvThemeCol_Header,
-                        SECTION_BG_NORMAL
-                    )
-                    dpg.add_theme_color(
-                        dpg.mvThemeCol_HeaderHovered,
-                        SECTION_BG_HOVERED
-                    )
-                    dpg.add_theme_color(
-                        dpg.mvThemeCol_HeaderActive,
-                        SECTION_BG_ACTIVE
-                    )
-                except Exception as e:
-                    print(f"[Documentation] theme color header err: {e}")
+
+def _rebuild_section_theme():
+    global _section_theme_ready
+    if dpg.does_item_exist(SECTION_THEME_TAG):
+        try:
+            dpg.delete_item(SECTION_THEME_TAG)
+        except Exception:
+            pass
+    is_l = ui_theme.is_light()
+    txt_col = (*ui_theme.color_for("accent"), 255) if is_l else (150, 220, 170, 255)
+    bg_norm = (223, 234, 247, 220) if is_l else SECTION_BG_NORMAL
+    bg_hov  = (205, 224, 245, 240) if is_l else SECTION_BG_HOVERED
+    bg_act  = (186, 212, 242, 255) if is_l else SECTION_BG_ACTIVE
+    with dpg.theme(tag=SECTION_THEME_TAG):
+        with dpg.theme_component(dpg.mvTreeNode):
+            dpg.add_theme_color(dpg.mvThemeCol_Text, txt_col)
+            try:
+                dpg.add_theme_color(dpg.mvThemeCol_Header, bg_norm)
+                dpg.add_theme_color(dpg.mvThemeCol_HeaderHovered, bg_hov)
+                dpg.add_theme_color(dpg.mvThemeCol_HeaderActive, bg_act)
+            except Exception as e:
+                print(f"[Documentation] theme color header err: {e}")
     _section_theme_ready = True
     return SECTION_THEME_TAG
+
+
+def _on_doc_theme_changed(_mode):
+    try:
+        _rebuild_section_theme()
+        if dpg.does_item_exist(WIN_DOC_TAG):
+            _rebuild_tree()
+            if _current_doc_id is not None:
+                _on_select(_current_doc_id)
+    except Exception:
+        pass
+
+
+def _get_section_theme():
+    """Тема для tree_node разделов: цветной текст + мягкий фон."""
+    global _section_theme_ready, _section_theme_cb_registered
+    if not _section_theme_cb_registered:
+        ui_theme.register_theme_callback(_on_doc_theme_changed)
+        _section_theme_cb_registered = True
+    if _section_theme_ready and dpg.does_item_exist(SECTION_THEME_TAG):
+        return SECTION_THEME_TAG
+    return _rebuild_section_theme()
 
 
 # ---------------------------------------------------------------------------
@@ -375,7 +399,7 @@ def _render_content(doc_id: int, content: str):
             in_code = not in_code
             continue
         if in_code:
-            dpg.add_text(raw if raw else " ", color=COLOR_CODE)
+            ui_theme.text(raw if raw else " ", role="accent")
             continue
 
         _render_line(doc_id, raw)
@@ -394,20 +418,20 @@ def _render_line(doc_id: int, line: str):
         return
 
     if stripped.startswith("### "):
-        dpg.add_text(stripped[4:], color=COLOR_SECTION)
+        ui_theme.text(stripped[4:], role="accent")
         return
     if stripped.startswith("## "):
-        dpg.add_text(stripped[3:], color=COLOR_HEADER)
+        ui_theme.text(stripped[3:], role="header")
         dpg.add_separator()
         return
     if stripped.startswith("# "):
-        dpg.add_text(stripped[2:], color=COLOR_HEADER)
+        ui_theme.text(stripped[2:], role="header")
         return
     if stripped.startswith("- "):
         dpg.add_text("    " + stripped[2:], wrap=WRAP_PX)
         return
     if stripped.startswith("> "):
-        dpg.add_text("    " + stripped[2:], color=COLOR_WARN, wrap=WRAP_PX)
+        ui_theme.text("    " + stripped[2:], role="warn", wrap=WRAP_PX)
         return
 
     dpg.add_text(stripped, wrap=WRAP_PX)
@@ -418,8 +442,7 @@ def _render_image(doc_id: int, placeholder: str):
 
     row = doc_db.get_image(doc_id, placeholder)
     if not row or not row.get("Data"):
-        dpg.add_text(f"[Скриншот {placeholder} еще не добавлен]",
-                     color=COLOR_HINT)
+        ui_theme.hint(f"[Скриншот {placeholder} еще не добавлен]")
         print(f"[Documentation]   -> no data for '{placeholder}'")
         return
 
@@ -440,8 +463,7 @@ def _render_image(doc_id: int, placeholder: str):
             print(f"[Documentation]   -> texture created "
                   f"'{tag}' {tw}x{th}")
         except Exception as e:
-            dpg.add_text(f"[Ошибка загрузки изображения: {e}]",
-                         color=COLOR_HINT)
+            ui_theme.hint(f"[Ошибка загрузки изображения: {e}]")
             print(f"[Documentation]   -> texture error: {e}")
             return
     else:
@@ -464,12 +486,11 @@ def _render_image(doc_id: int, placeholder: str):
             dpg.add_image(tag, tag=widget_tag)
     except Exception as e:
         print(f"[Documentation]   -> add_image error: {e}")
-        dpg.add_text(f"[Ошибка: image widget не создан: {e}]",
-                     color=COLOR_HINT)
+        ui_theme.hint(f"[Ошибка: image widget не создан: {e}]")
         return
 
     if row.get("Caption"):
-        dpg.add_text(row["Caption"], color=COLOR_HINT)
+        ui_theme.hint(row["Caption"])
 
 
 # ---------------------------------------------------------------------------
@@ -511,11 +532,13 @@ def _create_main_window():
                            callback=lambda: _rebuild_tree())
             dpg.add_button(label="Редактировать", width=130,
                            callback=_on_edit_current)
-            dpg.add_button(label="Новая", width=100,
-                           callback=lambda: _open_edit_dialog(None))
+            btn_new = dpg.add_button(label="Новая", width=100,
+                                     callback=lambda: _open_edit_dialog(None))
+            ui_theme.bind_primary(btn_new)
 
         with dpg.group(horizontal=True):
-            dpg.add_text("", tag=TAG_DOC_STATUS, color=COLOR_SECTION)
+            dpg.add_text("", tag=TAG_DOC_STATUS, color=ui_theme.color_for("accent"))
+            ui_theme.register_text(TAG_DOC_STATUS, "accent")
 
         dpg.add_separator()
 
@@ -527,6 +550,7 @@ def _create_main_window():
                                   border=False, horizontal_scrollbar=True):
                 pass
 
+    ui_theme.bind(WIN_DOC_TAG)
     _rebuild_tree()
 
 
@@ -549,12 +573,12 @@ def _rebuild_tree():
         items = doc_db.list_docs(search=search)
     except Exception as e:
         with dpg.group(parent=TAG_DOC_TREE):
-            dpg.add_text(f"Ошибка чтения БД: {e}", color=COLOR_WARN)
+            ui_theme.text(f"Ошибка чтения БД: {e}", role="warn")
         return
 
     if not items:
         with dpg.group(parent=TAG_DOC_TREE):
-            dpg.add_text("(нет статей)", color=COLOR_HINT)
+            ui_theme.hint("(нет статей)")
         if dpg.does_item_exist(TAG_DOC_STATUS):
             dpg.set_value(TAG_DOC_STATUS, "Статей: 0")
         return
@@ -617,7 +641,7 @@ def _on_select(doc_id: int):
         doc = doc_db.get_doc(doc_id)
     except Exception as e:
         with dpg.group(parent=TAG_DOC_CONTENT):
-            dpg.add_text(f"Ошибка: {e}", color=COLOR_WARN)
+            ui_theme.text(f"Ошибка: {e}", role="warn")
         return
 
     if not doc:
@@ -626,16 +650,14 @@ def _on_select(doc_id: int):
     _current_doc_id = doc["ID"]
 
     with dpg.group(parent=TAG_DOC_CONTENT):
-        dpg.add_text(doc.get("Title") or "(без названия)",
-                     color=COLOR_HEADER)
-        dpg.add_text(f"Раздел: {doc.get('Section') or '-'}",
-                     color=COLOR_HINT)
+        ui_theme.text(doc.get("Title") or "(без названия)", role="header")
+        ui_theme.hint(f"Раздел: {doc.get('Section') or '-'}")
         dpg.add_separator()
         dpg.add_spacer(height=4)
         try:
             _render_content(doc["ID"], doc.get("Content") or "")
         except Exception as e:
-            dpg.add_text(f"[Ошибка отрисовки: {e}]", color=COLOR_WARN)
+            ui_theme.text(f"[Ошибка отрисовки: {e}]", role="warn")
             traceback.print_exc()
 
 
@@ -689,7 +711,7 @@ def _open_edit_dialog(doc_id):
 
             dpg.add_separator()
 
-            dpg.add_text("Вставка разметки:", color=COLOR_HINT)
+            ui_theme.hint("Вставка разметки:")
             with dpg.group(horizontal=True):
                 dpg.add_button(label="H1", width=45,
                                callback=lambda: _insert_tag("# "))
@@ -713,8 +735,7 @@ def _open_edit_dialog(doc_id):
                                width=-1, height=-1,
                                default_value=(doc or {}).get("Content", ""))
 
-        dpg.add_separator()
-        dpg.add_text("Изображения", color=COLOR_SECTION)
+        ui_theme.section("Изображения")
         with dpg.group(horizontal=True):
             dpg.add_input_text(label="Плейсхолдер",
                                tag="doc_img_placeholder", width=280)
@@ -739,15 +760,18 @@ def _open_edit_dialog(doc_id):
 
         dpg.add_separator()
         with dpg.group(horizontal=True):
-            dpg.add_button(label="Сохранить", width=140,
-                           callback=lambda: _save_doc(silent=False))
+            btn_save = dpg.add_button(label="Сохранить", width=140,
+                                      callback=lambda: _save_doc(silent=False))
+            ui_theme.bind_primary(btn_save)
             dpg.add_button(label="Отмена", width=140,
                            callback=_on_cancel_edit)
             if doc:
                 dpg.add_spacer(width=20)
-                dpg.add_button(label="Удалить статью", width=180,
-                               callback=_on_delete_doc)
+                btn_del = dpg.add_button(label="Удалить статью", width=180,
+                                         callback=_on_delete_doc)
+                ui_theme.bind_danger(btn_del)
 
+    ui_theme.bind(WIN_DOC_EDIT_TAG)
     _refresh_image_table(doc)
 
 

@@ -1,3 +1,5 @@
+from theme_settings import ui_theme
+
 import random
 import time
 
@@ -45,35 +47,35 @@ def create_rt_measure_power_window(dpg):
             dpg.add_text("Мощность (mW):", indent=20)
             dpg.add_text("0.000", tag="power_val", indent=20)
 
-    # Темы с подсветкой и стилями
-    with dpg.theme(tag="voltage_theme"):
-        with dpg.theme_component(dpg.mvChildWindow):
-            dpg.add_theme_color(dpg.mvThemeCol_ChildBg, (255, 255, 0, 80))  # Yellow background
-            dpg.add_theme_style(dpg.mvStyleVar_ChildRounding, 12)
-            dpg.add_theme_style(dpg.mvStyleVar_WindowPadding, 20, 20)
-        with dpg.theme_component(dpg.mvText):
-            dpg.add_theme_color(dpg.mvThemeCol_Text, (200, 200, 0))
+    def _sync_power_card_themes(_mode=None):
+        is_light_m = ui_theme.is_light()
+        cards = (
+            ("voltage_theme", "voltage_panel",
+             (254, 243, 199, 220) if is_light_m else (255, 255, 0, 80),
+             (154, 102, 0) if is_light_m else (232, 204, 48)),
+            ("current_theme", "current_panel",
+             (224, 242, 254, 220) if is_light_m else (0, 191, 255, 80),
+             (12, 102, 168) if is_light_m else (96, 188, 242)),
+            ("power_theme", "power_panel",
+             (255, 237, 213, 220) if is_light_m else (255, 165, 0, 80),
+             (180, 72, 8) if is_light_m else (240, 148, 56)),
+        )
+        for ttag, ptag, bg_col, txt_col in cards:
+            if dpg.does_item_exist(ttag):
+                dpg.delete_item(ttag)
+            with dpg.theme(tag=ttag):
+                with dpg.theme_component(dpg.mvChildWindow):
+                    dpg.add_theme_color(dpg.mvThemeCol_ChildBg, bg_col)
+                    dpg.add_theme_style(dpg.mvStyleVar_ChildRounding, 10)
+                    dpg.add_theme_style(dpg.mvStyleVar_WindowPadding, 20, 20)
+                with dpg.theme_component(dpg.mvText):
+                    dpg.add_theme_color(dpg.mvThemeCol_Text, txt_col)
+            if dpg.does_item_exist(ptag):
+                dpg.bind_item_theme(ptag, ttag)
 
-    with dpg.theme(tag="current_theme"):
-        with dpg.theme_component(dpg.mvChildWindow):
-            dpg.add_theme_color(dpg.mvThemeCol_ChildBg, (0, 191, 255, 80))  # Blue background
-            dpg.add_theme_style(dpg.mvStyleVar_ChildRounding, 12)
-            dpg.add_theme_style(dpg.mvStyleVar_WindowPadding, 20, 20)
-        with dpg.theme_component(dpg.mvText):
-            dpg.add_theme_color(dpg.mvThemeCol_Text, (0, 120, 200))
-
-    with dpg.theme(tag="power_theme"):
-        with dpg.theme_component(dpg.mvChildWindow):
-            dpg.add_theme_color(dpg.mvThemeCol_ChildBg, (255, 165, 0, 80))  # Orange background
-            dpg.add_theme_style(dpg.mvStyleVar_ChildRounding, 12)
-            dpg.add_theme_style(dpg.mvStyleVar_WindowPadding, 20, 20)
-        with dpg.theme_component(dpg.mvText):
-            dpg.add_theme_color(dpg.mvThemeCol_Text, (200, 100, 0))
-
-    # Применяем темы к панелям
-    dpg.bind_item_theme("voltage_panel", "voltage_theme")
-    dpg.bind_item_theme("current_panel", "current_theme")
-    dpg.bind_item_theme("power_panel", "power_theme")
+    ui_theme.bind("RT_Measurements_power")
+    _sync_power_card_themes()
+    ui_theme.register_theme_callback(_sync_power_card_themes)
 
     # Привязываем шрифты к тексту
     dpg.bind_item_font("voltage_val", 'large_font')

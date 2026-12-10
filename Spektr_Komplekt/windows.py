@@ -23,16 +23,12 @@ from typing import Any
 
 import dearpygui.dearpygui as dpg
 
+from theme_settings import ui_theme
 from Spektr_Komplekt.constants import (
     COLOR_PAIR_MISSING,
     COLOR_PAIR_OK,
     COLOR_PAIR_WARN,
     COLOR_SLOT_UNUSED,
-    COLOR_TEXT_ERR,
-    COLOR_TEXT_INFO,
-    COLOR_TEXT_MUTED,
-    COLOR_TEXT_OK,
-    COLOR_TEXT_WARN,
     FILTR_FREQ_VISIBLE_THRESHOLD,
     WINDOW_ADD_MSK_TAG,
     WINDOW_ARCHIVE_TAG,
@@ -43,6 +39,10 @@ from Spektr_Komplekt.constants import (
     WINDOW_OPTIONS_TAG,
     WINDOW_VIEW_DATA_TAG,
 )
+
+
+def _sp_col(role: str):
+    return ui_theme.color_for(role)
 from Spektr_Komplekt.excel_export import (
     export_komplekt_to_excel,
     export_komplekt_to_pdf,
@@ -198,13 +198,13 @@ class SpektrModuleController:
 
     def _render_log_view(self, latest_line: str | None = None, latest_lvl: str = "INFO") -> None:
         if latest_line is not None and dpg.does_item_exist("sp_log_last"):
-            color = COLOR_TEXT_INFO
+            color = _sp_col("header")
             if latest_lvl == "OK":
-                color = COLOR_TEXT_OK
+                color = _sp_col("ok")
             elif latest_lvl == "WARN":
-                color = COLOR_TEXT_WARN
+                color = _sp_col("warn")
             elif latest_lvl == "ERR":
-                color = COLOR_TEXT_ERR
+                color = _sp_col("bad")
             dpg.set_value("sp_log_last", latest_line)
             dpg.configure_item("sp_log_last", color=color)
 
@@ -222,7 +222,7 @@ class SpektrModuleController:
             dpg.set_value("sp_log_text", "")
         if dpg.does_item_exist("sp_log_last"):
             dpg.set_value("sp_log_last", "Журнал очищен")
-            dpg.configure_item("sp_log_last", color=COLOR_TEXT_MUTED)
+            dpg.configure_item("sp_log_last", color=_sp_col("muted"))
 
     def _on_log_filter_changed(self, sender=None, app_data=None) -> None:
         self._log_filter = str(app_data or "Все")
@@ -257,6 +257,7 @@ class SpektrModuleController:
             pass
         if not dpg.does_item_exist(WINDOW_MAIN_TAG):
             return
+        ui_theme.ensure()
         dims = self._compute_layout_dims()
         try:
             dpg.configure_item(
@@ -377,6 +378,7 @@ class SpektrModuleController:
                 label="Очистить пустые и проверить RQ",
                 callback=lambda: self.refresh_msk_list(test_rq=True),
             )
+        ui_theme.bind("sp_msk_context_popup")
         # ПКМ по области таблицы МСК
         if dpg.does_item_exist("sp_msk_table_host"):
             if not dpg.does_item_exist("sp_msk_host_handlers"):
@@ -465,7 +467,7 @@ class SpektrModuleController:
                     dpg.add_button(label="Новый / Сброс", width=130, callback=lambda s, a, u=None: self._on_new_komplekt())
                     dpg.add_spacer(width=8)
                     dpg.add_text("Тип:")
-                    dpg.add_text("--", tag="sp_komplekt_type_lbl", color=COLOR_TEXT_INFO)
+                    ui_theme.text("--", role="header", tag="sp_komplekt_type_lbl")
                     dpg.add_spacer(width=8)
                     dpg.add_text("ID:")
                     dpg.add_input_text(tag="sp_edt_id", width=75, readonly=True)
@@ -500,10 +502,10 @@ class SpektrModuleController:
                     dpg.add_text("МСК: 0", tag="sp_cnt_msk")
                     dpg.add_text("| Рез.: 0", tag="sp_cnt_res")
                     dpg.add_text("| Ном.: 0", tag="sp_cnt_nom")
-                    dpg.add_text("| Бронь: 0", tag="sp_cnt_reserved", color=COLOR_TEXT_WARN)
+                    ui_theme.text("| Бронь: 0", role="warn", tag="sp_cnt_reserved")
                     dpg.add_spacer(width=14)
-                    dpg.add_text("Код:", color=COLOR_TEXT_MUTED)
-                    dpg.add_text("-", tag="sp_lbl_nom_code", color=(253, 224, 71))
+                    ui_theme.text("Код:", role="muted")
+                    ui_theme.text("-", role="warn", tag="sp_lbl_nom_code")
 
                 dpg.add_separator()
 
@@ -516,7 +518,7 @@ class SpektrModuleController:
                         border=True,
                     ):
                         with dpg.group(horizontal=True):
-                            dpg.add_text("Список МСК (ПКМ - действия, 2x клик - ПСИ)", color=COLOR_TEXT_INFO)
+                            ui_theme.text("Список МСК (ПКМ - действия, 2x клик - ПСИ)", role="header")
                         dpg.add_separator()
                         with dpg.child_window(
                             tag="sp_msk_table_host",
@@ -524,7 +526,7 @@ class SpektrModuleController:
                             height=-1,
                             border=False,
                         ):
-                            dpg.add_text("Загрузка списка МСК...", color=COLOR_TEXT_MUTED)
+                            dpg.add_text("Загрузка списка МСК...", color=_sp_col("muted"))
 
 
                     with dpg.child_window(
@@ -555,13 +557,13 @@ class SpektrModuleController:
 
                         # Улучшенный визуальный блок индикации комплекта
                         with dpg.group(horizontal=True):
-                            dpg.add_text("Индикация комплекта:", color=COLOR_TEXT_INFO)
-                            dpg.add_text("Не создан", tag="sp_ind_status", color=COLOR_TEXT_MUTED)
+                            ui_theme.text("Индикация комплекта:", role="header")
+                            ui_theme.text("Не создан", role="muted", tag="sp_ind_status")
                             dpg.add_spacer(width=12)
-                            dpg.add_text("OK: 0", tag="sp_ind_ok", color=COLOR_TEXT_OK)
-                            dpg.add_text("| 1/2: 0", tag="sp_ind_warn", color=COLOR_TEXT_WARN)
-                            dpg.add_text("| Пусто: 0", tag="sp_ind_err", color=COLOR_TEXT_ERR)
-                            dpg.add_text("| Не исп.: 0", tag="sp_ind_unused", color=COLOR_TEXT_MUTED)
+                            ui_theme.text("OK: 0", role="ok", tag="sp_ind_ok")
+                            ui_theme.text("| 1/2: 0", role="warn", tag="sp_ind_warn")
+                            ui_theme.text("| Пусто: 0", role="bad", tag="sp_ind_err")
+                            ui_theme.text("| Не исп.: 0", role="muted", tag="sp_ind_unused")
                         with dpg.group(horizontal=True):
                             dpg.add_progress_bar(
                                 tag="sp_kmpl_progress",
@@ -594,7 +596,7 @@ class SpektrModuleController:
                                     ):
                                         dpg.add_text(
                                             "Создайте или загрузите комплект для отображения позиций.",
-                                            color=COLOR_TEXT_MUTED,
+                                            color=_sp_col("muted"),
                                         )
 
                 # Компактная нижняя панель журнала
@@ -605,7 +607,7 @@ class SpektrModuleController:
                     border=True,
                 ):
                     with dpg.group(horizontal=True):
-                        dpg.add_text("Журнал:", color=COLOR_TEXT_INFO)
+                        ui_theme.text("Журнал:", role="header")
                         dpg.add_combo(
                             items=["Все", "Важные"],
                             default_value="Все",
@@ -615,7 +617,7 @@ class SpektrModuleController:
                         )
                         dpg.add_button(label="Очистить", width=85, callback=self._on_clear_log)
                         dpg.add_spacer(width=10)
-                        dpg.add_text("Инициализация...", tag="sp_log_last", color=COLOR_TEXT_MUTED)
+                        ui_theme.text("Инициализация...", role="muted", tag="sp_log_last")
                     dpg.add_input_text(
                         tag="sp_log_text",
                         multiline=True,
@@ -629,6 +631,11 @@ class SpektrModuleController:
             raise
 
         # Контекстное меню создаём ВНЕ with dpg.window / child_window — иначе SystemError pop_container_stack
+        ui_theme.bind(WINDOW_MAIN_TAG)
+        ui_theme.bind_primary("sp_btn_work")
+        ui_theme.bind_primary("sp_btn_work_empty")
+        ui_theme.bind_danger("sp_btn_clear_lock")
+        ui_theme.bind_progress("sp_kmpl_progress")
         self._ensure_msk_context_popup()
 
         _register_window(WINDOW_MAIN_TAG, "Комплектация Спектр", create_spektr_komplekt_window)
@@ -715,7 +722,7 @@ class SpektrModuleController:
                 dpg.add_text(
                     "МСК по заданным параметрам не найдены (ПКМ - Добавить/Обновить)",
                     parent=host,
-                    color=COLOR_TEXT_MUTED,
+                    color=_sp_col("muted"),
                 )
                 return
 
@@ -781,7 +788,7 @@ class SpektrModuleController:
                 dpg.add_text(
                     cnt_label,
                     parent=row_id,
-                    color=COLOR_TEXT_WARN if locked > 0 else COLOR_TEXT_OK if free_cnt > 0 else COLOR_TEXT_MUTED,
+                    color=_sp_col("warn") if locked > 0 else _sp_col("ok") if free_cnt > 0 else _sp_col("muted"),
                 )
                 if locked > 0:
                     try:
@@ -1536,7 +1543,7 @@ class SpektrModuleController:
         if self.komplekt is None:
             if dpg.does_item_exist("sp_ind_status"):
                 dpg.set_value("sp_ind_status", "Комплект не создан")
-                dpg.configure_item("sp_ind_status", color=COLOR_TEXT_MUTED)
+                dpg.configure_item("sp_ind_status", color=_sp_col("muted"))
             if dpg.does_item_exist("sp_ind_ok"):
                 dpg.set_value("sp_ind_ok", "OK: 0")
                 dpg.set_value("sp_ind_warn", "| 1/2: 0")
@@ -1555,13 +1562,13 @@ class SpektrModuleController:
         if dpg.does_item_exist("sp_ind_status"):
             if stats["ok"] == stats["total"] and stats["total"] > 0:
                 st_txt = f"Тип {self.komplekt.type} - Готов ({stats['resonators']} шт.)"
-                st_col = COLOR_TEXT_OK
+                st_col = _sp_col("ok")
             elif stats["ok"] > 0 or stats["partial"] > 0:
                 st_txt = f"Тип {self.komplekt.type} - Частично ({stats['resonators']} шт.)"
-                st_col = COLOR_TEXT_WARN
+                st_col = _sp_col("warn")
             else:
                 st_txt = f"Тип {self.komplekt.type} - Ожидает подбора"
-                st_col = COLOR_TEXT_INFO
+                st_col = _sp_col("header")
             dpg.set_value("sp_ind_status", st_txt)
             dpg.configure_item("sp_ind_status", color=st_col)
 
@@ -1594,7 +1601,7 @@ class SpektrModuleController:
                 dpg.add_text(
                     placeholder,
                     parent=container,
-                    color=COLOR_TEXT_MUTED,
+                    color=_sp_col("muted"),
                 )
                 continue
 
@@ -1644,13 +1651,13 @@ class SpektrModuleController:
                     b2 = slot.get("Blok2")
 
                     if not exists:
-                        status_txt, status_col, row_bg = "-", COLOR_TEXT_MUTED, COLOR_SLOT_UNUSED
+                        status_txt, status_col, row_bg = "-", _sp_col("muted"), COLOR_SLOT_UNUSED
                     elif b1 and b2:
-                        status_txt, status_col, row_bg = "OK", COLOR_TEXT_OK, COLOR_PAIR_OK
+                        status_txt, status_col, row_bg = "OK", _sp_col("ok"), COLOR_PAIR_OK
                     elif b1 or b2:
-                        status_txt, status_col, row_bg = "1/2", COLOR_TEXT_WARN, COLOR_PAIR_WARN
+                        status_txt, status_col, row_bg = "1/2", _sp_col("warn"), COLOR_PAIR_WARN
                     else:
-                        status_txt, status_col, row_bg = "Пусто", COLOR_TEXT_ERR, COLOR_PAIR_MISSING
+                        status_txt, status_col, row_bg = "Пусто", _sp_col("bad"), COLOR_PAIR_MISSING
 
                     with dpg.table_row() as row_id:
                         dpg.add_text(pos if exists else f"{pos} (-)")
@@ -1740,7 +1747,7 @@ class SpektrModuleController:
                 dpg.add_button(label="Сохранить", width=110, callback=self._on_save_komplekt)
                 dpg.add_button(label="Печать PDF", width=120, callback=self._on_export_pdf)
                 dpg.add_button(label="Экспорт в Excel", width=140, callback=self._on_export_excel)
-                dpg.add_text("Режим: Номера и Cп", tag="sp_kmpl_mode_lbl", color=COLOR_TEXT_MUTED)
+                ui_theme.text("Режим: Номера и Cп", role="muted", tag="sp_kmpl_mode_lbl")
 
             dpg.add_separator()
             with dpg.tab_bar(tag="sp_br_tabs"):
@@ -1748,6 +1755,7 @@ class SpektrModuleController:
                     with dpg.tab(label=f"БР-{br_idx}"):
                         dpg.add_group(tag=f"sp_br_container_{br_idx}")
 
+        ui_theme.bind(WINDOW_KOMPLEKT_TAG)
         _register_window(WINDOW_KOMPLEKT_TAG, "Комплект Спектр (БР1-БР4)", self.open_komplekt_window)
         self._refresh_komplekt_views()
 
@@ -1835,6 +1843,7 @@ class SpektrModuleController:
                         callback=self._on_view_data_save,
                         enabled=False,
                     )
+                    ui_theme.bind_primary("sp_vd_save_btn")
                     dpg.add_button(label="Удалить выбранную строку", width=200, callback=self._on_view_data_delete_row)
                     dpg.add_button(label="Экспорт CSV", width=120, callback=self._on_view_data_export)
                     dpg.add_checkbox(
@@ -1844,7 +1853,7 @@ class SpektrModuleController:
                         callback=self._on_view_data_toggle_all,
                     )
                 dpg.add_separator()
-                dpg.add_text("", tag="sp_vd_status_lbl", color=COLOR_TEXT_MUTED)
+                ui_theme.text("", role="muted", tag="sp_vd_status_lbl")
                 dpg.add_child_window(tag="sp_vd_table_host", width=-1, height=-1, border=False)
         else:
             dpg.configure_item(
@@ -1857,6 +1866,7 @@ class SpektrModuleController:
             )
             dpg.focus_item(WINDOW_VIEW_DATA_TAG)
 
+        ui_theme.bind(WINDOW_VIEW_DATA_TAG)
         _register_window(WINDOW_VIEW_DATA_TAG, "Данные МСК (Спектр)", lambda: self.open_view_data_window(self.view_msk))
         self._render_view_data_table()
         self._load_view_data_async()
@@ -1902,7 +1912,7 @@ class SpektrModuleController:
             dpg.set_value("sp_vd_status_lbl", status)
 
         if self.view_loading and not self.view_rows:
-            dpg.add_text("Загрузка данных ПСИ...", parent=host, color=COLOR_TEXT_MUTED)
+            dpg.add_text("Загрузка данных ПСИ...", parent=host, color=_sp_col("muted"))
             return
 
         with dpg.table(
@@ -2041,6 +2051,7 @@ class SpektrModuleController:
         except Exception:
             pass
 
+        ui_theme.bind(WINDOW_FREQ_TAG)
         _register_window(WINDOW_FREQ_TAG, "Список частот (Спектр)", self.open_freq_window)
         self._schedule_freq_listbox_fit()
         self._load_freq_list_async(ftype)
@@ -2149,6 +2160,7 @@ class SpektrModuleController:
                         enabled=False,
                         callback=self._on_add_msk_save,
                     )
+                    ui_theme.bind_primary("sp_add_save_btn")
                     dpg.add_button(
                         label="Закрыть",
                         width=100,
@@ -2158,6 +2170,7 @@ class SpektrModuleController:
             dpg.configure_item(WINDOW_ADD_MSK_TAG, width=size[0], height=size[1], pos=list(pos), show=True)
             dpg.focus_item(WINDOW_ADD_MSK_TAG)
 
+        ui_theme.bind(WINDOW_ADD_MSK_TAG)
         _register_window(WINDOW_ADD_MSK_TAG, "Добавление МСК (Спектр)", self.open_add_msk_window)
 
     def _on_add_msk_lookup(self, sender=None, app_data=None, user_data=None) -> None:
@@ -2255,6 +2268,7 @@ class SpektrModuleController:
             dpg.configure_item(WINDOW_LOAD_TAG, width=size[0], height=size[1], pos=list(pos), show=True)
             dpg.focus_item(WINDOW_LOAD_TAG)
 
+        ui_theme.bind(WINDOW_LOAD_TAG)
         _register_window(WINDOW_LOAD_TAG, "Загрузка комплекта (Спектр)", self.open_load_window)
         self._refresh_saved_komplekts_table()
 
@@ -2273,7 +2287,7 @@ class SpektrModuleController:
         except Exception:
             pass
         if not self.saved_komplekts:
-            dpg.add_text("Сохранённых комплектов нет", parent=host, color=COLOR_TEXT_MUTED)
+            dpg.add_text("Сохранённых комплектов нет", parent=host, color=_sp_col("muted"))
             return
         table_id = dpg.add_table(
             parent=host,
@@ -2386,12 +2400,13 @@ class SpektrModuleController:
                     dpg.add_button(label="Показать", width=95, callback=self._on_archive_refresh)
                     dpg.add_button(label="Восстановить МСК", width=155, callback=self._on_archive_restore)
                 dpg.add_separator()
-                dpg.add_text("", tag="sp_arch_status", color=COLOR_TEXT_MUTED)
+                ui_theme.text("", role="muted", tag="sp_arch_status")
                 dpg.add_child_window(tag="sp_arch_table_host", width=-1, height=-1, border=False)
         else:
             dpg.configure_item(WINDOW_ARCHIVE_TAG, width=size[0], height=size[1], pos=list(pos), show=True)
             dpg.focus_item(WINDOW_ARCHIVE_TAG)
 
+        ui_theme.bind(WINDOW_ARCHIVE_TAG)
         _register_window(WINDOW_ARCHIVE_TAG, "Архив МСК (Спектр)", self.open_archive_window)
         self._on_archive_refresh()
 
@@ -2411,11 +2426,11 @@ class SpektrModuleController:
             if self.repo.rq.last_error:
                 err_txt = _clean_text(self.repo.rq.last_error)
                 dpg.set_value("sp_arch_status", f"Ошибка БД: {err_txt}")
-                dpg.configure_item("sp_arch_status", color=COLOR_TEXT_ERR)
+                dpg.configure_item("sp_arch_status", color=_sp_col("bad"))
                 self.append_log(f"Ошибка архива МСК: {err_txt}", "ERR")
             else:
                 dpg.set_value("sp_arch_status", f"Найдено закрытых МСК: {len(rows)}")
-                dpg.configure_item("sp_arch_status", color=COLOR_TEXT_INFO)
+                dpg.configure_item("sp_arch_status", color=_sp_col("header"))
 
         host = "sp_arch_table_host"
         if not dpg.does_item_exist(host):
@@ -2423,7 +2438,7 @@ class SpektrModuleController:
         dpg.delete_item(host, children_only=True)
 
         if not rows:
-            dpg.add_text("За выбранный период закрытые МСК отсутствуют.", parent=host, color=COLOR_TEXT_MUTED)
+            dpg.add_text("За выбранный период закрытые МСК отсутствуют.", parent=host, color=_sp_col("muted"))
             return
 
         with dpg.table(
@@ -2481,14 +2496,14 @@ class SpektrModuleController:
                 height=size[1],
                 pos=list(pos),
             ):
-                dpg.add_text("Границы групп частоты настройки (F-Fном, Гц)", color=COLOR_TEXT_INFO)
+                ui_theme.section("Границы групп частоты настройки (F-Fном, Гц)")
                 self._add_border_row("Группа I:", "sp_opt_g1_min", "sp_opt_g1_max", b.group_f_1_min, b.group_f_1_max, link_to="sp_opt_g2_min")
                 self._add_border_row("Группа II:", "sp_opt_g2_min", "sp_opt_g2_max", b.group_f_2_min, b.group_f_2_max, link_to="sp_opt_g3_min")
                 self._add_border_row("Группа III:", "sp_opt_g3_min", "sp_opt_g3_max", b.group_f_3_min, b.group_f_3_max, link_to="sp_opt_g4_min")
                 self._add_border_row("Группа IV:", "sp_opt_g4_min", "sp_opt_g4_max", b.group_f_4_min, b.group_f_4_max)
 
                 dpg.add_separator()
-                dpg.add_text("Границы групп ТЧХ (ppm)", color=COLOR_TEXT_INFO)
+                ui_theme.section("Границы групп ТЧХ (ppm)")
                 self._add_border_row("Группа А Fmin:", "sp_opt_ga_fmin_min", "sp_opt_ga_fmin_max", b.group_a_fmin_min, b.group_a_fmin_max, link_to="sp_opt_gb_fmin_min")
                 self._add_border_row("Группа А Fmax:", "sp_opt_ga_fmax_min", "sp_opt_ga_fmax_max", b.group_a_fmax_min, b.group_a_fmax_max, link_max_to="sp_opt_gb_fmax_max")
                 self._add_border_row("Группа Б (Fmin_min / Fmax_max):", "sp_opt_gb_fmin_min", "sp_opt_gb_fmax_max", b.group_b_fmin_min, b.group_b_fmax_max)
@@ -2505,6 +2520,7 @@ class SpektrModuleController:
             dpg.configure_item(WINDOW_OPTIONS_TAG, width=size[0], height=size[1], pos=list(pos), show=True)
             dpg.focus_item(WINDOW_OPTIONS_TAG)
 
+        ui_theme.bind(WINDOW_OPTIONS_TAG)
         _register_window(WINDOW_OPTIONS_TAG, "Настройки Спектр", self.open_options_window)
 
     @staticmethod

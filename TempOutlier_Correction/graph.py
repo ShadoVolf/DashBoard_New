@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Callable, Dict, List, Optional
 
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 import numpy as np
 import pandas as pd
 
@@ -210,7 +211,7 @@ def open_enlarged_graph(
             dpg.add_text(
                 "Колесо мыши - смена номера. Желтая - corrected. "
                 "Правки в таблице сразу на кривой.",
-                color=(150, 200, 255),
+                color=ui_theme.ACCENT_RGB,
             )
             dpg.add_spacer(width=20)
             dpg.add_checkbox(

@@ -3,6 +3,7 @@ import time
 import threading
 import pandas as pd
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 
 from Temperature_Measure import _layout
 from .Archive_Constants import (
@@ -40,7 +41,7 @@ def _show_progress_window():
         dpg.add_spacer(height=6)
         dpg.add_progress_bar(tag=PROGRESS_BAR, width=-1, default_value=0.0)
         dpg.add_spacer(height=6)
-        dpg.add_text("", tag=PROGRESS_DETAIL, color=(150, 150, 150))
+        dpg.add_text("", tag=PROGRESS_DETAIL, color=ui_theme.MUTED_RGB)
 
 
 def _update_progress_ui():

@@ -32,6 +32,7 @@ import dearpygui.dearpygui as dpg
 import pandas as pd
 
 from Temperature_Measure import _layout
+from theme_settings import ui_theme
 from . import Virtual_Data as vd
 from . import Virtual_Stats as vs
 from . import Virtual_Settings as vset
@@ -165,9 +166,12 @@ def _show_progress_window():
             dpg.add_spacer(height=6)
             dpg.add_progress_bar(tag=PROGRESS_BAR, width=-1,
                                  default_value=0.0)
+            ui_theme.bind_progress(PROGRESS_BAR)
             dpg.add_spacer(height=6)
             dpg.add_text("", tag=PROGRESS_DETAIL,
-                         color=(150, 150, 150))
+                         color=ui_theme.color_for("muted"))
+            ui_theme.register_text(PROGRESS_DETAIL, "muted")
+        ui_theme.bind(PROGRESS_TAG)
         _log(f"progress window показано: '{title}'")
         return True
     except Exception as e:
@@ -474,6 +478,7 @@ def create_virtual_measure_window(dpg_ctx=None):
                 with dpg.child_window(width=-1, height=-1, border=True):
                     _build_right_panel()
 
+        ui_theme.bind(WINDOW_TAG)
         _bootstrap()
         _register_for_window_manager()
         _log("окно создано")
@@ -502,8 +507,7 @@ def _build_left_panel():
     # ------------------------------------------------------------------
     # 1. Базовый замер
     # ------------------------------------------------------------------
-    dpg.add_text("Базовый замер", color=(180, 220, 255))
-    dpg.add_separator()
+    ui_theme.section("Базовый замер")
 
     with dpg.group(horizontal=True):
         with dpg.group(width=220):
@@ -527,7 +531,8 @@ def _build_left_panel():
             dpg.add_combo([], tag='vmsk_combo', width=260,
                           callback=_on_msk_changed)
 
-    dpg.add_text("", tag='vmsk_count_label', color=(150, 150, 150))
+    dpg.add_text("", tag='vmsk_count_label', color=ui_theme.color_for("muted"))
+    ui_theme.register_text('vmsk_count_label', "muted")
 
     # Глобальный поиск МСК в БД (LIKE '%...%')
     with dpg.group(horizontal=True):
@@ -597,8 +602,7 @@ def _build_left_panel():
     # ------------------------------------------------------------------
     # 2. Выбор номеров
     # ------------------------------------------------------------------
-    dpg.add_separator()
-    dpg.add_text("Выбор номеров", color=(180, 220, 255))
+    ui_theme.section("Выбор номеров")
     dpg.add_radio_button(
         ['Все', 'По интервалу', 'Списком'],
         tag='vnum_mode', horizontal=True, default_value='Все',
@@ -613,13 +617,13 @@ def _build_left_panel():
                        width=-1, height=28,
                        callback=lambda s, a: _show_numbers_dialog())
         dpg.add_text("", tag='vnum_selected_label',
-                     color=(180, 255, 180))
+                     color=ui_theme.color_for("ok"))
+        ui_theme.register_text('vnum_selected_label', "ok")
 
     # ------------------------------------------------------------------
     # 3. Установка измерения
     # ------------------------------------------------------------------
-    dpg.add_separator()
-    dpg.add_text("Установка измерения", color=(180, 220, 255))
+    ui_theme.section("Установка измерения")
     dpg.add_text("Тип установки")
     dpg.add_combo([], tag='vmachine_type_combo', width=-1,
                   callback=_on_machine_type_changed)
@@ -627,13 +631,13 @@ def _build_left_panel():
     dpg.add_combo([], tag='vmachine_sn_combo', width=-1,
                   callback=_on_machine_sn_changed)
     dpg.add_text("", tag='vmachine_info_label',
-                 color=(180, 255, 180))
+                 color=ui_theme.color_for("ok"))
+    ui_theme.register_text('vmachine_info_label', "ok")
 
     # ------------------------------------------------------------------
     # 4. Новый замер
     # ------------------------------------------------------------------
-    dpg.add_separator()
-    dpg.add_text("Новый замер", color=(180, 220, 255))
+    ui_theme.section("Новый замер")
     dpg.add_text("Новая МСК")
     dpg.add_input_text(tag='vnew_msk_input', width=-1)
     dpg.add_text("Имя файла")
@@ -644,8 +648,7 @@ def _build_left_panel():
     # ------------------------------------------------------------------
     # 5. Действия
     # ------------------------------------------------------------------
-    dpg.add_separator()
-    dpg.add_text("Действия", color=(180, 220, 255))
+    ui_theme.section("Действия")
 
     dpg.add_button(label='Настройки "ворот"',
                    width=-1, height=28,
@@ -654,6 +657,7 @@ def _build_left_panel():
     dpg.add_button(label="Генерация",
                    width=-1, height=36, tag='vgenerate_btn',
                    callback=lambda s, a: _on_generate())
+    ui_theme.bind_primary('vgenerate_btn')
 
     with dpg.group(horizontal=True):
         dpg.add_button(label="Сохранить в БД",
@@ -672,16 +676,15 @@ def _build_left_panel():
                    callback=lambda s, a: _on_print_temps())
 
     dpg.add_spacer(height=4)
-    dpg.add_text("", tag=NEW_MID_LABEL, color=(180, 255, 180))
+    dpg.add_text("", tag=NEW_MID_LABEL, color=ui_theme.color_for("ok"))
+    ui_theme.register_text(NEW_MID_LABEL, "ok")
 
 
 # ============================================================================
 # Правая панель
 # ============================================================================
 def _build_right_panel():
-    dpg.add_text("Статистика по параметру партии",
-                 color=(180, 220, 255))
-    dpg.add_separator()
+    ui_theme.section("Статистика по параметру партии")
 
     with dpg.group(horizontal=True):
         with dpg.group(width=180):
@@ -697,18 +700,17 @@ def _build_right_panel():
             dpg.add_button(label="Обновить", width=140,
                            callback=_on_refresh_button)
 
-    dpg.add_text("", tag=STATUS_LABEL, color=(200, 200, 120))
-    dpg.add_separator()
+    dpg.add_text("", tag=STATUS_LABEL, color=ui_theme.color_for("warn"))
+    ui_theme.register_text(STATUS_LABEL, "warn")
 
-    dpg.add_text("Распределение", color=(180, 220, 255))
+    ui_theme.section("Распределение")
     with dpg.plot(tag=PLOT_TAG, height=300, width=-1):
         dpg.add_plot_legend()
         dpg.add_plot_axis(dpg.mvXAxis, label="Значение")
         dpg.add_plot_axis(dpg.mvYAxis, label="Плотность",
                           tag=PLOT_Y_AXIS)
 
-    dpg.add_separator()
-    dpg.add_text("Метрики", color=(180, 220, 255))
+    ui_theme.section("Метрики")
     with dpg.table(tag=STATS_TABLE, header_row=True,
                    borders_innerH=True, borders_outerH=True,
                    borders_innerV=True, borders_outerV=True,
@@ -1297,8 +1299,7 @@ def _show_numbers_dialog():
         with dpg.window(label="Выбор номеров", tag=NUMBERS_TAG,
                         modal=True, width=w, height=h, pos=(x, y),
                         no_collapse=True):
-            dpg.add_text(f"Всего номеров: {len(all_numbers)}",
-                         color=(180, 220, 255))
+            ui_theme.text(f"Всего номеров: {len(all_numbers)}", role="header")
             with dpg.group(horizontal=True):
                 dpg.add_button(label="Выбрать все",
                                callback=lambda: _select_all_numbers(
@@ -1309,7 +1310,8 @@ def _show_numbers_dialog():
             # динамический счётчик выбранных номеров
             dpg.add_text("Выбрано: 0",
                          tag='vnum_dialog_counter',
-                         color=(180, 255, 180))
+                         color=ui_theme.color_for("ok"))
+            ui_theme.register_text('vnum_dialog_counter', "ok")
             dpg.add_separator()
             with dpg.child_window(width=-1, height=-60, border=True):
                 for n in all_numbers:
@@ -1319,13 +1321,15 @@ def _show_numbers_dialog():
                         callback=_update_dialog_counter)
             dpg.add_separator()
             with dpg.group(horizontal=True):
-                dpg.add_button(
+                b_app = dpg.add_button(
                     label="Применить", width=140, height=28,
                     callback=lambda: _apply_numbers_selection(
                         all_numbers))
+                ui_theme.bind_primary(b_app)
                 dpg.add_button(
                     label="Отмена", width=140, height=28,
                     callback=lambda: dpg.delete_item(NUMBERS_TAG))
+        ui_theme.bind(NUMBERS_TAG)
 
         # начальная инициализация счётчика (учёт уже выбранных)
         _update_dialog_counter()
@@ -1418,7 +1422,7 @@ def _show_numbers_dialog_11():
                         modal=True, width=w, height=h, pos=(x, y),
                         no_collapse=True):
             dpg.add_text(f"Всего номеров: {len(all_numbers)}",
-                         color=(180, 220, 255))
+                         color=ui_theme.color_for("header"))
             with dpg.group(horizontal=True):
                 dpg.add_button(label="Выбрать все",
                                callback=lambda: _select_all_numbers(
@@ -1433,13 +1437,15 @@ def _show_numbers_dialog_11():
                                      default_value=(n in selected_set))
             dpg.add_separator()
             with dpg.group(horizontal=True):
-                dpg.add_button(
+                b_app = dpg.add_button(
                     label="Применить", width=140, height=28,
                     callback=lambda: _apply_numbers_selection(
                         all_numbers))
+                ui_theme.bind_primary(b_app)
                 dpg.add_button(
                     label="Отмена", width=140, height=28,
                     callback=lambda: dpg.delete_item(NUMBERS_TAG))
+        ui_theme.bind(NUMBERS_TAG)
     except Exception as e:
         _log_exc("_show_numbers_dialog", e)
 
@@ -1681,19 +1687,16 @@ def _open_settings_dialog():
                 width=120,
                 default_value=int(var.get('max_attempts', 64)))
 
-            dpg.add_separator()
-            dpg.add_text("Нейросетевые модели", color=(180, 220, 255))
+            ui_theme.section("Нейросетевые модели")
             dpg.add_text(
                 f"MLP: {_src_label(mlp_info)}  |  "
                 f"Autoencoder: {_src_label(ae_info)}",
-                color=(180, 255, 180)
-                      if (mlp_info or ae_info) else (200, 180, 120))
-            dpg.add_text(f"Файлы: {models_path}",
-                         color=(150, 150, 150), wrap=460)
-            dpg.add_text(
+                color=ui_theme.color_for("ok")
+                      if (mlp_info or ae_info) else ui_theme.color_for("warn"))
+            ui_theme.hint(f"Файлы: {models_path}", wrap=460)
+            ui_theme.hint(
                 "Приоритет: БД → файл. Обучение — "
-                "python -m Virtual_Measure.train_models",
-                color=(140, 140, 140), wrap=460)
+                "python -m Virtual_Measure.train_models", wrap=460)
 
             dpg.add_checkbox(
                 label="MLP: подбор значения (Stage 1)",
@@ -1719,11 +1722,13 @@ def _open_settings_dialog():
 
             dpg.add_separator()
             with dpg.group(horizontal=True):
-                dpg.add_button(label="Сохранить", width=140,
-                               callback=_save_settings_dialog)
+                b_sv = dpg.add_button(label="Сохранить", width=140,
+                                      callback=_save_settings_dialog)
+                ui_theme.bind_primary(b_sv)
                 dpg.add_button(label="Отмена", width=140,
                                callback=lambda: dpg.delete_item(
                                    SETTINGS_TAG))
+        ui_theme.bind(SETTINGS_TAG)
     except Exception as e:
         _log_exc("_open_settings_dialog", e)
 
@@ -1988,16 +1993,16 @@ def _show_preview_dialog(preview):
                         no_collapse=True):
             dpg.add_text(
                 f"Спецификация: {spc_name or '(не задана)'}",
-                color=(180, 220, 255))
+                color=ui_theme.color_for("header"))
             dpg.add_text(
                 f"Базовый Measure_ID: {preview['base_mid']}  |  "
                 f"Новая МСК: {preview['new_msk']}  |  "
                 f"Изделий: {preview['n_psidata']}  |  "
                 f"Темп-точек: {preview['n_psidatatemp']}",
-                color=(180, 220, 255))
+                color=ui_theme.color_for("header"))
 
             if not spc_map.empty:
-                color = (180, 255, 180) if n_bad == 0 else (255, 180, 180)
+                color = ui_theme.color_for("ok") if n_bad == 0 else ui_theme.color_for("bad")
                 dpg.add_text(
                     f"По спецификации: Годен {n_good}  |  Брак {n_bad}",
                     color=color)
@@ -2008,12 +2013,12 @@ def _show_preview_dialog(preview):
                     f"Установка: {mi.get('MachineType', '')}  |  "
                     f"S/N: {mi.get('Machine_Serial', '')}  |  "
                     f"Поверка: {mi.get('Machine_Call_Date', '')}",
-                    color=(200, 200, 120))
+                    color=ui_theme.color_for("warn"))
             dpg.add_separator()
             ae = preview.get('ae_validation') or {}
             if ae:
-                color = ((255, 160, 160) if ae['anomaly_count'] > 0
-                         else (180, 255, 180))
+                color = (ui_theme.color_for("bad") if ae['anomaly_count'] > 0
+                         else ui_theme.color_for("ok"))
                 dpg.add_text(
                     f"AE: средний score {ae['mean_score']:.3f}  |  "
                     f"макс {ae['max_score']:.3f}  |  "
@@ -2032,6 +2037,7 @@ def _show_preview_dialog(preview):
             dpg.add_separator()
             dpg.add_button(label="Закрыть", width=140, height=30,
                            callback=lambda: dpg.delete_item(PREVIEW_TAG))
+        ui_theme.bind(PREVIEW_TAG)
     except Exception as e:
         _log_exc("_show_preview_dialog", e)
 
@@ -2059,16 +2065,16 @@ def _show_preview_dialog_3(preview):
             # ▼ Спецификация в шапке
             dpg.add_text(
                 f"Спецификация: {preview.get('spc_name') or '(не задана)'}",
-                color=(180, 220, 255))
+                color=ui_theme.color_for("header"))
             dpg.add_text(
                 f"Базовый Measure_ID: {preview['base_mid']}  |  "
                 f"Новая МСК: {preview['new_msk']}  |  "
                 f"Изделий: {preview['n_psidata']}  |  "
                 f"Темп-точек: {preview['n_psidatatemp']}",
-                color=(180, 220, 255))
+                color=ui_theme.color_for("header"))
 
             if preview.get('spec_per_row') or overall_ok:
-                color = (180, 255, 180) if n_bad == 0 else (255, 180, 180)
+                color = ui_theme.color_for("ok") if n_bad == 0 else ui_theme.color_for("bad")
                 dpg.add_text(
                     f"По спецификации: Годен {n_good}  |  Брак {n_bad}",
                     color=color)
@@ -2079,12 +2085,12 @@ def _show_preview_dialog_3(preview):
                     f"Установка: {mi.get('MachineType', '')}  |  "
                     f"S/N: {mi.get('Machine_Serial', '')}  |  "
                     f"Поверка: {mi.get('Machine_Call_Date', '')}",
-                    color=(200, 200, 120))
+                    color=ui_theme.color_for("warn"))
             dpg.add_separator()
             ae = preview.get('ae_validation') or {}
             if ae:
-                color = ((255, 160, 160) if ae['anomaly_count'] > 0
-                         else (180, 255, 180))
+                color = (ui_theme.color_for("bad") if ae['anomaly_count'] > 0
+                         else ui_theme.color_for("ok"))
                 dpg.add_text(
                     f"AE: средний score {ae['mean_score']:.3f}  |  "
                     f"макс {ae['max_score']:.3f}  |  "
@@ -2101,6 +2107,7 @@ def _show_preview_dialog_3(preview):
             dpg.add_separator()
             dpg.add_button(label="Закрыть", width=140, height=30,
                            callback=lambda: dpg.delete_item(PREVIEW_TAG))
+        ui_theme.bind(PREVIEW_TAG)
     except Exception as e:
         _log_exc("_show_preview_dialog", e)
 
@@ -2124,13 +2131,13 @@ def _show_preview_dialog_1(preview):
                 f"Новая МСК: {preview['new_msk']}  |  "
                 f"Изделий: {preview['n_psidata']}  |  "
                 f"Темп-точек: {preview['n_psidatatemp']}",
-                color=(180, 220, 255))
+                color=ui_theme.color_for("header"))
             spec_per_row = preview.get('spec_per_row') or []
             if spec_per_row:
                 n_good = sum(1 for st in spec_per_row
                              if st and all(st.values()))
                 n_bad = len(spec_per_row) - n_good
-                color = (180, 255, 180) if n_bad == 0 else (255, 180, 180)
+                color = ui_theme.color_for("ok") if n_bad == 0 else ui_theme.color_for("bad")
                 dpg.add_text(
                     f"По спецификации: Годен {n_good}  |  Брак {n_bad}",
                     color=color)
@@ -2141,12 +2148,12 @@ def _show_preview_dialog_1(preview):
                     f"Установка: {mi.get('MachineType', '')}  |  "
                     f"S/N: {mi.get('Machine_Serial', '')}  |  "
                     f"Поверка: {mi.get('Machine_Call_Date', '')}",
-                    color=(200, 200, 120))
+                    color=ui_theme.color_for("warn"))
             dpg.add_separator()
             ae = preview.get('ae_validation') or {}
             if ae:
-                color = ((255, 160, 160) if ae['anomaly_count'] > 0
-                         else (180, 255, 180))
+                color = (ui_theme.color_for("bad") if ae['anomaly_count'] > 0
+                         else ui_theme.color_for("ok"))
                 dpg.add_text(
                     f"AE: средний score {ae['mean_score']:.3f}  |  "
                     f"макс {ae['max_score']:.3f}  |  "
@@ -2163,6 +2170,7 @@ def _show_preview_dialog_1(preview):
             dpg.add_separator()
             dpg.add_button(label="Закрыть", width=140, height=30,
                            callback=lambda: dpg.delete_item(PREVIEW_TAG))
+        ui_theme.bind(PREVIEW_TAG)
     except Exception as e:
         _log_exc("_show_preview_dialog", e)
 def _build_preview_data_tab(preview, spc_map=None, status_df=None,
@@ -2296,12 +2304,12 @@ def _build_preview_data_tab(preview, spc_map=None, status_df=None,
             _log_exc("_build_preview_data_tab: C0/C1 diagnostic", e)
 
         # --- Цвета -------------------------------------------------
-        COLOR_ROW_ANOM    = (255, 200, 100)
-        COLOR_CELL_BAD    = (255, 60, 60)
-        COLOR_ROW_BAD     = (255, 200, 200)
-        COLOR_STATUS_GOOD = (100, 220, 100)
-        COLOR_STATUS_BAD  = (255, 90, 90)
-        COLOR_OK          = (255, 255, 255)
+        COLOR_ROW_ANOM    = ui_theme.color_for("warn")
+        COLOR_CELL_BAD    = ui_theme.color_for("bad")
+        COLOR_ROW_BAD     = ui_theme.color_for("bad")
+        COLOR_STATUS_GOOD = ui_theme.color_for("ok")
+        COLOR_STATUS_BAD  = ui_theme.color_for("bad")
+        COLOR_OK          = ui_theme.color_for("text")
 
         # --- Рендер ------------------------------------------------
         with dpg.child_window(width=-1, height=-1, border=False):
@@ -2334,7 +2342,7 @@ def _build_preview_data_tab(preview, spc_map=None, status_df=None,
                             if c == '__spec_status__':
                                 if spc_map.empty:
                                     dpg.add_text('-',
-                                                 color=(140, 140, 140))
+                                                 color=ui_theme.color_for("muted"))
                                 elif row_ok:
                                     dpg.add_text('Годен',
                                                  color=COLOR_STATUS_GOOD)
@@ -2421,7 +2429,7 @@ def _build_preview_data_tab(preview, spc_map=None, status_df=None,
             if len(display_df) > 200:
                 dpg.add_text(
                     f"... показаны первые 200 из {len(display_df)}",
-                    color=(150, 150, 150))
+                    color=ui_theme.color_for("muted"))
 
             if have_ae and ae_summary:
                 dpg.add_spacer(height=4)
@@ -2431,7 +2439,7 @@ def _build_preview_data_tab(preview, spc_map=None, status_df=None,
                     f"аномалий {ae_summary.get('anomaly_count', 0)}/"
                     f"{ae_summary.get('total', 0)} | "
                     f"порог {ae_summary.get('threshold', 0):.3f}",
-                    color=(180, 220, 180))
+                    color=ui_theme.color_for("ok"))
     except Exception as e:
         _log_exc("_build_preview_data_tab", e)
 
@@ -2550,13 +2558,13 @@ def _build_preview_data_tab_3(preview, spc_map=None, status_df=None,
 
         # --- Цвета ---------------------------------------------------
         AE_PARAM_COLS     = {'F', 'R', 'C0', 'Cq', 'Q', 'L'}
-        COLOR_ROW_ANOM    = (255, 200, 100)
-        COLOR_CELL_ANOM   = (255, 80, 80)
-        COLOR_ROW_BAD     = (255, 200, 200)
-        COLOR_CELL_BAD    = (255, 60, 60)
-        COLOR_STATUS_GOOD = (100, 220, 100)
-        COLOR_STATUS_BAD  = (255, 90, 90)
-        COLOR_OK          = (255, 255, 255)
+        COLOR_ROW_ANOM    = ui_theme.color_for("warn")
+        COLOR_CELL_ANOM   = ui_theme.color_for("bad")
+        COLOR_ROW_BAD     = ui_theme.color_for("bad")
+        COLOR_CELL_BAD    = ui_theme.color_for("bad")
+        COLOR_STATUS_GOOD = ui_theme.color_for("ok")
+        COLOR_STATUS_BAD  = ui_theme.color_for("bad")
+        COLOR_OK          = ui_theme.color_for("text")
 
         # --- Рендер --------------------------------------------------
         with dpg.child_window(width=-1, height=-1, border=False):
@@ -2581,7 +2589,7 @@ def _build_preview_data_tab_3(preview, spc_map=None, status_df=None,
                             if c == '__spec_status__':
                                 if spc_map.empty:
                                     dpg.add_text('-',
-                                                 color=(140, 140, 140))
+                                                 color=ui_theme.color_for("muted"))
                                 elif row_ok:
                                     dpg.add_text('Годен',
                                                  color=COLOR_STATUS_GOOD)
@@ -2688,7 +2696,7 @@ def _build_preview_data_tab_3(preview, spc_map=None, status_df=None,
             if len(display_df) > 200:
                 dpg.add_text(
                     f"... показаны первые 200 из {len(display_df)}",
-                    color=(150, 150, 150))
+                    color=ui_theme.color_for("muted"))
 
             if have_ae and ae_summary:
                 dpg.add_spacer(height=4)
@@ -2698,7 +2706,7 @@ def _build_preview_data_tab_3(preview, spc_map=None, status_df=None,
                     f"аномалий {ae_summary.get('anomaly_count', 0)}/"
                     f"{ae_summary.get('total', 0)} | "
                     f"порог {ae_summary.get('threshold', 0):.3f}",
-                    color=(180, 220, 180))
+                    color=ui_theme.color_for("ok"))
     except Exception as e:
         _log_exc("_build_preview_data_tab", e)
 
@@ -2806,13 +2814,13 @@ def _build_preview_data_tab_2(preview):
 
         # --- Цвета ------------------------------------------------------
         AE_PARAM_COLS     = {'F', 'R', 'C0', 'Cq', 'Q', 'L'}
-        COLOR_ROW_ANOM    = (255, 200, 100)
-        COLOR_CELL_ANOM   = (255, 80, 80)
-        COLOR_ROW_BAD     = (255, 200, 200)
-        COLOR_CELL_BAD    = (255, 60, 60)
-        COLOR_STATUS_GOOD = (100, 220, 100)
-        COLOR_STATUS_BAD  = (255, 90, 90)
-        COLOR_OK          = (255, 255, 255)
+        COLOR_ROW_ANOM    = ui_theme.color_for("warn")
+        COLOR_CELL_ANOM   = ui_theme.color_for("bad")
+        COLOR_ROW_BAD     = ui_theme.color_for("bad")
+        COLOR_CELL_BAD    = ui_theme.color_for("bad")
+        COLOR_STATUS_GOOD = ui_theme.color_for("ok")
+        COLOR_STATUS_BAD  = ui_theme.color_for("bad")
+        COLOR_OK          = ui_theme.color_for("text")
 
         # --- Рендер -----------------------------------------------------
         with dpg.child_window(width=-1, height=-1, border=False):
@@ -2835,7 +2843,7 @@ def _build_preview_data_tab_2(preview):
                             # --- Статус ---
                             if c == '__spec_status__':
                                 if spc_map.empty:
-                                    dpg.add_text('-', color=(140, 140, 140))
+                                    dpg.add_text('-', color=ui_theme.color_for("muted"))
                                 elif row_ok:
                                     dpg.add_text('Годен',
                                                  color=COLOR_STATUS_GOOD)
@@ -2953,7 +2961,7 @@ def _build_preview_data_tab_2(preview):
             if len(display_df) > 200:
                 dpg.add_text(
                     f"... показаны первые 200 из {len(display_df)}",
-                    color=(150, 150, 150))
+                    color=ui_theme.color_for("muted"))
 
             if have_ae and ae_summary:
                 dpg.add_spacer(height=4)
@@ -2963,7 +2971,7 @@ def _build_preview_data_tab_2(preview):
                     f"аномалий {ae_summary.get('anomaly_count', 0)}/"
                     f"{ae_summary.get('total', 0)} | "
                     f"порог {ae_summary.get('threshold', 0):.3f}",
-                    color=(180, 220, 180))
+                    color=ui_theme.color_for("ok"))
     except Exception as e:
         _log_exc("_build_preview_data_tab", e)
 
@@ -3003,13 +3011,13 @@ def _build_preview_data_tab_1(preview):
 
         AE_PARAM_COLS = {'F', 'R', 'C0', 'Cq', 'Q', 'L'}
 
-        COLOR_ROW_ANOM    = (255, 200, 100)
-        COLOR_CELL_ANOM   = (255, 80, 80)
-        COLOR_ROW_BAD     = (255, 200, 200)
-        COLOR_CELL_BAD    = (255, 60, 60)
-        COLOR_STATUS_GOOD = (100, 220, 100)
-        COLOR_STATUS_BAD  = (255, 90, 90)
-        COLOR_OK          = (255, 255, 255)
+        COLOR_ROW_ANOM    = ui_theme.color_for("warn")
+        COLOR_CELL_ANOM   = ui_theme.color_for("bad")
+        COLOR_ROW_BAD     = ui_theme.color_for("bad")
+        COLOR_CELL_BAD    = ui_theme.color_for("bad")
+        COLOR_STATUS_GOOD = ui_theme.color_for("ok")
+        COLOR_STATUS_BAD  = ui_theme.color_for("bad")
+        COLOR_OK          = ui_theme.color_for("text")
 
         if not rows:
             dpg.add_text("Нет данных")
@@ -3073,7 +3081,7 @@ def _build_preview_data_tab_1(preview):
                             if c == '__spec_status__':
                                 if not spec_params:
                                     dpg.add_text('-',
-                                                 color=(140, 140, 140))
+                                                 color=ui_theme.color_for("muted"))
                                 elif row_ok:
                                     dpg.add_text('Годен',
                                                  color=COLOR_STATUS_GOOD)
@@ -3147,7 +3155,7 @@ def _build_preview_data_tab_1(preview):
             if len(rows) > 200:
                 dpg.add_text(
                     f"... показаны первые 200 из {len(rows)}",
-                    color=(150, 150, 150))
+                    color=ui_theme.color_for("muted"))
 
             if have_ae and ae_summary:
                 dpg.add_spacer(height=4)
@@ -3157,7 +3165,7 @@ def _build_preview_data_tab_1(preview):
                     f"аномалий {ae_summary.get('anomaly_count', 0)}/"
                     f"{ae_summary.get('total', 0)} | "
                     f"порог {ae_summary.get('threshold', 0):.3f}",
-                    color=(180, 220, 180))
+                    color=ui_theme.color_for("ok"))
     except Exception as e:
         _log_exc("_build_preview_data_tab", e)
 

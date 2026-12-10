@@ -1,3 +1,4 @@
+from theme_settings import ui_theme
 """Обработчик NL-запросов: pending → launch → archive/protocol/graph → LLM(stats).
 
 Приоритет:
@@ -67,7 +68,7 @@ _STATS_QUERY_KW = (
 )
 
 
-def _log(dpg_, text, color=(150, 255, 150)):
+def _log(dpg_, text, color=ui_theme.OK_RGB):
     try:
         from Statistik.dashboard_llm import _append_assistant_log
         _append_assistant_log(dpg_, text, color=color)
@@ -89,7 +90,7 @@ def _ensure_module_opened(dpg_, key):
             _log(dpg_, 'Открываю окна модуля статистики...')
         elif res.get('status') == 'error':
             _log(dpg_, f'Не удалось открыть статистику: {res.get("error")}',
-                 color=(255, 150, 150))
+                 color=ui_theme.BAD_RGB)
         return
     if key == 'protocol':
         if is_protocol_running():
@@ -99,7 +100,7 @@ def _ensure_module_opened(dpg_, key):
             _log(dpg_, 'Открываю модуль протоколов...')
         elif res.get('status') == 'error':
             _log(dpg_, f'Не удалось открыть протоколы: {res.get("error")}',
-                 color=(255, 150, 150))
+                 color=ui_theme.BAD_RGB)
         return
     if key == 'graph':
         if is_graph_running():
@@ -109,7 +110,7 @@ def _ensure_module_opened(dpg_, key):
             _log(dpg_, 'Открываю модуль графиков...')
         elif res.get('status') == 'error':
             _log(dpg_, f'Не удалось открыть графики: {res.get("error")}',
-                 color=(255, 150, 150))
+                 color=ui_theme.BAD_RGB)
         return
     if key == 'archive':
         if is_archive_running():
@@ -119,7 +120,7 @@ def _ensure_module_opened(dpg_, key):
             _log(dpg_, 'Открываю модуль архива...')
         elif res.get('status') == 'error':
             _log(dpg_, f'Не удалось открыть архив: {res.get("error")}',
-                 color=(255, 150, 150))
+                 color=ui_theme.BAD_RGB)
 
 
 def _apply_soft_msk(name, params):
@@ -143,24 +144,24 @@ def _exec_tool(name, params, dpg_):
             'params': params,
         })
         _log(dpg_, protocol_tools.format_result(name, res),
-             color=(255, 220, 150))
+             color=ui_theme.WARN_RGB)
         return
     _log(dpg_, protocol_tools.format_result(name, res),
-         color=(255, 150, 150) if isinstance(res, dict) and res.get('error')
+         color=ui_theme.BAD_RGB if isinstance(res, dict) and res.get('error')
          else (150, 255, 150))
 
 
 def _exec_graph_tool(name, params, dpg_):
     res = graph_tools.execute(name, params, dpg_)
     _log(dpg_, graph_tools.format_result(name, res),
-         color=(255, 150, 150) if isinstance(res, dict) and res.get('error')
+         color=ui_theme.BAD_RGB if isinstance(res, dict) and res.get('error')
          else (150, 255, 150))
 
 
 def _exec_archive_tool(name, params, dpg_):
     res = archive_tools.execute(name, params, dpg_)
     _log(dpg_, archive_tools.format_result(name, res),
-         color=(255, 150, 150) if isinstance(res, dict) and res.get('error')
+         color=ui_theme.BAD_RGB if isinstance(res, dict) and res.get('error')
          else (150, 255, 150))
 
 
@@ -173,10 +174,10 @@ def _exec_spec_tool(name, params, dpg_):
             'params': params,
         })
         _log(dpg_, spec_tools.format_result(name, res),
-             color=(255, 220, 150))
+             color=ui_theme.WARN_RGB)
         return
     _log(dpg_, spec_tools.format_result(name, res),
-         color=(255, 150, 150) if isinstance(res, dict) and res.get('error')
+         color=ui_theme.BAD_RGB if isinstance(res, dict) and res.get('error')
          else (150, 255, 150))
 
 
@@ -218,7 +219,7 @@ def run_nl_query_impl(sender, data, dpg_):
                              'отмена', 'cancel', 'стоп')):
             clear_pending()
             _log(dpg_, '[CANCEL] Предыдущая операция отменена (новый запрос).',
-                 color=(255, 220, 150))
+                 color=ui_theme.WARN_RGB)
         else:
             # сначала spec-pending, потом protocol
             res = None
@@ -230,7 +231,7 @@ def run_nl_query_impl(sender, data, dpg_):
                 fmt = (spec_tools.format_result if str(pending.get('kind', '')).startswith('confirm_spec')
                        else protocol_tools.format_result)
                 _log(dpg_, fmt('pending', res),
-                     color=(255, 150, 150) if res.get('error')
+                     color=ui_theme.BAD_RGB if res.get('error')
                      else (150, 255, 150))
                 return
 
@@ -245,7 +246,7 @@ def run_nl_query_impl(sender, data, dpg_):
         else:
             res = launch_graph(dpg_)
             _log(dpg_, f"Графики: {res.get('status')}",
-                 color=(255, 150, 150) if res.get('status') == 'error'
+                 color=ui_theme.BAD_RGB if res.get('status') == 'error'
                  else (150, 255, 150))
         return
 
@@ -260,7 +261,7 @@ def run_nl_query_impl(sender, data, dpg_):
         else:
             res = launch_protocol(dpg_)
             _log(dpg_, f"Протоколы: {res.get('status')}",
-                 color=(255, 150, 150) if res.get('status') == 'error'
+                 color=ui_theme.BAD_RGB if res.get('status') == 'error'
                  else (150, 255, 150))
         return
 
@@ -273,7 +274,7 @@ def run_nl_query_impl(sender, data, dpg_):
                 _log(dpg_, 'Модуль статистики запущен.')
             elif res.get('status') == 'error':
                 _log(dpg_, f"Ошибка: {res.get('error')}",
-                     color=(255, 150, 150))
+                     color=ui_theme.BAD_RGB)
         return
 
     # -------- Spec / temp interval (создание спецификаций и интервалов) --------
@@ -353,7 +354,7 @@ def run_nl_query_impl(sender, data, dpg_):
              '  «напечатай архив МСК 456»\n'
              '  «экспорт в excel архив МСК 456»\n'
              '  «excel последние 5 мск спецификации XXX»',
-             color=(255, 220, 150))
+             color=ui_theme.WARN_RGB)
         return
 
     if has_graph and not has_stats:
@@ -364,7 +365,7 @@ def run_nl_query_impl(sender, data, dpg_):
              '  «все графики МСК 456 на одном поле»\n'
              '  «плотность распределения МСК 456»\n'
              '  «pdf графики номеров JN4450-JN4500»',
-             color=(255, 220, 150))
+             color=ui_theme.WARN_RGB)
         return
 
     if ('протокол' in q_low or has_protocol_weak) and not has_stats:
@@ -375,7 +376,7 @@ def run_nl_query_impl(sender, data, dpg_):
              '  «последний протокол МСК 456»\n'
              '  «создай протокол МСК 456 номера JN4450-JN4460»\n'
              '  «отправь в ОТК ID 312494»',
-             color=(255, 220, 150))
+             color=ui_theme.WARN_RGB)
         return
 
     # -------- 8. Stats (LLM) --------
