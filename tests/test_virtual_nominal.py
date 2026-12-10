@@ -1,0 +1,427 @@
+"""
+Тесты логики выбора номинальной частоты (Fn) в Virtual_Measure.
+
+Логика перенесена из PM.cpp / Main.cpp (MeasureSQL, ветка KH7700):
+    * TCHType == 'Fs(Fr)'                -> номинал от F;
+    * TCHType in ('FL', 'FL0')            -> номинал от FL;
+    * TCHType == 'по замеру' и прочие     -> по типу измерения:
+          Series / Saunders(FR)            -> F (послед. резонанс),
+          EqReact и прочие                -> FL (нагруз. резонанс);
+    * приоритет — готовый Fn из psidatatemp (центральная частота ТЧХ);
+    * точка настройки Tnastr приравнивается к номиналу;
+    * Fmax/Fmin/Fptp/Fptp_2/Fmaxm — отклонения от номинала.
+
+Импорт Virtual_Data выполняется напрямую из файла со стабами
+Archive_View (чтобы не тянуть dearpygui/reportlab-шрифты).
+"""
+import importlib.util
+import os
+import sys
+import types
+import unittest
+
+import pandas as pd
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+# ----------------------------------------------------------------------------
+# Загрузка Virtual_Data без GUI-зависимостей
+# ----------------------------------------------------------------------------
+def _install_stub_module(name, **attrs):
+    mod = types.ModuleType(name)
+    for k, v in attrs.items():
+        setattr(mod, k, v)
+    sys.modules[name] = mod
+    return mod
+
+
+def _load_virtual_data():
+    if 'Virtual_Measure.Virtual_Data' in sys.modules:
+        return sys.modules['Virtual_Measure.Virtual_Data']
+
+    sys.path.insert(0, REPO_ROOT)
+
+    def _noop(*a, **k):
+        return None
+
+    # стабы тяжёлых импортов Virtual_Data (устойчиво к соседним тестам,
+    # которые могли установить свои неполные стабы в sys.modules)
+    if 'Archive_View' not in sys.modules:
+        _install_stub_module('Archive_View')
+    arch_data = sys.modules.get('Archive_View.Archive_Data')
+    if arch_data is None:
+        arch_data = _install_stub_module('Archive_View.Archive_Data')
+    for _name in ('load_spc_map_for_archive', 'load_specification'):
+        if not hasattr(arch_data, _name):
+            setattr(arch_data, _name, _noop)
+
+    # Virtual_Data импортирует create_engine/text/Table/MetaData —
+    # Table/MetaData нужны только для записи в БД (в тестах не вызываются)
+    sa = sys.modules.get('sqlalchemy')
+    if sa is not None:
+        for _attr in ('text', 'Table', 'MetaData'):
+            if not hasattr(sa, _attr):
+                setattr(sa, _attr, lambda *a, **k: None)
+        if not hasattr(sa, 'create_engine'):
+            sa.create_engine = lambda *a, **k: None
+
+    # родительский пакет для относительных импортов
+    if 'Virtual_Measure' not in sys.modules:
+        pkg = types.ModuleType('Virtual_Measure')
+        pkg.__path__ = [os.path.join(REPO_ROOT, 'Virtual_Measure')]
+        pkg.__package__ = 'Virtual_Measure'
+        sys.modules['Virtual_Measure'] = pkg
+
+    path = os.path.join(REPO_ROOT, 'Virtual_Measure', 'Virtual_Data.py')
+    spec = importlib.util.spec_from_file_location(
+        'Virtual_Measure.Virtual_Data', path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules['Virtual_Measure.Virtual_Data'] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+VD = _load_virtual_data()
+
+# Настройки без случайных отклонений: generate_value -> base_val,
+# F_ratio = R_ratio = 1.0 — проверяем чистую логику номинала.
+NO_VARIANCE_SETTINGS = {
+    'variance': {
+        'preserve_status': False,
+        'max_delta_percent': 0,
+        'max_delta_absolute': 0,
+    },
+    'nn': {},
+}
+
+
+# ----------------------------------------------------------------------------
+# Тесты правила PM.cpp: выбор поля ТЧХ
+# ----------------------------------------------------------------------------
+class TestTchFrequencyField(unittest.TestCase):
+
+    def test_po_zameru_by_load_type(self):
+        # 'по замеру': Series/Saunders(FR) -> F
+        self.assertEqual(
+            VD._tch_frequency_field('по замеру', 'Series'), 'F')
+        self.assertEqual(
+            VD._tch_frequency_field('по замеру', 'Saunders(FR)'), 'F')
+        # EqReact и прочие -> FL
+        self.assertEqual(
+            VD._tch_frequency_field('по замеру', 'EqReact'), 'FL')
+        self.assertEqual(
+            VD._tch_frequency_field('по замеру', 'Saunders (FR+FL)'), 'FL')
+        self.assertEqual(
+            VD._tch_frequency_field('по замеру', 'Saunders(FL)'), 'FL')
+        self.assertEqual(
+            VD._tch_frequency_field('по замеру', 'Physical'), 'FL')
+
+    def test_tch_type_overrides_load_type(self):
+        # TCHType главнее типа измерения (как в PM.cpp)
+        self.assertEqual(
+            VD._tch_frequency_field('Fs(Fr)', 'EqReact'), 'F')
+        self.assertEqual(
+            VD._tch_frequency_field('FL', 'Series'), 'FL')
+        self.assertEqual(
+            VD._tch_frequency_field('FL0', 'Saunders(FR)'), 'FL')
+
+    def test_empty_and_unknown(self):
+        # пустые/неизвестные значения -> дефолт Series -> F
+        self.assertEqual(VD._tch_frequency_field('', ''), 'F')
+        self.assertEqual(VD._tch_frequency_field(None, None), 'F')
+        self.assertEqual(VD._tch_frequency_field('по замеру', '0'), 'F')
+        # неизвестный LoadType трактуется как не-Series (else в PM.cpp)
+        self.assertEqual(
+            VD._tch_frequency_field('по замеру', 'Saunders(FL)'), 'FL')
+        self.assertEqual(
+            VD._tch_frequency_field('', 'EqReact'), 'FL')
+
+
+class TestSameFrequencyDomain(unittest.TestCase):
+
+    def test_same_scale(self):
+        self.assertTrue(
+            VD._same_frequency_domain(10_000_000.0, 10_000_020.0))
+
+    def test_different_scale(self):
+        # Fn в ppm против частоты в Гц
+        self.assertFalse(VD._same_frequency_domain(10_000_000.0, 50.0))
+        self.assertFalse(VD._same_frequency_domain(50.0, 10_000_000.0))
+
+    def test_none_and_zero(self):
+        self.assertFalse(VD._same_frequency_domain(None, 5.0))
+        self.assertFalse(VD._same_frequency_domain(5.0, None))
+        self.assertTrue(VD._same_frequency_domain(0.0, 0.0))
+
+
+# ----------------------------------------------------------------------------
+# Тесты выбора базового номинала (приоритет Fn из psidatatemp)
+# ----------------------------------------------------------------------------
+def _temp_df(rows):
+    return pd.DataFrame([
+        {'Temp': t, 'F': f, 'FL': fl, 'Fn': fn}
+        for (t, f, fl, fn) in rows
+    ])
+
+
+class TestSelectBaseNominal(unittest.TestCase):
+
+    def test_fn_from_psidatatemp_tnastr_first(self):
+        # приоритет 1: Fn из psidatatemp в точке Tnastr
+        tg = _temp_df([
+            (-40, 9_999_990.0, 10_003_990.0, 10_004_000.0),
+            (25,  10_000_000.0, 10_004_000.0, 10_004_000.0),
+            (85,  10_000_020.0, 10_004_020.0, 10_004_000.0),
+        ])
+        base_row = {'Fn': 10_004_555.0, 'F': 10_000_000.0}
+        got = VD._select_base_nominal(base_row, tg, 'FL', 25.0)
+        self.assertEqual(got, 10_004_000.0)
+
+    def test_fn_from_any_temp_row_without_tnastr(self):
+        # приоритет 2: Fn из любой точки, если Tnastr нет
+        tg = _temp_df([
+            (-40, 9_999_990.0, 10_003_990.0, 10_004_000.0),
+            (85,  10_000_020.0, 10_004_020.0, 10_004_000.0),
+        ])
+        got = VD._select_base_nominal({'Fn': 1.0}, tg, 'F', 25.0)
+        self.assertEqual(got, 10_004_000.0)
+
+    def test_tch_field_at_tnastr_when_no_fn(self):
+        # приоритет 3: Series -> F@Tnastr; EqReact -> FL@Tnastr (PM.cpp)
+        tg = _temp_df([
+            (25,  10_000_000.0, 10_004_000.0, None),
+            (85,  10_000_020.0, 10_004_020.0, None),
+        ])
+        self.assertEqual(
+            VD._select_base_nominal({}, tg, 'F', 25.0), 10_000_000.0)
+        self.assertEqual(
+            VD._select_base_nominal({}, tg, 'FL', 25.0), 10_004_000.0)
+
+    def test_psidata_fallbacks(self):
+        # приоритет 4-5: Fn из psidata, затем поле ТЧХ из psidata
+        self.assertEqual(
+            VD._select_base_nominal({'Fn': 5.0}, None, 'F', 25.0), 5.0)
+        self.assertEqual(
+            VD._select_base_nominal({'FL': 7.0}, None, 'FL', 25.0), 7.0)
+        self.assertIsNone(
+            VD._select_base_nominal({}, None, 'F', 25.0))
+
+
+# ----------------------------------------------------------------------------
+# Тесты пересчёта производных: отклонения от номинала (PM.cpp)
+# ----------------------------------------------------------------------------
+class TestRecomputeDerived(unittest.TestCase):
+
+    SERIES_TEMPS = [
+        {'Temp': -40, 'F': 9_999_990.0, 'FL': 10_003_990.0},
+        {'Temp': 25,  'F': 10_000_000.0, 'FL': 10_004_000.0},
+        {'Temp': 85,  'F': 10_000_020.0, 'FL': 10_004_020.0},
+    ]
+
+    def test_series_deviations_from_nominal(self):
+        row = {'F': 10_000_000.0, 'Fn': 10_000_000.0}
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.SERIES_TEMPS, row, {}, None, 25.0,
+            tch_field='F', new_nom=10_000_000.0)
+        # отклонения F от номинала: -10, 0, +20
+        self.assertAlmostEqual(out['Fmax'], 20.0)
+        self.assertAlmostEqual(out['Fmin'], -10.0)
+        self.assertAlmostEqual(out['Fptp'], 30.0)
+        self.assertAlmostEqual(out['Fptp_2'], 15.0)
+        self.assertAlmostEqual(out['Fmaxm'], 20.0)   # |+20| > |-10|
+
+    def test_eqreact_deviations_from_fl(self):
+        # EqReact: отклонения считаются по FL, а не по F (PM.cpp)
+        row = {'F': 10_000_000.0, 'Fn': 10_004_000.0}
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.SERIES_TEMPS, row, {}, None, 25.0,
+            tch_field='FL', new_nom=10_004_000.0)
+        # отклонения FL от номинала: -10, 0, +20
+        self.assertAlmostEqual(out['Fmax'], 20.0)
+        self.assertAlmostEqual(out['Fmin'], -10.0)
+        self.assertAlmostEqual(out['Fptp'], 30.0)
+        self.assertAlmostEqual(out['Fmaxm'], 20.0)
+
+    def test_fmaxm_negative_when_min_deviation_dominates(self):
+        temps = [
+            {'Temp': -60, 'F': 9_999_960.0},
+            {'Temp': 25,  'F': 10_000_000.0},
+            {'Temp': 85,  'F': 10_000_005.0},
+        ]
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, temps, {'F': 10_000_000.0}, {}, None, 25.0,
+            tch_field='F', new_nom=10_000_000.0)
+        # |−40| > |+5| -> Fmaxm = Fmin (как fabs-правило PM.cpp)
+        self.assertAlmostEqual(out['Fmax'], 5.0)
+        self.assertAlmostEqual(out['Fmin'], -40.0)
+        self.assertAlmostEqual(out['Fmaxm'], -40.0)
+
+    def test_fl_missing_falls_back_to_f(self):
+        temps = [
+            {'Temp': -40, 'F': 9_999_990.0, 'FL': None},
+            {'Temp': 25,  'F': 10_000_000.0, 'FL': None},
+            {'Temp': 85,  'F': 10_000_020.0, 'FL': None},
+        ]
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, temps, {'F': 10_000_000.0}, {}, None, 25.0,
+            tch_field='FL', new_nom=10_000_000.0)
+        self.assertAlmostEqual(out['Fmax'], 20.0)
+        self.assertAlmostEqual(out['Fmin'], -10.0)
+
+    def test_nominal_in_foreign_scale_not_used_as_ref(self):
+        # Fn записан в ppm (50) — не должен стать центром для частот в Гц
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.SERIES_TEMPS, {'F': 10_000_000.0}, {}, None, 25.0,
+            tch_field='F', new_nom=50.0)
+        # центр — значение F в точке настройки (PM.cpp), а не 50 ppm
+        self.assertAlmostEqual(out['Fmax'], 20.0)
+        self.assertAlmostEqual(out['Fmin'], -10.0)
+
+
+# ----------------------------------------------------------------------------
+# Интеграционные тесты: generate_virtual_data с заменёнными загрузчиками
+# ----------------------------------------------------------------------------
+def _make_spec(load_type, tch_type='по замеру'):
+    return pd.Series({
+        'NameR': 'RK179', 'Name': 'SPC1', 'Tnastr': 25.0,
+        'LoadType': load_type, 'TCHType': tch_type,
+        'F': 'True', 'R': 'True', 'Fmin': None, 'Fmax': None,
+        'Rmin': None, 'Rmax': None,
+    })
+
+
+def _make_base_psidata(fn=10_004_000.0):
+    return pd.DataFrame([{
+        'Measure_ID': 7, 'MSK': 'M1', 'File_ID': '', 'Spc': 'SPC1',
+        'N': '1', 'F': 10_000_000.0, 'R': 100.0, 'Fn': fn,
+        'Status': 'Годен', 'Status2': 'Good', 'Virtual_Data': 0,
+    }])
+
+
+def _make_base_temp(fn=10_004_000.0):
+    """fn — номинал в psidatatemp: для Series ~ F@Tnastr,
+    для EqReact/FL ~ FL@Tnastr (как пишут PM/Main.cpp)."""
+    return pd.DataFrame([
+        {'Measure_ID': 7, 'MSK': 'M1', 'N': '1', 'Temp': -40,
+         'F': 9_999_990.0, 'FL': 10_003_990.0, 'Fn': fn,
+         'R': 100.0, 'Rb': 100.0, 'C0': 3.0, 'Cq': 0.02, 'Q': 1000.0,
+         'L': 0.01},
+        {'Measure_ID': 7, 'MSK': 'M1', 'N': '1', 'Temp': 25,
+         'F': 10_000_000.0, 'FL': 10_004_000.0, 'Fn': fn,
+         'R': 100.0, 'Rb': 100.0, 'C0': 3.0, 'Cq': 0.02, 'Q': 1000.0,
+         'L': 0.01},
+        {'Measure_ID': 7, 'MSK': 'M1', 'N': '1', 'Temp': 85,
+         'F': 10_000_020.0, 'FL': 10_004_020.0, 'Fn': fn,
+         'R': 100.0, 'Rb': 100.0, 'C0': 3.0, 'Cq': 0.02, 'Q': 1000.0,
+         'L': 0.01},
+    ])
+
+
+class TestGenerateVirtualNominal(unittest.TestCase):
+    """Сквозная проверка присвоения Fn в generate_virtual_data."""
+
+    def _run(self, load_type, tch_type='по замеру',
+             temp_fn=10_004_000.0, psi_fn=10_004_000.0):
+        saved = {
+            'load_base_psidata': VD.load_base_psidata,
+            'load_base_temp': VD.load_base_temp,
+            'load_spec': VD.load_spec,
+            '_param_table': VD._param_table,
+            '_field_map': VD._field_map,
+        }
+        try:
+            VD.load_base_psidata = lambda mid: _make_base_psidata(psi_fn)
+            VD.load_base_temp = lambda mid: _make_base_temp(temp_fn)
+            VD.load_spec = lambda spc: _make_spec(load_type, tch_type)
+            VD._param_table = lambda: pd.DataFrame([
+                {'ID': 1, 'Use': 'F', 'Parameter_Name': 'F',
+                 'Min': 'Fmin', 'Max': 'Fmax'},
+                {'ID': 2, 'Use': 'R', 'Parameter_Name': 'R',
+                 'Min': 'Rmin', 'Max': 'Rmax'},
+            ])
+            VD._field_map = lambda: {'F': 'F', 'R': 'R'}
+            return VD.generate_virtual_data(
+                7, 'VIRT_TEST', settings=NO_VARIANCE_SETTINGS)
+        finally:
+            for k, v in saved.items():
+                setattr(VD, k, v)
+
+    def test_eqreact_nominal_from_fl(self):
+        res = self._run('EqReact')
+        self.assertIsNotNone(res)
+        row = res['psidata_rows'][0]
+        # Fn = номинал от FL (Fn из psidatatemp), а не F (10 000 000)
+        self.assertAlmostEqual(row['Fn'], 10_004_000.0)
+        # Fmax/Fmin — отклонения FL от номинала: -10, 0, +20
+        self.assertAlmostEqual(row['Fmax'], 20.0)
+        self.assertAlmostEqual(row['Fmin'], -10.0)
+        self.assertAlmostEqual(row['Fptp'], 30.0)
+        self.assertAlmostEqual(row['Fmaxm'], 20.0)
+        # все temp-точки несут новый номинал
+        for t in res['temp_rows']:
+            self.assertAlmostEqual(t['Fn'], 10_004_000.0)
+        # точка настройки: FL приравнена к номиналу (PM.cpp)
+        t25 = [t for t in res['temp_rows'] if abs(t['Temp'] - 25) < 0.1][0]
+        self.assertAlmostEqual(t25['FL'], 10_004_000.0)
+
+    def test_series_nominal_from_f(self):
+        # для Series-замера Fn в таблице — частотного домена (F@Tnastr)
+        res = self._run('Series', temp_fn=10_000_000.0,
+                        psi_fn=10_000_005.0)
+        self.assertIsNotNone(res)
+        row = res['psidata_rows'][0]
+        # Fn = номинал от F в точке Tnastr (Fn из psidatatemp)
+        self.assertAlmostEqual(row['Fn'], 10_000_000.0)
+        # Series: отклонения считаются по F: -10, 0, +20
+        self.assertAlmostEqual(row['Fmax'], 20.0)
+        self.assertAlmostEqual(row['Fmin'], -10.0)
+        # точка настройки: F приравнена к номиналу
+        t25 = [t for t in res['temp_rows'] if abs(t['Temp'] - 25) < 0.1][0]
+        self.assertAlmostEqual(t25['F'], 10_000_000.0)
+
+    def test_series_without_fn_in_temp_uses_tnastr_f(self):
+        # в psidatatemp нет Fn — номинал берётся по полю ТЧХ в Tnastr
+        base_temp = _make_base_temp(10_000_000.0)
+        base_temp = base_temp.drop(columns=['Fn'])
+
+        saved = (VD.load_base_psidata, VD.load_base_temp,
+                 VD.load_spec, VD._param_table, VD._field_map)
+        try:
+            VD.load_base_psidata = lambda mid: _make_base_psidata(10_000_005.0)
+            VD.load_base_temp = lambda mid: base_temp
+            VD.load_spec = lambda spc: _make_spec('Series')
+            VD._param_table = lambda: pd.DataFrame([
+                {'ID': 1, 'Use': 'F', 'Parameter_Name': 'F',
+                 'Min': 'Fmin', 'Max': 'Fmax'},
+            ])
+            VD._field_map = lambda: {'F': 'F'}
+            res = VD.generate_virtual_data(
+                7, 'VIRT_TEST2', settings=NO_VARIANCE_SETTINGS)
+        finally:
+            (VD.load_base_psidata, VD.load_base_temp, VD.load_spec,
+             VD._param_table, VD._field_map) = saved
+
+        row = res['psidata_rows'][0]
+        # номинал = F@Tnastr (Series), а не Fn из psidata (10 000 005)
+        self.assertAlmostEqual(row['Fn'], 10_000_000.0)
+        self.assertAlmostEqual(row['Fmax'], 20.0)
+        self.assertAlmostEqual(row['Fmin'], -10.0)
+
+    def test_tch_type_fl_overrides_series_load(self):
+        # TCHType='FL' главнее LoadType='Series' -> номинал от FL
+        res = self._run('Series', tch_type='FL')
+        row = res['psidata_rows'][0]
+        # Fn из psidatatemp (10 004 000), отклонения по FL
+        self.assertAlmostEqual(row['Fn'], 10_004_000.0)
+        self.assertAlmostEqual(row['Fmax'], 20.0)
+        self.assertAlmostEqual(row['Fmin'], -10.0)
+
+
+if __name__ == '__main__':
+    unittest.main()
