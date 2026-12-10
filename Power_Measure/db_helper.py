@@ -534,6 +534,49 @@ def load_measurements(msk_real: str,
     log.info("Загружено сохранённых записей: %d", len(result))
     return result
 
+def get_specs_with_saved_data(msk_real: str) -> List:
+    """NOM_ID спецификаций, под которыми есть сохранённые измерения.
+
+    Список значений Spc из xsr_rt_montag для указанного МСК_Реал,
+    упорядоченный по времени последней записи (свежая — первой).
+    Позволяет показать данные, которые были сохранены не под
+    спецификацией по умолчанию.
+    """
+    if not msk_real:
+        return []
+
+    log.info("Поиск спецификаций с сохранёнными данными: МСК_Реал=%s",
+             msk_real)
+    try:
+        rows = _execute(
+            "SELECT `Spc` AS spc, MAX(`ID`) AS last_id "
+            "FROM `xsr_rt_montag` "
+            "WHERE `MSK` = %s AND `Spc` IS NOT NULL "
+            "GROUP BY `Spc` ORDER BY last_id DESC",
+            (msk_real,), fetch="all"
+        ) or []
+    except Exception as e:
+        log.warning("Не удалось получить спецификации с данными "
+                    "для МСК_Реал=%s: %s", msk_real, e)
+        return []
+
+    out: List = []
+    for r in rows:
+        v = r.get('spc')
+        if v is None:
+            continue
+        s = str(v).strip()
+        if not s:
+            continue
+        try:
+            out.append(int(s))
+        except (TypeError, ValueError):
+            out.append(s)
+
+    log.info("Найдено спецификаций с сохранёнными данными: %d %s",
+             len(out), out)
+    return out
+
 def get_all_nomeklatura() -> List[Dict]:
     """Полный список номенклатур РК (для выбора произвольной спецификации).
 

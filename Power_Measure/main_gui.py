@@ -394,6 +394,12 @@ class App:
         # Обновляем заголовки колонок (пересобираем таблицу)
         self._rebuild_table()
 
+        # Подтянуть из БД измерения, сохранённые под выбранной
+        # спецификацией: данные могли быть записаны не под
+        # спецификацией по умолчанию, и без этого запроса они
+        # не отображались даже после смены спецификации в окне выбора.
+        loaded = self._try_load_saved()
+
         # Перерисовываем значения и пересчитываем статусы по новым нормам
         for i, row in enumerate(self.rows):
             self._reset_row_color(i)
@@ -410,10 +416,17 @@ class App:
                 self._color_failed_cells_yellow(i)
 
         self._update_info_text()
-        self.set_status(
-            f"Выбрана спецификация: {self._current_spec_name() or '-'}",
-            (100, 200, 255)
-        )
+        if loaded:
+            self.set_status(
+                f"Спецификация: {self._current_spec_name() or '-'} — "
+                f"загружено сохранённых записей: {loaded}",
+                (100, 200, 255)
+            )
+        else:
+            self.set_status(
+                f"Выбрана спецификация: {self._current_spec_name() or '-'}",
+                (100, 200, 255)
+            )
 
     def _current_spec_name(self) -> str:
         for n in self.nk_all:
@@ -494,6 +507,38 @@ class App:
                                   self._nk_full_label(first))
                 self.nom_id = first.get('номенклатура')
 
+        # ---- Шаг 2а: данные могли быть сохранены не под спецификацией
+        # по умолчанию. Если под ней ничего нет — выбрать спецификацию,
+        # под которой есть сохранённые измерения, чтобы данные сразу
+        # отобразились в таблице.
+        auto_spec = None
+        if self.msk_real:
+            try:
+                saved_specs = db.get_specs_with_saved_data(self.msk_real)
+            except Exception:
+                log.exception("Не удалось получить список спецификаций "
+                              "с сохранёнными данными")
+                saved_specs = []
+            if saved_specs and \
+                    str(self.nom_id) not in {str(s) for s in saved_specs}:
+                for sp in saved_specs:
+                    # берём только спецификации, доступные в списке
+                    # номенклатур (т.е. имеющие нормы в spc_xsr_rt_montag)
+                    match = next(
+                        (n for n in self.nk_all
+                         if str(n.get('номенклатура')) == str(sp)),
+                        None
+                    )
+                    if match is not None:
+                        auto_spec = match.get('номенклатура')
+                        break
+        if auto_spec is not None:
+            log.info("Данные по МСК_Реал=%s сохранены под NOM_ID=%s — "
+                     "выбираю эту спецификацию вместо NOM_ID=%s",
+                     self.msk_real, auto_spec, self.nom_id)
+            self.nom_id = auto_spec
+            self._select_nk_by_nom_id(auto_spec)
+
         # ---- Шаг 3: загрузить спецификации под выбранный NOM_ID ----
         try:
             self.specs = (db.get_specs(self.nom_id)
@@ -526,13 +571,24 @@ class App:
         self._update_info_text()
 
         if loaded:
+            suffix = ""
+            if auto_spec is not None:
+                suffix = (f" (спецификация: "
+                          f"{self._current_spec_name() or auto_spec})")
             self.set_status(
-                f"Загружено {loaded} сохранённых записей из БД",
+                f"Загружено {loaded} сохранённых записей из БД{suffix}",
                 (100, 200, 255)
             )
         else:
-            self.set_status(f"Загружено {len(numbers)} номеров",
-                            (100, 200, 255))
+            if auto_spec is not None:
+                self.set_status(
+                    "Сохранённых значений под спецификацией "
+                    f"«{self._current_spec_name() or auto_spec}» нет",
+                    (255, 150, 100)
+                )
+            else:
+                self.set_status(f"Загружено {len(numbers)} номеров",
+                                (100, 200, 255))
 
     def on_find_old(self):
         if self.measuring:
