@@ -361,6 +361,11 @@ TGK_PARAM_LABELS = {
     'Rtgk': 'Сопротивление ТГК, Ом',
 }
 
+# Порог отображения ТГК: значение с модулем больше порога — мусорное
+# («заглушка» установки вместо измерения). В протоколе и таблице
+# измерений вместо него выводится пустая строка (см. prepare_print).
+TGK_BLANK_LIMIT = 10000.0
+
 
 def load_spc_map(row):
     """Загружает активные параметры спецификации из spc_map_table.
@@ -2126,4 +2131,17 @@ def prepare_print(data, data_status):
                 return 'Брак'
             return v
         data['Status'] = data['Status'].map(_to_status_label)
+
+    # NEW: Ftgk / Rtgk — мусорные значения (|v| > TGK_BLANK_LIMIT) и NaN
+    # в протокол не выводятся: вместо них пустая строка. Общий
+    # mask(... >= 10000 -> NaN) выше уже перевёл мусор в NaN, но NaN
+    # reportlab печатает текстом 'nan', поэтому здесь он гасится явно.
+    # Правило идемпотентно: '' при повторном вызове остаётся ''.
+    for tgk_param in TGK_INFO_PARAMS:
+        if tgk_param not in data.columns:
+            continue
+        num = pd.to_numeric(data[tgk_param], errors='coerce')
+        data[tgk_param] = data[tgk_param].where(
+            num.notna() & (num.abs() <= TGK_BLANK_LIMIT), '')
+
     return data, rename_dict

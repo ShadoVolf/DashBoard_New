@@ -12,7 +12,11 @@
   * Temperature_Measure.Make_Measure.exclude_spfr_from_rejection /
     update_statuses_based_on_nan — ТГК-параметры исключены из браковки;
   * Temperature_Measure.Make_Measure.prepare_print — заголовки столбцов
-    ТГК подставляются в протокол.
+    ТГК подставляются в протокол;
+  * правило отображения ТГК: значение с модулем больше 10000 — мусорное,
+    вместо него выводится пустая строка (apply_rounding,
+    build_archive_print_data, prepare_print); обычные параметры правило
+    не затрагивает, ровно 10000 и NaN не гасятся.
 
 Тяжёлые зависимости (sqlalchemy, serial, mysql.connector, Control_RK
 с Windows-шрифтами reportlab) подменяются стабами — в тестовом окружении
@@ -280,6 +284,82 @@ class TestArchiveTgkColumns(ArchiveDataTestCase):
 
 
 # ----------------------------------------------------------------------------
+# Правило отображения ТГК: |значение| > 10000 -> пустая строка
+# ----------------------------------------------------------------------------
+class TestTgkBlankOverLimit(ArchiveDataTestCase):
+    """|значение| Ftgk/Rtgk > 10000 -> пустая строка в выводе."""
+
+    def test_mask_helper_basics(self):
+        """_mask_tgk_out_of_limit: гасит только |v| > 10000."""
+        mod = self.mod
+        s = pd.Series([5.55, 12345.67, -20000.1, 10000.0, -10000.0, np.nan])
+        out = mod._mask_tgk_out_of_limit(s)
+        self.assertEqual(out.iloc[0], 5.55)          # малое значение
+        self.assertEqual(out.iloc[1], '')            # > 10000
+        self.assertEqual(out.iloc[2], '')            # <-10000 по модулю
+        self.assertEqual(out.iloc[3], 10000.0)       # ровно 10000 — остаётся
+        self.assertEqual(out.iloc[4], -10000.0)      # ровно -10000 — остаётся
+        self.assertTrue(pd.isna(out.iloc[5]))        # NaN не трогаем
+
+        # идемпотентность: '' при повторном вызове остаётся ''
+        again = mod._mask_tgk_out_of_limit(out)
+        self.assertEqual(again.iloc[1], '')
+        self.assertEqual(again.iloc[0], 5.55)
+
+    def test_apply_rounding_blanks_tgk(self):
+        """apply_rounding: ТГК-значения с |v| > 10000 -> ''."""
+        self.set_db(make_spec_row(), make_spc_map_table())
+        spc_map = self.mod.load_spc_map_for_archive('S1')
+
+        df = pd.DataFrame({
+            'F': [1.0, 2.0, 3.0, 4.0],
+            'Ftgk': [5.55, 12345.67, -20000.1, np.nan],
+            'Rtgk': [100.0, 99999.0, 100.0, 100.0],
+        })
+        out = self.mod.apply_rounding(df, spc_map)
+        self.assertEqual(out['Ftgk'].iloc[0], 5.6)   # округление по Round=1
+        self.assertEqual(out['Ftgk'].iloc[1], '')    # |v| > 10000
+        self.assertEqual(out['Ftgk'].iloc[2], '')
+        self.assertTrue(pd.isna(out['Ftgk'].iloc[3]))
+        self.assertEqual(out['Rtgk'].iloc[1], '')
+        # исходный df не изменён
+        self.assertEqual(df['Ftgk'].iloc[1], 12345.67)
+
+    def test_apply_rounding_does_not_blank_other_params(self):
+        """apply_rounding: правило только для ТГК — F=20000 остаётся."""
+        self.set_db(make_spec_row(), make_spc_map_table())
+        spc_map = self.mod.load_spc_map_for_archive('S1')
+
+        df = pd.DataFrame({'F': [20000.0], 'Ftgk': [5.0], 'Rtgk': [6.0]})
+        out = self.mod.apply_rounding(df, spc_map)
+        self.assertEqual(out['F'].iloc[0], 20000.0)
+        self.assertEqual(out['Ftgk'].iloc[0], 5.0)
+
+    def test_archive_print_data_blanks_tgk(self):
+        """build_archive_print_data: ТГК > 10000 -> '' в данных протокола."""
+        self.set_db(make_spec_row(), make_spc_map_table())
+        spc_map = self.mod.load_spc_map_for_archive('S1')
+
+        df = pd.DataFrame({
+            'Position': ['A1', 'A2', 'A3'],
+            'N': ['XL1', 'XL2', 'XL3'],
+            'F': [1.0, 20000.0, 3.0],            # F — не ТГК, не гасится
+            'Ftgk': [5.55, 12345.67, np.nan],
+            'Rtgk': [10000.0, -99999.0, 7.8],
+        })
+        out = self.mod.build_archive_print_data(df, spc_map)
+
+        self.assertEqual(out['Ftgk'].iloc[0], 5.6)   # обычное значение
+        self.assertEqual(out['Ftgk'].iloc[1], '')    # мусорное -> ''
+        self.assertEqual(out['Ftgk'].iloc[2], '')    # NaN -> '' (fillna)
+        self.assertEqual(out['Rtgk'].iloc[0], 10000.0)  # граница — остаётся
+        self.assertEqual(out['Rtgk'].iloc[1], '')
+        self.assertEqual(out['Rtgk'].iloc[2], 7.8)
+        # обычный параметр со значением > 10000 не гасится
+        self.assertEqual(out['F'].iloc[1], 20000.0)
+
+
+# ----------------------------------------------------------------------------
 # Тесты протокола измерений (Temperature_Measure.Make_Measure)
 # ----------------------------------------------------------------------------
 class TestMeasureTgkColumns(unittest.TestCase):
@@ -398,6 +478,59 @@ class TestMeasureTgkColumns(unittest.TestCase):
         self.assertIn('Rtgk', print_data.columns)
         self.assertEqual(rename_dict['Ftgk'], 'Точность настройки ТГК, ppm')
         self.assertEqual(rename_dict['Rtgk'], 'Сопротивление ТГК, Ом')
+
+    def test_prepare_print_blanks_tgk_over_limit(self):
+        """prepare_print: Ftgk/Rtgk с |v| > 10000 -> '' в протоколе.
+
+        Общее правило модуля (mask(abs >= 10000 -> NaN) для всех числовых
+        колонок) уже превращает мусор в NaN; для ТГК NaN дополнительно
+        гасится в '' — иначе reportlab печатает текст 'nan'.
+        """
+        data = pd.DataFrame({
+            'SETUPNUM': [1, 1, 1],
+            'Positions': ['A1', 'A2', 'A3'],
+            'Position_index': [1, 2, 3],
+            'Numbers': ['XL1', 'XL2', 'XL3'],
+            'F': [1.5, 20000.0, 2.5],            # F — не ТГК (см. прим. ниже)
+            'Ftgk': [2.5, 99999.0, -123456.78],
+            'Rtgk': [3.5, 10000.0, np.nan],
+        })
+        data_status = pd.DataFrame({
+            'Positions': ['A1', 'A2', 'A3'],
+            'Numbers': ['XL1', 'XL2', 'XL3'],
+            'Status': [True, True, True],
+            'Status2': ['Good', 'Good', 'Good'],
+        })
+
+        orig_read_sql = pd.read_sql
+        orig_engine = self.mod.get_shared_engine
+
+        def _fake_read_sql(sql, con=None, *args, **kwargs):
+            s = str(sql)
+            if 'spc_map_table' in s:
+                return make_spc_map_table()
+            return orig_read_sql(sql, con, *args, **kwargs)
+
+        pd.read_sql = _fake_read_sql
+        self.mod.get_shared_engine = lambda: object()
+        try:
+            print_data, _ = self.mod.prepare_print(
+                data.copy(), data_status)
+        finally:
+            pd.read_sql = orig_read_sql
+            self.mod.get_shared_engine = orig_engine
+
+        self.assertEqual(print_data['Ftgk'].iloc[0], 2.5)   # обычное
+        self.assertEqual(print_data['Ftgk'].iloc[1], '')    # > 10000
+        self.assertEqual(print_data['Ftgk'].iloc[2], '')    # <-10000
+        self.assertEqual(print_data['Rtgk'].iloc[0], 3.5)
+        # 10000.0: общее правило модуля (>= 10000 -> NaN для всех колонок)
+        # плюс гашение NaN в '' у ТГК
+        self.assertEqual(print_data['Rtgk'].iloc[1], '')
+        self.assertEqual(print_data['Rtgk'].iloc[2], '')    # NaN -> ''
+        # обычный параметр остаётся числом (общий mask даёт NaN, но не '')
+        self.assertTrue(pd.isna(print_data['F'].iloc[1]))
+        self.assertEqual(print_data['F'].iloc[0], 1.5)
 
 
 if __name__ == '__main__':

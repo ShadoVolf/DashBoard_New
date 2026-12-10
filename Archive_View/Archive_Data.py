@@ -94,6 +94,24 @@ _TGK_PARAM_SPECS = {
 # Имена информационных параметров ТГК (не влияют на браковку)
 TGK_INFO_PARAMS = frozenset(_TGK_PARAM_SPECS)
 
+# Порог отображения ТГК: значение с модулем больше порога — мусорное
+# (установка вернула «заглушку» вместо измерения), в таблице/протоколе
+# вместо него выводится пустая строка (см. _mask_tgk_out_of_limit).
+TGK_BLANK_LIMIT = 10000.0
+
+
+def _mask_tgk_out_of_limit(col: pd.Series) -> pd.Series:
+    """Ftgk/Rtgk: |значение| > TGK_BLANK_LIMIT -> '' (пустая ячейка).
+
+    Правило чисто отображенческое: применяется на путях вывода
+    (таблица архива, протоколы, экспорт). NaN и нечисловые значения
+    остаются как есть — места вывода и сами гасят NaN (fillna('') в
+    build_archive_print_data, pd.isna -> '' в Archive_UI). Повторный
+    вызов идемпотентен: строка '' числом не считается.
+    """
+    num = pd.to_numeric(col, errors='coerce')
+    return col.where(~(num.abs() > TGK_BLANK_LIMIT), '')
+
 
 def _coalesce_fallback_inplace(mapped, param, primary_col):
     """Если у param есть fallback-колонка — заполнить NULL в primary_col из неё.
@@ -1064,6 +1082,17 @@ def apply_rounding(df, spc_map):
             out[col] = pd.to_numeric(out[col], errors='coerce').round(int(rnd))
         except Exception:
             pass
+
+    # NEW: Ftgk/Rtgk — |значение| > TGK_BLANK_LIMIT -> пустая строка
+    # (независимо от того, задан ли у параметра Round).
+    for _, spc_item in spc_map.iterrows():
+        param = spc_item['Parameter']
+        if param not in TGK_INFO_PARAMS:
+            continue
+        col = resolve_param_column(out, param, spc_item)
+        if col is None:
+            continue
+        out[col] = _mask_tgk_out_of_limit(out[col])
     return out
 
 
@@ -1118,6 +1147,8 @@ def build_archive_print_data(df: pd.DataFrame,
       4) сортирует параметры по Order из spc_map_table;
       5) переименовывает реальные колонки в имена параметров (для PDF);
       6) округляет значения по Round из spc_map_table;
+      6b) Ftgk/Rtgk с модулем больше 10000 -> '' (мусорное значение,
+          в протоколе пустое место);
       7) пустые значения -> ''.
     """
     # ------------------------------------------------------------------
@@ -1229,6 +1260,14 @@ def build_archive_print_data(df: pd.DataFrame,
                 return ''
             return v
         out[_tmax_col] = out[_tmax_col].map(_mask_out_of_range)
+
+    # ------------------------------------------------------------------
+    # 7c) Ftgk / Rtgk: |значение| > TGK_BLANK_LIMIT -> пустая строка
+    #     (установка вернула «заглушку» — в протоколе пустое место)
+    # ------------------------------------------------------------------
+    for tgk_param in TGK_INFO_PARAMS:
+        if tgk_param in out.columns:
+            out[tgk_param] = _mask_tgk_out_of_limit(out[tgk_param])
 
     # ------------------------------------------------------------------
     # 8) Пустые значения -> ''  (для отрисовки в PDF)
