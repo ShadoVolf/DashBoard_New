@@ -33,6 +33,11 @@ def create_measure_table_window(dpg, data, data_status: pd.DataFrame,
     header_mapping = dict(zip(spc_map['Parameter_Name'],
                               spc_map['Note_mini']))
 
+    # NEW: параметры ТГК — заголовки (в spc_map_table их нет; столбцы
+    # добавляются по отметкам спецификации через Make_Measure.load_spc_map).
+    header_mapping.setdefault('Ftgk', 'Ftgk, ppm')
+    header_mapping.setdefault('Rtgk', 'Rtgk, Ом')
+
     data_merged = data.drop(columns=['Status', 'Anomal_Status', 'Status2'],
                             errors='ignore')
     data_status = data_status.drop(columns=['Error_Code'], errors='ignore')
@@ -94,6 +99,10 @@ def create_spc_table_window(dpg, spc, spc_map, main_pos=None,
                              main_size=None):
     header_mapping = dict(zip(spc_map['Parameter_Name'],
                               spc_map['Note_mini']))
+
+    # NEW: параметры ТГК — заголовки (в spc_map_table их нет)
+    header_mapping.setdefault('Ftgk', 'Ftgk, ppm')
+    header_mapping.setdefault('Rtgk', 'Rtgk, Ом')
 
     spc_display = spc.copy()
     spc_display['Parameter'] = spc['Parameter'].map(header_mapping).fillna(

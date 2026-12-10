@@ -26,6 +26,22 @@ for handler in logging.root.handlers:
         handler.setLevel(logging.WARNING)
 
 # ---------------------------------------------------------------------------
+# NEW: информационные параметры ТГК (Ftgk / Rtgk).
+#
+# Включаются отметками в спецификации (одноимённые столбцы, блок
+# «Параметры ТГК» редактора спецификаций). В spc_map_table строк для них
+# нет (см. Assistant/spc_map_fallback.py), поэтому в карту параметров
+# они добавляются программно (load_spc_map).
+#
+# Нормы Min/Max в спецификации не предусмотрены: параметры чисто
+# информационные — столбцы выводятся в данных объединяемых протоколов,
+# но на статус «Годен/Брак» не влияют (исключаются из браковки,
+# аномалий и NaN-брака).
+# ---------------------------------------------------------------------------
+TGK_INFO_PARAMS = ('Ftgk', 'Rtgk')
+
+
+# ---------------------------------------------------------------------------
 # Нормализация и разбор фильтра номеров (whitelist).
 # Номера сравниваются нормализованно: 'XL0001' == 'XL1' == 'xl1'.
 # ---------------------------------------------------------------------------
@@ -244,6 +260,48 @@ def load_spc_map(row):
         & ~result_df['Parameter'].astype(str).str.startswith('Shum')
     ]
     _log_df("spc_map - итог (исключены Rsp0/1/2 и Shum*)", df)
+
+    # NEW: параметры ТГК (Ftgk / Rtgk) — добавляются при наличии
+    # одноимённой отметки в спецификации (блок «Параметры ТГК»). В
+    # spc_map_table строк для них нет, поэтому здесь они собираются
+    # вручную. Нормы Min/Max не задаются: столбцы информационные и на
+    # статус изделия не влияют (см. TGK_INFO_PARAMS).
+    def _spec_flag(name):
+        try:
+            if name not in row.index:
+                return False
+            v = row[name]
+            if v is None or (isinstance(v, float) and pd.isna(v)):
+                return False
+            if isinstance(v, (bool, int, float)):
+                return bool(v)
+            return str(v).strip().lower() in ('1', 'true', 't', 'yes', 'y', 'да')
+        except Exception:
+            return False
+
+    existing_params = (set(df['Parameter'].astype(str))
+                       if not df.empty else set())
+    tgk_rows = []
+    for tgk_param in TGK_INFO_PARAMS:
+        if tgk_param in existing_params:
+            # параметр уже пришёл из spc_map_table — не дублируем
+            continue
+        if not _spec_flag(tgk_param):
+            # отметка в спецификации не включена
+            continue
+        tgk_rows.append({
+            'Parameter':      tgk_param,
+            'Psidata_Column': tgk_param,
+            'Max':            None,
+            'Min':            None,
+            'Code':           '0',
+        })
+    if tgk_rows:
+        df = pd.concat([df, pd.DataFrame(tgk_rows)], ignore_index=True)
+        _log_load(f"Добавлены параметры ТГК по отметкам спецификации: "
+                  f"{', '.join(r['Parameter'] for r in tgk_rows)}")
+        _log_df("spc_map - итог с параметрами ТГК", df)
+
     return df
 
 
@@ -427,6 +485,14 @@ def clear_anomal_data(data_df, stats_df):
 def update_statuses_based_on_nan(result_df, data_df, param_columns):
     result_df = result_df.copy()
     data_df = data_df.copy()
+
+    # NEW: информационные параметры ТГК (Ftgk / Rtgk) не влияют на статус:
+    # NaN в этих столбцах не бракует изделие и не помечает его аномальным.
+    param_columns = [p for p in param_columns if p not in TGK_INFO_PARAMS]
+
+    if not param_columns:
+        return result_df, data_df
+
     nan_mask = data_df[param_columns].isna().any(axis=1)
 
     data_df.loc[nan_mask, 'Anomal_Status'] = True
@@ -534,6 +600,12 @@ def set_specification_to_data(spc_data, data, anomal_use=True):
     mask = exclude_spfr_from_rejection(mask, params)
 
     anomaly_masks = calculate_anomalies(data, params, use=anomal_use)
+
+    # NEW: Ftgk / Rtgk — информационные параметры ТГК: аномалии (включая
+    # NaN) в этих столбцах не бракуют изделие и не помечают его аномальным.
+    for tgk_param in [p for p in params if p in TGK_INFO_PARAMS]:
+        anomaly_masks[tgk_param] = False
+
     error_mask = (~mask) | anomaly_masks
     code_values = spc_params['Code'].reindex(params).astype(int)
     result_df = prepare_result_df(
@@ -602,6 +674,12 @@ def exclude_spfr_from_rejection(mask, params):
     for spfr_param in spfr_params:
         mask[spfr_param] = True
         logging.info(f"Параметр {spfr_param} исключен из браковки изделия")
+
+    # NEW: Ftgk / Rtgk — информационные параметры ТГК (без норм Min/Max).
+    # Столбцы только выводятся в данных, на браковку не влияют.
+    for tgk_param in [p for p in params if p in TGK_INFO_PARAMS]:
+        mask[tgk_param] = True
+        logging.info(f"Параметр {tgk_param} исключен из браковки изделия")
 
     return mask
 

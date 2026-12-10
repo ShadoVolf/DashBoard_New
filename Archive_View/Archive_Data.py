@@ -67,6 +67,33 @@ _PARAM_FALLBACKS = {
     'RmaxRmin':  'RR1',
 }
 
+# ===========================================================================
+# NEW: параметры ТГК (термокомпенсированный кварцевый генератор).
+#
+# Отметки в спецификации задаются одноимёнными столбцами Ftgk / Rtgk
+# (редактор спецификаций, вкладка «Параметры НУ», блок «Параметры ТГК»).
+# В spc_map_table строк для этих параметров НЕТ (см. эталонный дамп в
+# Assistant/spc_map_fallback.py), поэтому столбцы архива/протокола
+# добавляются программно при включённой отметке.
+#
+# Нормы (Min/Max) для ТГК-параметров в спецификации не предусмотрены,
+# поэтому столбцы информационные и на статус «Годен/Брак» не влияют
+# (см. TGK_INFO_PARAMS в _compute_param_masks).
+#
+# Значения берутся из одноимённых колонок psidata Ftgk / Rtgk: они
+# заполняются установкой при измерении и переносятся виртуальным замером.
+# Если в данных замера колонки нет — столбец не выводится (прежнее
+# поведение, resolve_param_column вернёт None).
+# ===========================================================================
+# (Parameter, Note — полное название, Note_mini — короткое, Round, Order)
+_TGK_PARAM_SPECS = {
+    'Ftgk': ('Точность настройки ТГК, ppm', 'Ftgk, ppm', 1, 90),
+    'Rtgk': ('Сопротивление ТГК, Ом',       'Rtgk, Ом', 1, 91),
+}
+
+# Имена информационных параметров ТГК (не влияют на браковку)
+TGK_INFO_PARAMS = frozenset(_TGK_PARAM_SPECS)
+
 
 def _coalesce_fallback_inplace(mapped, param, primary_col):
     """Если у param есть fallback-колонка — заполнить NULL в primary_col из неё.
@@ -925,6 +952,12 @@ def load_spc_map_for_archive(spc_name: str) -> pd.DataFrame:
         (галочка «Параметры шума (Shum)» в Archive_UI);
       * при выключенной галочке Shum* не попадают в spc_map вообще —
         ни в таблицу, ни в нормы, ни в протоколы.
+
+    NEW: параметры ТГК (Ftgk / Rtgk) в spc_map_table отсутствуют —
+    они добавляются в конец карты при включённых одноимённых отметках
+    в спецификации (блок «Параметры ТГК»). Столбцы информационные:
+    выводятся в таблице/нормах/протоколах, на статус «Годен/Брак»
+    не влияют (TGK_INFO_PARAMS в _compute_param_masks).
     """
     spc_df = load_specification(spc_name)
     if spc_df.empty:
@@ -982,6 +1015,31 @@ def load_spc_map_for_archive(spc_name: str) -> pd.DataFrame:
             'Note': note,
             'Note_mini': note_mini,
         })
+
+    # NEW: параметры ТГК (Ftgk / Rtgk) — добавляются при наличии
+    # одноимённой отметки в спецификации (блок «Параметры ТГК»).
+    # В spc_map_table строк для них нет, поэтому здесь они собираются
+    # вручную. Нормы Min/Max не задаются: столбцы информационные и на
+    # статус изделия не влияют (см. TGK_INFO_PARAMS в _compute_param_masks).
+    existing_params = {str(r['Parameter']) for r in result}
+    for param_name, (note, note_mini, rnd, order) in _TGK_PARAM_SPECS.items():
+        if param_name in existing_params:
+            # параметр уже пришёл из spc_map_table — не дублируем
+            continue
+        if _safe_int(row.get(param_name), default=0) != 1:
+            # отметка в спецификации не включена
+            continue
+        result.append({
+            'Parameter': param_name,
+            'Max': None,
+            'Min': None,
+            'Code': 0,
+            'Round': rnd,
+            'Order': order,
+            'Note': note,
+            'Note_mini': note_mini,
+        })
+
     return pd.DataFrame(result)
 
 
@@ -1925,6 +1983,13 @@ def _compute_param_masks(mapped, spc_map):
             param_masks[rsp] = (~param_masks[spfr]) | param_masks[rsp]
     for spfr in [p for p in param_masks if p.startswith('SPFR_')]:
         param_masks[spfr] = pd.Series(True, index=mapped.index, dtype=bool)
+
+    # NEW: Ftgk / Rtgk — информационные параметры ТГК (без норм Min/Max).
+    # Столбцы только выводятся в таблице/протоколе, на статус
+    # «Годен/Брак» не влияют (аналог SPFR_*).
+    for tgk_param in [p for p in param_masks if p in TGK_INFO_PARAMS]:
+        param_masks[tgk_param] = pd.Series(
+            True, index=mapped.index, dtype=bool)
     return param_masks
 
 def _compute_param_masks_3(mapped, spc_map):
@@ -1956,6 +2021,13 @@ def _compute_param_masks_3(mapped, spc_map):
                 (~param_masks[spfr_param]) | param_masks[rsp_param])
     for spfr_param in [p for p in param_masks if p.startswith('SPFR_')]:
         param_masks[spfr_param] = pd.Series(
+            True, index=mapped.index, dtype=bool)
+
+    # NEW: Ftgk / Rtgk — информационные параметры ТГК (без норм Min/Max).
+    # Столбцы только выводятся в таблице/протоколе, на статус
+    # «Годен/Брак» не влияют (аналог SPFR_*).
+    for tgk_param in [p for p in param_masks if p in TGK_INFO_PARAMS]:
+        param_masks[tgk_param] = pd.Series(
             True, index=mapped.index, dtype=bool)
 
     return param_masks
