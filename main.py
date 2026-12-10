@@ -15,6 +15,7 @@ from Authorization.Login import is_login_user
 from Authorization.Login import is_barCode_exist
 from Authorization.Login import add_login_window
 from Main_Menu import create_main_menu
+import window_settings
 
 dpg.create_context()
 
@@ -127,6 +128,10 @@ load_themes(dpg)
 ui_theme.apply_theme(get_ui_theme())
 ui_theme.bind('login')
 
+# Восстановить сохранённую раскладку окон (размеры/положение)
+# для уже созданных окон; новые окна подхватываются в цикле ниже.
+window_settings.apply_all()
+
 dpg.setup_dearpygui()
 dpg.show_viewport()
 def _on_viewport_resize(sender=None, app_data=None):
@@ -168,7 +173,7 @@ builtins.unregister_controller = unregister_controller
 # ============================================================
 # Главный цикл (замена dpg.start_dearpygui()).
 # Сначала дренируем очереди всех контроллеров,
-# затем рендерим кадр.
+# затем трекинг раскладки окон, затем рендерим кадр.
 # ============================================================
 while dpg.is_dearpygui_running():
     for c in list(_active_controllers):
@@ -177,7 +182,17 @@ while dpg.is_dearpygui_running():
         except Exception:
             import traceback
             traceback.print_exc()
+    try:
+        window_settings.tick()
+    except Exception:
+        pass
     dpg.render_dearpygui_frame()
+
+# Финальное сохранение раскладки окон перед выходом
+try:
+    window_settings.save_now()
+except Exception:
+    pass
 
 dpg.destroy_context()
 #dpg.start_dearpygui()

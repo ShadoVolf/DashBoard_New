@@ -213,6 +213,9 @@ _DEFAULT_APP_SETTINGS = {
     'use_ai_spec': False,
     # Тема интерфейса: 'default' (Dear PyGui), 'dark', 'light'
     'ui_theme': 'default',
+    # True  - сохранять размеры/положение окон и восстанавливать
+    #         после перезапуска (window_settings.py)
+    'save_window_layout': True,
 }
 
 _app_settings_cache = None
@@ -349,6 +352,17 @@ def set_ui_theme(mode: str) -> bool:
     return save_app_settings(data)
 
 
+def is_window_layout_saving_enabled() -> bool:
+    """True = сохранять размеры/положение окон (восстановление после перезапуска)."""
+    return bool(load_app_settings().get('save_window_layout', True))
+
+
+def set_window_layout_saving(enabled: bool) -> bool:
+    data = load_app_settings()
+    data['save_window_layout'] = bool(enabled)
+    return save_app_settings(data)
+
+
 def create_settings_window(dpg):
     """Окно «Настройки» (меню Файл -> Настройки)."""
     from theme_settings import ui_theme
@@ -361,6 +375,7 @@ def create_settings_window(dpg):
     settings = load_app_settings(force=True)
     fast = bool(settings.get('fast_spec_search', True))
     use_ai = bool(settings.get('use_ai_spec', False))
+    save_layout = bool(settings.get('save_window_layout', True))
     saved_theme = get_ui_theme()
 
     label_to_mode = {v: k for k, v in ui_theme.THEME_LABELS.items()}
@@ -388,6 +403,9 @@ def create_settings_window(dpg):
         set_ui_theme(chosen_mode)
         ui_theme.apply_theme(chosen_mode, save=False)
 
+        layout_val = dpg.get_value('settings_save_window_layout')
+        set_window_layout_saving(bool(layout_val))
+
         try:
             from Temperature_Measure.Analyze_Data import clear_spec_cache
             clear_spec_cache()
@@ -395,9 +413,11 @@ def create_settings_window(dpg):
             pass
         mode_txt = 'быстрый' if val else 'классический'
         ai_txt = 'вкл' if ai_val else 'выкл'
+        layout_txt = 'вкл' if layout_val else 'выкл'
         print(
             f'[Settings] режим поиска спецификаций: {mode_txt}; '
-            f'AI: {ai_txt}; тема: {chosen_mode}'
+            f'AI: {ai_txt}; тема: {chosen_mode}; '
+            f'сохранение окон: {layout_txt}'
         )
         if dpg.does_item_exist(tag):
             dpg.delete_item(tag)
@@ -421,8 +441,8 @@ def create_settings_window(dpg):
             print(f'[Settings] save model to DB: {e}')
 
     pos, size = _layout.dialog_rect(
-        fraction_w=0.34, fraction_h=0.52,
-        min_w=540, min_h=470, max_w=680, max_h=620,
+        fraction_w=0.34, fraction_h=0.60,
+        min_w=540, min_h=580, max_w=680, max_h=760,
     )
 
     with dpg.window(
@@ -445,6 +465,20 @@ def create_settings_window(dpg):
             tag='settings_ui_theme',
             default_value=current_label,
             callback=_on_theme_preview,
+        )
+        dpg.add_spacer(height=6)
+
+        ui_theme.section('Окна')
+        dpg.add_checkbox(
+            label='Сохранять размеры и положение окон',
+            tag='settings_save_window_layout',
+            default_value=save_layout,
+        )
+        ui_theme.hint(
+            'Вкл. - изменения размеров и положения окон сохраняются \n'
+            'и восстанавливаются после перезапуска программы. \n'
+            'Выкл. - все окна открываются с исходными размерами.',
+            wrap=size[0] - 40,
         )
         dpg.add_spacer(height=6)
 
