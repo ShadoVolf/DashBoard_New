@@ -1,6 +1,7 @@
 """Общее состояние, раскладка, индикатор загрузки, сообщения и MSK-хелперы."""
 import dearpygui.dearpygui as dpg
 
+from theme_settings import ui_theme
 import Statistik.Data
 from Statistik.Operations import get_msk_plating_count
 
@@ -93,9 +94,10 @@ def show_indicator(dpg_):
             except TypeError:
                 dpg_.add_loading_indicator()
             dpg_.add_spacer(width=12)
-            dpg_.add_text("Загрузка данных...", color=(230, 230, 240))
+            ui_theme.text("Загрузка данных...", role="text")
         dpg_.add_spacer(height=12)
-        dpg_.add_text("Пожалуйста, подождите", color=(160, 160, 170))
+        ui_theme.hint("Пожалуйста, подождите")
+    ui_theme.bind('load_ind')
 
 
 def hide_indicator(dpg_):
@@ -109,7 +111,7 @@ def hide_indicator(dpg_):
 def show_message(mes_str, dpg_):
     sw = dpg_.get_viewport_width() or 1920
     sh = dpg_.get_viewport_height() or 1080
-    window_width, window_height = 300, 50
+    window_width, window_height = 340, 130
     pos_x = (sw - window_width) // 2
     pos_y = (sh - window_height) // 2
     if dpg_.does_item_exist('Message'):
@@ -117,9 +119,12 @@ def show_message(mes_str, dpg_):
     with dpg_.window(label="Сообщение", width=window_width,
                      height=window_height, pos=(pos_x, pos_y),
                      tag='Message', modal=True):
-        dpg_.add_text(mes_str)
-        dpg_.add_button(label='OK',
-                        callback=lambda: dpg_.delete_item('Message'))
+        dpg_.add_text(mes_str, wrap=280)
+        dpg_.add_spacer(height=6)
+        ok_b = dpg_.add_button(label='OK', width=100,
+                               callback=lambda: dpg_.delete_item('Message'))
+    ui_theme.bind('Message')
+    ui_theme.bind_primary(ok_b)
 
 
 # ===========================================================================
@@ -210,28 +215,28 @@ def _show_msk_info(dpg_, msk_info):
         started = ''
     with dpg_.group(parent='msk_info_area'):
         with dpg_.group(horizontal=True):
-            dpg_.add_text("МСК:", color=(200, 200, 200))
-            dpg_.add_text(str(msk_name), color=(255, 255, 150))
+            ui_theme.text("МСК:", role="muted")
+            ui_theme.text(str(msk_name), role="accent")
         with dpg_.group(horizontal=True):
-            dpg_.add_text("Дата запуска:", color=(200, 200, 200))
+            ui_theme.text("Дата запуска:", role="muted")
             dpg_.add_text(str(date_str))
         with dpg_.group(horizontal=True):
-            dpg_.add_text("Запущено:", color=(200, 200, 200))
+            ui_theme.text("Запущено:", role="muted")
             dpg_.add_text(f"{started} шт.")
         try:
             fp_count = get_msk_plating_count(str(msk_name))
             with dpg_.group(horizontal=True):
-                dpg_.add_text("Замеров FP в БД:", color=(200, 200, 200))
+                ui_theme.text("Замеров FP в БД:", role="muted")
                 dpg_.add_text(str(fp_count))
         except Exception as e:
             print(f'[_show_msk_info] fp count error: {e}')
         try:
             in_set = str(msk_name) in Statistik.Data.Data.get_msk_list()
             status_text = "добавлена" if in_set else "не добавлена"
-            color = (150, 255, 150) if in_set else (255, 180, 150)
+            role = "ok" if in_set else "warn"
             with dpg_.group(horizontal=True):
-                dpg_.add_text("Статус:", color=(200, 200, 200))
-                dpg_.add_text(status_text, color=color)
+                ui_theme.text("Статус:", role="muted")
+                ui_theme.text(status_text, role=role)
         except Exception as e:
             print(f'[_show_msk_info] status error: {e}')
 

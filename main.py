@@ -15,6 +15,7 @@ from Authorization.Login import is_login_user
 from Authorization.Login import is_barCode_exist
 from Authorization.Login import add_login_window
 from Main_Menu import create_main_menu
+import window_settings
 
 dpg.create_context()
 
@@ -68,8 +69,8 @@ monitors = get_monitors()
 # Вывод размеров каждого монитора
 setup_fonts(dpg, 'MonoCondensed')
 # Устанавливаем размеры окна
-window_width = 400
-window_height = 150
+window_width = 440
+window_height = 230
 '''
 if "NUITKA_ONEFILE_PARENT" in os.environ:
    splash_filename = os.path.join(
@@ -110,15 +111,26 @@ screen_height = dpg.get_viewport_height()
 # Вычисление позиций для центрирования окна
 pos_x = (screen_width - window_width) // 2
 pos_y = (screen_height - window_height) // 2
-with dpg.window(label="Авторизация", width=window_width, height=window_height, pos=(pos_x, pos_y), tag='login'):
-    cmb_Login = dpg.add_combo(label='Пользователь', tag='cmb_login')
+from Options import get_ui_theme
+from theme_settings import ui_theme
+
+with dpg.window(label="Авторизация", width=window_width, height=window_height, pos=(pos_x, pos_y), tag='login', no_collapse=True):
+    ui_theme.section("Вход в систему")
+    ui_theme.hint("Выберите пользователя и введите пароль или штрих-код.")
+    cmb_Login = dpg.add_combo(label='Пользователь', tag='cmb_login', width=240)
     edt_pass = dpg.add_input_text(label='Пароль', password=True, on_enter=True, callback=open_main_window,
-                                  tag='password')
+                                  tag='password', width=240)
     edt_id = dpg.add_input_text(label='Идентификатор', decimal=True, on_enter=True, callback=open_main_window,
-                                tag='bar_code')
+                                tag='bar_code', width=240)
 fill_list(dpg, 'cmb_login')
 
 load_themes(dpg)
+ui_theme.apply_theme(get_ui_theme())
+ui_theme.bind('login')
+
+# Восстановить сохранённую раскладку окон (размеры/положение)
+# для уже созданных окон; новые окна подхватываются в цикле ниже.
+window_settings.apply_all()
 
 dpg.setup_dearpygui()
 dpg.show_viewport()
@@ -161,7 +173,7 @@ builtins.unregister_controller = unregister_controller
 # ============================================================
 # Главный цикл (замена dpg.start_dearpygui()).
 # Сначала дренируем очереди всех контроллеров,
-# затем рендерим кадр.
+# затем трекинг раскладки окон, затем рендерим кадр.
 # ============================================================
 while dpg.is_dearpygui_running():
     for c in list(_active_controllers):
@@ -170,7 +182,17 @@ while dpg.is_dearpygui_running():
         except Exception:
             import traceback
             traceback.print_exc()
+    try:
+        window_settings.tick()
+    except Exception:
+        pass
     dpg.render_dearpygui_frame()
+
+# Финальное сохранение раскладки окон перед выходом
+try:
+    window_settings.save_now()
+except Exception:
+    pass
 
 dpg.destroy_context()
 #dpg.start_dearpygui()

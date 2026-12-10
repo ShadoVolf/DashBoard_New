@@ -11,6 +11,7 @@ import math
 from typing import Any
 
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 import pandas as pd
 
 from .PhaseNoise_Constants import STATUS_FAIL, NORM_COLORS_RGBA
@@ -381,12 +382,13 @@ def open_enlarged_graph(
         dpg.add_text(
             "Колесо мыши над графиком - смена номера "
             "(в режиме msk все кривые на одном)",
-            color=(150, 200, 255),
+            color=ui_theme.ACCENT_RGB,
         )
         with dpg.child_window(tag=BIG_CONTAINER_TAG, height=-1, border=False):
             pass
 
     plot_h = max(400, h - 80)
+    ui_theme.bind(BIG_WINDOW_TAG)
     render_graph(
         BIG_CONTAINER_TAG,
         graph_df,

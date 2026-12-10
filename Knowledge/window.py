@@ -13,6 +13,8 @@ from typing import Any, Dict, List, Optional
 import dearpygui.dearpygui as dpg
 import pandas as pd
 
+from theme_settings import ui_theme
+
 from . import data as kn_data
 from . import logic as kn_logic
 from . import models as kn_models
@@ -659,6 +661,8 @@ def create_knowledge_window():
     x = margin
     y = margin + 24
 
+    ui_theme.ensure()
+
     with dpg.window(
         label="Knowledge - Filtr_Freq",
         tag=WIN_TAG,
@@ -669,8 +673,7 @@ def create_knowledge_window():
     ):
         with dpg.group(horizontal=True):
             with dpg.child_window(width=360, border=True):
-                dpg.add_text("Выбор замера (как Архив)")
-                dpg.add_separator()
+                ui_theme.section("Выбор замера (как Архив)")
                 dpg.add_text("Тип")
                 dpg.add_combo(items=[], tag=TYPE_COMBO, width=-1, callback=on_type_changed)
                 dpg.add_text("Спецификация")
@@ -689,9 +692,9 @@ def create_knowledge_window():
                 dpg.add_input_text(tag=NUMBERS_INPUT, width=-1, hint="1,2,5-10")
                 dpg.add_spacer(height=6)
                 dpg.add_button(label="Загрузить замер", tag=RELOAD_BTN, width=-1, callback=reload_data)
+                ui_theme.bind_primary(RELOAD_BTN)
 
-                dpg.add_separator()
-                dpg.add_text("Модели (таблица model_metrics)")
+                ui_theme.section("Модели (таблица model_metrics)")
                 dpg.add_button(label="Обновить список моделей", width=-1, callback=lambda: refresh_models())
                 dpg.add_text("Тип модели (rtype/scope)")
                 dpg.add_combo(items=[], tag=MODEL_RTYPE_COMBO, width=-1,
@@ -716,14 +719,16 @@ def create_knowledge_window():
                     callback=on_only_missing_changed,
                 )
                 dpg.add_button(label="Предсказать Filtr_Freq", tag=PREDICT_BTN, width=-1, callback=do_predict)
+                ui_theme.bind_primary(PREDICT_BTN)
                 dpg.add_progress_bar(tag=PROGRESS_BAR, default_value=0.0, width=-1, overlay="")
+                ui_theme.bind_progress(PROGRESS_BAR)
                 dpg.add_text("", tag=PROGRESS_TEXT, wrap=280)
                 dpg.add_button(label="Сохранить в БД", tag=SAVE_DB_BTN, width=-1, callback=do_save_db)
                 dpg.add_button(label="Печать протокола", tag=PRINT_BTN, width=-1, callback=do_print)
                 dpg.add_button(label="Экспорт CSV", tag=EXPORT_BTN, width=-1, callback=do_export)
 
             with dpg.child_window(border=True, tag=RESULT_CONTAINER):
-                dpg.add_text("Результат / данные замера")
+                ui_theme.section("Результат / данные замера")
                 with dpg.table(
                     tag=RESULT_TABLE,
                     header_row=True,
@@ -739,7 +744,9 @@ def create_knowledge_window():
                     for col in TABLE_COLUMNS:
                         dpg.add_table_column(label=col)
 
-        dpg.add_text("Готово", tag=STATUS_TAG)
+        ui_theme.text("Готово", role="muted", tag=STATUS_TAG)
+
+    ui_theme.bind(WIN_TAG)
 
     try:
         types = kn_data.get_types()

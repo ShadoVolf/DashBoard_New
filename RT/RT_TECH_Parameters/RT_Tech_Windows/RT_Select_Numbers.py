@@ -1,3 +1,4 @@
+from theme_settings import ui_theme
 from RT.RT_TECH_Parameters.RT_Data import RT_DATA
 
 
@@ -25,6 +26,7 @@ def create_numbers_rt_window(dpg):
                     dpg.add_input_text(tag=f'rt_numbers_serial_{str(i)}', callback=next_field_callback, user_data=dpg,
                                        on_enter=True)
                     dpg.add_checkbox(tag=f'rt_numbers_on_{str(i)}', callback=set_number_callback, user_data=dpg)
+    ui_theme.bind('RT_Numbers_Select_window')
 
 
 # Функция установки номеров резонатор

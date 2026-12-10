@@ -9,6 +9,7 @@ from contextlib import contextmanager
 
 import dearpygui.dearpygui as dpg
 
+from theme_settings import ui_theme
 from Authorization.Login import LoginUser
 from .constants import (
     WIN_LIST_TAG, WIN_EDIT_TAG, WIN_NEW_TAG, WIN_ERR_TAG,
@@ -30,10 +31,10 @@ _field_values: dict = {}
 _original_data: dict = {}
 _ctx_spec_name = [None]
 
-# Оформление
-COLOR_SECTION = (200, 225, 200)
-COLOR_HEADER = (210, 220, 255)
-COLOR_HINT = (140, 140, 140)
+# Оформление (цвета управляются через theme_settings.ui_theme)
+COLOR_SECTION = ui_theme.ACCENT_RGB
+COLOR_HEADER = ui_theme.HEADER_RGB
+COLOR_HINT = ui_theme.MUTED_RGB
 
 FIELD_W = 220
 
@@ -63,8 +64,10 @@ def _show_error(msg, exc=None):
     with dpg.window(label="Сообщение", modal=True, autosize=True,
                     pos=(400, 300), tag=WIN_ERR_TAG):
         dpg.add_text(text, wrap=520)
-        dpg.add_button(label="OK",
-                       callback=lambda: dpg.delete_item(WIN_ERR_TAG))
+        ok_btn = dpg.add_button(label="OK", width=110,
+                                callback=lambda: dpg.delete_item(WIN_ERR_TAG))
+        ui_theme.bind_primary(ok_btn)
+    ui_theme.bind(WIN_ERR_TAG)
 
 
 def _section_of(col: str) -> str:
@@ -217,9 +220,7 @@ class _Section:
         self.title = title
 
     def __enter__(self):
-        dpg.add_text(self.title, color=COLOR_SECTION)
-        dpg.add_separator()
-        dpg.add_spacer(height=2)
+        ui_theme.section(self.title)
         return self
 
     def __exit__(self, *a):
@@ -298,7 +299,7 @@ def _param_row(label, chk, mn, mx, t, t_label,
 def _param_table(section_key):
     groups = [g for g in PARAM_GROUPS if g[6] == section_key]
     if not groups:
-        dpg.add_text("Нет параметров", color=COLOR_HINT)
+        ui_theme.hint("Нет параметров")
         return
 
     blocks = {}
@@ -513,9 +514,8 @@ def _tab_tolerances():
     rows = controller.fetch_dopusk_map()
 
     if not rows:
-        dpg.add_text(
-            "Карта допусков недоступна (таблица spc_dopusk_map_table пуста).",
-            color=COLOR_HINT,
+        ui_theme.hint(
+            "Карта допусков недоступна (таблица spc_dopusk_map_table пуста)."
         )
         return
 
@@ -700,14 +700,16 @@ def _create_list_window():
                                callback=lambda s, a, u: _refresh_list())
             dpg.add_button(label="Обновить", width=100,
                            callback=lambda: _refresh_list())
-            dpg.add_button(label="Новая", width=100,
-                           callback=lambda: _open_new_dialog())
+            btn_new = dpg.add_button(label="Новая", width=100,
+                                     callback=lambda: _open_new_dialog())
+            ui_theme.bind_primary(btn_new)
 
         dpg.add_separator()
 
         with dpg.table(tag=TAG_TABLE, header_row=True, row_background=True,
                        resizable=True, borders_innerH=True,
-                       borders_innerV=True,
+                       borders_innerV=True, scrollY=True, height=-34,
+                       freeze_rows=1,
                        policy=dpg.mvTable_SizingStretchProp):
             dpg.add_table_column(label="Название", init_width_or_weight=2.0)
             dpg.add_table_column(label="Тип",      init_width_or_weight=1.5)
@@ -716,8 +718,10 @@ def _create_list_window():
             dpg.add_table_column(label="Тип изм.", init_width_or_weight=1.0)
 
         dpg.add_separator()
-        dpg.add_text("", tag=TAG_STATUS, color=COLOR_SECTION)
+        dpg.add_text("", tag=TAG_STATUS, color=ui_theme.color_for("accent"))
+        ui_theme.register_text(TAG_STATUS, "accent")
 
+    ui_theme.bind(WIN_LIST_TAG)
     _refresh_list()
 
 
@@ -740,13 +744,16 @@ def _create_edit_window():
                     width=w, height=h, pos=(pos_x, pos_y), no_close=True):
 
         with dpg.group(horizontal=True):
-            dpg.add_text("Спецификация:", color=COLOR_HEADER)
+            ui_theme.text("Спецификация:", role="header")
             dpg.add_input_text(tag="spec_editor_name_display",
                                width=340, readonly=True)
+            ui_theme.bind_display("spec_editor_name_display")
             dpg.add_spacer(width=20)
-            dpg.add_button(label="Сохранить", width=110, callback=_on_save)
+            btn_save = dpg.add_button(label="Сохранить", width=110, callback=_on_save)
+            ui_theme.bind_primary(btn_save)
             dpg.add_button(label="Обновить",  width=110, callback=_on_reload)
-            dpg.add_button(label="Удалить",   width=110, callback=_on_delete)
+            btn_del = dpg.add_button(label="Удалить",   width=110, callback=_on_delete)
+            ui_theme.bind_danger(btn_del)
 
         dpg.add_separator()
         dpg.add_spacer(height=4)
@@ -792,6 +799,8 @@ def _create_edit_window():
                 with dpg.child_window(height=-1, width=-1, border=False):
                     _tab_print()
 
+    ui_theme.bind(WIN_EDIT_TAG)
+
 
 # ===========================================================================
 # Контекстное меню (классическое оформление)
@@ -807,30 +816,48 @@ CTX_ITEM_THEME    = "spec_list_ctx_item_theme"
 #_ctx_registries: dict = {}
 
 
-def _create_ctx_menu_themes():
-    if not dpg.does_item_exist(CTX_MENU_THEME):
-        with dpg.theme(tag=CTX_MENU_THEME):
-            with dpg.theme_component(dpg.mvWindowAppItem):
-                dpg.add_theme_color(dpg.mvThemeCol_WindowBg, (34, 37, 43, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_Border, (110, 115, 125, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_PopupBg, (34, 37, 43, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_Separator, (80, 85, 95, 255))
-                dpg.add_theme_style(dpg.mvStyleVar_WindowRounding, 0)
-                dpg.add_theme_style(dpg.mvStyleVar_WindowBorderSize, 1)
-                dpg.add_theme_style(dpg.mvStyleVar_WindowPadding, 2, 4)
-                dpg.add_theme_style(dpg.mvStyleVar_ItemSpacing, 4, 2)
-                dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 12, 6)
+def _rebuild_ctx_menu_themes():
+    is_l = ui_theme.is_light()
+    bg = (255, 255, 255, 255) if is_l else (34, 37, 43, 255)
+    brd = (180, 192, 208, 255) if is_l else (110, 115, 125, 255)
+    sep = (210, 218, 228, 255) if is_l else (80, 85, 95, 255)
+    hov = (215, 231, 249, 255) if is_l else (65, 105, 160, 255)
+    act = (190, 216, 245, 255) if is_l else (85, 135, 195, 255)
+    txt = (28, 34, 43, 255) if is_l else (225, 228, 235, 255)
 
-    if not dpg.does_item_exist(CTX_ITEM_THEME):
-        with dpg.theme(tag=CTX_ITEM_THEME):
-            with dpg.theme_component(dpg.mvButton):
-                dpg.add_theme_color(dpg.mvThemeCol_Button, (34, 37, 43, 0))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (65, 105, 160, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (85, 135, 195, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_Text, (225, 228, 235, 255))
-                dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 0)
-                dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 12, 6)
-                dpg.add_theme_style(dpg.mvStyleVar_FrameBorderSize, 0)
+    if dpg.does_item_exist(CTX_MENU_THEME):
+        dpg.delete_item(CTX_MENU_THEME)
+    with dpg.theme(tag=CTX_MENU_THEME):
+        with dpg.theme_component(dpg.mvWindowAppItem):
+            dpg.add_theme_color(dpg.mvThemeCol_WindowBg, bg)
+            dpg.add_theme_color(dpg.mvThemeCol_Border, brd)
+            dpg.add_theme_color(dpg.mvThemeCol_PopupBg, bg)
+            dpg.add_theme_color(dpg.mvThemeCol_Separator, sep)
+            dpg.add_theme_style(dpg.mvStyleVar_WindowRounding, 4)
+            dpg.add_theme_style(dpg.mvStyleVar_WindowBorderSize, 1)
+            dpg.add_theme_style(dpg.mvStyleVar_WindowPadding, 4, 4)
+            dpg.add_theme_style(dpg.mvStyleVar_ItemSpacing, 4, 2)
+            dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 12, 6)
+
+    if dpg.does_item_exist(CTX_ITEM_THEME):
+        dpg.delete_item(CTX_ITEM_THEME)
+    with dpg.theme(tag=CTX_ITEM_THEME):
+        with dpg.theme_component(dpg.mvButton):
+            dpg.add_theme_color(dpg.mvThemeCol_Button, (bg[0], bg[1], bg[2], 0))
+            dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, hov)
+            dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, act)
+            dpg.add_theme_color(dpg.mvThemeCol_Text, txt)
+            dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 4)
+            dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 12, 6)
+            dpg.add_theme_style(dpg.mvStyleVar_FrameBorderSize, 0)
+
+    if dpg.does_item_exist(CTX_MENU_TAG):
+        dpg.bind_item_theme(CTX_MENU_TAG, CTX_MENU_THEME)
+
+
+def _create_ctx_menu_themes():
+    _rebuild_ctx_menu_themes()
+    ui_theme.register_theme_callback(lambda _m: _rebuild_ctx_menu_themes())
 
 
 def _close_ctx_menu_on_click(sender, app_data):
@@ -876,9 +903,10 @@ def _ensure_ctx_menu():
         "Спецификация",
         tag=CTX_HEADER_TAG,
         parent=CTX_MENU_TAG,
-        color=(170, 180, 200, 255),
+        color=ui_theme.color_for("muted"),
         wrap=320,
     )
+    ui_theme.register_text(CTX_HEADER_TAG, "muted")
     dpg.add_separator(parent=CTX_MENU_TAG)
 
     item1 = dpg.add_menu_item(
@@ -1042,15 +1070,13 @@ def _open_spec_preview_window(name: str):
                     no_collapse=True):
 
         with dpg.group(horizontal=True):
-            dpg.add_text("Спецификация:", color=COLOR_HEADER)
+            ui_theme.text("Спецификация:", role="header")
             dpg.add_text(name)
             dpg.add_spacer(width=20)
             dpg.add_button(label="Закрыть", width=100,
                            callback=lambda: dpg.delete_item(win_tag))
 
-        dpg.add_separator()
-
-        dpg.add_text("Параметры спецификации", color=COLOR_SECTION)
+        ui_theme.section("Параметры спецификации")
         with dpg.table(header_row=True, borders_innerH=True,
                        borders_outerH=True, borders_innerV=True,
                        borders_outerV=True,
@@ -1069,11 +1095,9 @@ def _open_spec_preview_window(name: str):
 
         dpg.add_spacer(height=8)
 
-        dpg.add_text("Нормы параметров", color=COLOR_SECTION)
-        dpg.add_separator()
+        ui_theme.section("Нормы параметров")
         if not norms:
-            dpg.add_text("Нормы не заданы (нет параметров с Use=1)",
-                         color=COLOR_HINT)
+            ui_theme.hint("Нормы не заданы (нет параметров с Use=1)")
         else:
             with dpg.table(header_row=True, borders_innerH=True,
                            borders_outerH=True, borders_innerV=True,
@@ -1087,15 +1111,14 @@ def _open_spec_preview_window(name: str):
 
                 for n in norms:
                     with dpg.table_row():
-                        dpg.add_text(n["Parameter"], color=(0, 255, 0))
+                        ui_theme.text(n["Parameter"], role="ok")
                         dpg.add_text(_fmt_num(n["Min"]))
                         dpg.add_text(_fmt_num(n["Max"]))
                         dpg.add_text(n["Code"] or "")
 
         dpg.add_spacer(height=8)
 
-        dpg.add_text("Значения в спецификации", color=COLOR_SECTION)
-        dpg.add_separator()
+        ui_theme.section("Значения в спецификации")
 
         # Не показываем нули, "0.0", "False", "no" — только значимые данные
         skip_cols = {"Name", "ID"}
@@ -1113,7 +1136,7 @@ def _open_spec_preview_window(name: str):
             value_rows.append((_label_of(col), sval))
 
         if not value_rows:
-            dpg.add_text("Нет заполненных полей", color=COLOR_HINT)
+            ui_theme.hint("Нет заполненных полей")
         else:
             with dpg.table(header_row=True, borders_innerH=True,
                            borders_outerH=True, borders_innerV=True,
@@ -1124,8 +1147,9 @@ def _open_spec_preview_window(name: str):
                 dpg.add_table_column(label="Значение")
                 for label, sval in value_rows:
                     with dpg.table_row():
-                        dpg.add_text(label, color=(180, 220, 255))
+                        ui_theme.text(label, role="header")
                         dpg.add_text(sval)
+    ui_theme.bind(win_tag)
 
 
 def _on_pick_spec(name: str):
@@ -1471,11 +1495,13 @@ def _open_new_dialog():
         dpg.add_spacer(height=14)
 
         with dpg.group(horizontal=True):
-            dpg.add_button(label="Создать", width=120,
-                           callback=_on_create_new)
+            btn_cr = dpg.add_button(label="Создать", width=120,
+                                    callback=_on_create_new)
+            ui_theme.bind_primary(btn_cr)
             dpg.add_button(label="Отмена", width=120,
                            callback=lambda: dpg.configure_item(WIN_NEW_TAG,
                                                                show=False))
+    ui_theme.bind(WIN_NEW_TAG)
 
     try:
         names = [r["Name"] for r in controller.list_specs()]
@@ -1609,18 +1635,19 @@ def _show_loading_window():
                     no_title_bar=True, no_resize=True,
                     no_move=True, no_close=True,
                     width=w, height=h, pos=(pos_x, pos_y)):
-        dpg.add_text("Первичная загрузка данных спецификаций",
-                     color=COLOR_HEADER)
+        ui_theme.text("Первичная загрузка данных спецификаций", role="header")
         dpg.add_separator()
         dpg.add_spacer(height=6)
         dpg.add_text("Подготовка...", tag="spec_loading_status",
-                     color=COLOR_HINT)
+                     color=ui_theme.color_for("muted"))
+        ui_theme.register_text("spec_loading_status", "muted")
         dpg.add_spacer(height=6)
         dpg.add_progress_bar(default_value=0.0, width=-1,
                              tag="spec_loading_progress")
+        ui_theme.bind_progress("spec_loading_progress")
         dpg.add_spacer(height=6)
-        dpg.add_text("Выполняется один раз. Пожалуйста, подождите...",
-                     color=COLOR_HINT)
+        ui_theme.hint("Выполняется один раз. Пожалуйста, подождите...")
+    ui_theme.bind(LOADING_WINDOW_TAG)
 
 
 def _loading_step_callback():

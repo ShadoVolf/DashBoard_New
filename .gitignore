@@ -22,3 +22,6 @@ Resonator Stat/Resonator Stat.exe
 *.csv
 *.csv
 /.idea
+
+# Рантайм-файл сохранённой раскладки окон (window_settings.py)
+/window_layout.json

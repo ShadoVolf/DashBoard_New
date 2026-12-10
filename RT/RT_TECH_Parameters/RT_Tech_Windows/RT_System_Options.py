@@ -1,3 +1,4 @@
+from theme_settings import ui_theme
 import pandas as pd
 from sqlalchemy import create_engine, text
 import configparser
@@ -14,14 +15,14 @@ from RT.RT_TECH_Parameters.switch_use import test_switch
 def create_options_rt_window(sender, data, dpg):
     dpg.delete_item('RT_Options_Window')
     with dpg.window(label="Настройки", width=900, height=300, tag='RT_Options_Window'):
-        dpg.add_text("Установка")
+        ui_theme.section("Установка")
         system_op = get_system_options()
         with dpg.group(horizontal=True, horizontal_spacing=25, width=150):
             dpg.add_text(f"Тип  {system_op['тип']}")
             dpg.add_text(f"Идентификатор  {system_op['идентификатор']}")
         dpg.add_separator()
         dpg.add_separator()
-        dpg.add_text("Состав установки")
+        ui_theme.section("Состав установки")
         system_id = get_system_options()
         df = get_options_by_id(system_id['тип'], system_id['идентификатор'])
         print(tabulate(df, headers='keys', tablefmt='grid', showindex=False, missingval='—'))
@@ -79,6 +80,8 @@ def create_options_rt_window(sender, data, dpg):
         with dpg.group(horizontal=True, horizontal_spacing=280, width=300):
             dpg.add_button(label='Проверить', callback=test_all, user_data=dpg)
             dpg.add_button(label='Сохранить', callback=save_callback, user_data=dpg)
+            ui_theme.bind_primary(dpg.last_item())
+    ui_theme.bind('RT_Options_Window')
     Options.center_window(dpg, 'RT_Options_Window')
 
 
@@ -93,38 +96,13 @@ def test_all(sender, data, dpg):
     for index, row in df.iterrows():
         dpg.configure_item(f'rt_status_pribor_{index}', default_value=row['Status'])
         if row['Status'] == 'OK':
-            dpg.configure_item(f'rt_status_pribor_{index}', color=[0, 255, 0, 128])
+            dpg.configure_item(f'rt_status_pribor_{index}', color=ui_theme.color_for("ok"))
         else:
-            dpg.configure_item(f'rt_status_pribor_{index}', color=[255, 0, 0, 128])
+            dpg.configure_item(f'rt_status_pribor_{index}', color=ui_theme.color_for("bad"))
 
 # Добавляет темы для комбо
 def add_theme(dpg):
-    # Создаем темы для цветовой индикации
-    dpg.delete_item('rt_port_combo_green')
-    dpg.delete_item('rt_port_combo_red')
-    dpg.delete_item('rt_button_theme_rt_regime')
-    with dpg.theme(tag='rt_port_combo_green'):
-        with dpg.theme_component(dpg.mvCombo):
-            dpg.add_theme_color(dpg.mvThemeCol_Text, (0, 255, 0, 255), category=dpg.mvThemeCat_Core
-                                )
-
-    with dpg.theme(tag='rt_port_combo_red'):
-        with dpg.theme_component(dpg.mvCombo):
-            dpg.add_theme_color(dpg.mvThemeCol_Text, (255, 0, 0, 255), category=dpg.mvThemeCat_Core
-                                )
-    with dpg.theme(tag='rt_button_theme_rt_regime'):
-        # Добавляем компонент для кнопок (mvButton)
-        with dpg.theme_component(dpg.mvButton):
-            # Устанавливаем цвет фона кнопки
-            dpg.add_theme_color(dpg.mvThemeCol_Button, (255, 0, 0, 100),
-                                )  # Красный
-            # Цвет при наведении
-            dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (255, 0, 0, 120),
-                                )  # Желтый
-            # Цвет при нажатии
-            dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (255, 0, 0, 150))
-            # Настройка закругления углов (радиус 5px)
-            dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 20)
+    ui_theme.ensure()
 
 
 # Сохраняет данные настройек портов в БД

@@ -1,5 +1,6 @@
 """Окно управления таблицами: перезапись, архивирование, журнал операций."""
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 
 TABLES_WINDOW = 'archive_tables_window'
 
@@ -19,10 +20,11 @@ def open_tables_window():
 
     with dpg.window(label='Управление таблицами', tag=TABLES_WINDOW,
                     width=560, height=380, pos=(200, 150)):
+        ui_theme.bind(TABLES_WINDOW)
         dpg.add_text(
             'Перезапись (временная → основная), архивирование '
             '(основная → архивная) и журнал операций с откатом.',
-            color=(150, 200, 255), wrap=530)
+            color=ui_theme.MUTED_RGB, wrap=530)
         dpg.add_separator()
         dpg.add_button(label='Перезапись: временная -> основная',
                        width=-1, height=32,
@@ -40,9 +42,9 @@ def open_tables_window():
                        callback=lambda s, a: _on_clear_temp())
         dpg.add_separator()
         dpg.add_text("Синхронизация структуры таблиц",
-                     color=(180, 220, 255))
+                     color=ui_theme.ACCENT_RGB)
         dpg.add_text('', tag='tables_sync_status',
-                     color=(150, 200, 255), wrap=530)
+                     color=ui_theme.MUTED_RGB, wrap=530)
         dpg.add_button(label='Проверить структуру', width=-1, height=28,
                        callback=lambda s, a: _on_check_structure())
         dpg.add_button(label='Синхронизировать структуру', width=-1, height=28,
@@ -85,6 +87,7 @@ def _on_clear_temp():
         dpg.delete_item(tag)
     with dpg.window(label='Очистка временной таблицы', tag=tag,
                     modal=True, width=560, height=230, no_collapse=True):
+        ui_theme.bind(tag)
         dpg.add_text(
             'Полностью очистить psidata_temporary и '
             'psidatatemp_temporary?\n\n'

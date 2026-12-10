@@ -2,6 +2,7 @@
 
 import logging
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 from Temperature_Measure import _layout
 from .PhaseNoise_Constants import (
     WINDOW_TAG, TABLE_CONTAINER, STATUS_TEXT_TAG,
@@ -57,12 +58,12 @@ def create_phase_noise_window(dpg_ctx=None):
         with dpg.group(horizontal=True):
             with dpg.child_window(width=left_w, height=-30, border=False):
                 dpg.add_text("Результаты", tag=STATUS_TEXT_TAG,
-                             color=(120, 180, 120))
+                             color=ui_theme.OK_RGB)
                 dpg.add_separator()
                 with dpg.child_window(tag=TABLE_CONTAINER, height=-1,
                                       border=True):
                     dpg.add_text("(сводная таблица после <Загрузить>)",
-                                 color=(120, 120, 120))
+                                 color=ui_theme.MUTED_RGB)
 
             with dpg.child_window(width=right_w, height=-30, border=True,
                                   tag=INFO_PANEL_TAG):
@@ -79,6 +80,7 @@ def create_phase_noise_window(dpg_ctx=None):
         except Exception:
             pass
 
+    ui_theme.bind(WINDOW_TAG)
     _register_for_window_manager()
     log.info("Окно фазовых шумов создано")
     print("[PhaseNoise] Окно создано")

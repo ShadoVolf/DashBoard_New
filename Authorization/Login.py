@@ -62,12 +62,21 @@ def is_barCode_exist(barcode):
 
 # Добавляет окно с именем пользователя
 def add_login_window(dpg):
-    screen_width = dpg.get_viewport_width()
-    # Вычисление позиций для центрирования окна
-    pos_x = (screen_width - 400)
-    with dpg.window(label='Пользователь', tag="user_login", width=350, height=15, pos=[pos_x, 30]):
-        dpg.add_text(str(LoginUser.login[3]) + " " + str(LoginUser.login[5]) + " " + str(LoginUser.login[1]))
-        dpg.add_text(f'Версия {get_current_version()} Дата обновления {get_update_date()}')
+    from theme_settings import ui_theme
+    try:
+        screen_width = dpg.get_viewport_client_width() or dpg.get_viewport_width()
+    except Exception:
+        screen_width = dpg.get_viewport_width()
+    win_w = 350
+    pos_x = max(12, screen_width - win_w - 16)
+    with dpg.window(label='Пользователь', tag="user_login", width=win_w, height=78,
+                    pos=[pos_x, 34], no_collapse=True):
+        ui_theme.text(
+            str(LoginUser.login[3]) + " " + str(LoginUser.login[5]) + " " + str(LoginUser.login[1]),
+            role="accent",
+        )
+        ui_theme.hint(f'Версия {get_current_version()} | Обновление {get_update_date()}')
+    ui_theme.bind("user_login")
 
 
 class LoginUser:

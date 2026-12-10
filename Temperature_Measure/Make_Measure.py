@@ -8,7 +8,7 @@ import pandas as pd
 from sqlalchemy import create_engine
 from tabulate import tabulate
 
-from Options import get_connection_string
+from Options import get_shared_engine, get_connection_string
 from Temperature_Measure.Control_RK import find_temperature_correction, \
     find_temperature_correction_network, calculate_corrections, calculate_temperature_correction, \
     calculate_rq_corrections
@@ -62,7 +62,7 @@ def convert_units(series, prefix):
 
 
 def get_file_data():
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     file_data = MEASURE_DATA.get_data()
     machine_type = file_data['Machine_Type']
     archive_suffix = '_archive' if file_data['Archive'] != 0 else ''
@@ -113,7 +113,7 @@ def get_file_data():
 
 # Загрузка данных измерений
 def new_data_compile():
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     sql = "SELECT * FROM `ms_table_headers` ORDER BY `ID`"
     df_config = pd.read_sql(sql, engine)
 
@@ -221,7 +221,7 @@ def update_or_create_dataframe(existing_df, new_row):
 
 # Загружает список выбранных спецификаций
 def load_spc_data(slot):
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     spc_df = MEASURE_DATA.get_spc_sel_list(slot)
     spc_result = pd.DataFrame()
     for index, row in spc_df.iterrows():
@@ -242,7 +242,7 @@ def load_spc_data(slot):
 
 # Загружает список температур
 def load_profile_data(spc_df):
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     sql = "Select * from `temperatureprofile` where `Name`='" + spc_df['Profile'] + "'"
     df_temp = pd.read_sql(sql, engine)
 
@@ -269,7 +269,7 @@ def add_numbers(result_df, data_temp, slot):
 
 # модифицирует нормы спецификации на величину допуска
 def create_spc_map_otk(spc_map, row):
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     sql = "Select * from `spc_dopusk_map_table` order by `ID`"
     dopusk_map = pd.read_sql(sql, engine)
     dopusk_map.drop('ID', axis=1)
@@ -351,7 +351,7 @@ def load_spc_map(row):
     Доступ к колонкам Use/Max/Min - безопасный (нет KeyError, если
     колонки ещё нет в specification).
     """
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
 
     sql = "Select * from `spc_map_table` order by `ID`"
     spc_map = pd.read_sql(sql, engine)
@@ -1458,7 +1458,7 @@ def add_kh7700_slot_by_positions(slot, data):
 
 # для W2200 конвертируем значение колонок Fs Fl из относительных единиц в абсолютные в формате Гц
 def convert_freq_w2200(data, slot):
-    engine = create_engine(get_connection_string())
+    engine = get_shared_engine()
 
     file_id = MEASURE_DATA.get_data()['File_ID']
     query = (f"SELECT fReferenceFrequency FROM `setup file headers` WHERE File_ID='{file_id}' and "
@@ -1989,7 +1989,7 @@ def prepare_print(data, data_status):
 
     data[numeric_cols] = data[numeric_cols].mask(abs(data[numeric_cols]) >= 10000, np.nan)
 
-    engine = create_engine(get_connection_string())
+    engine = get_shared_engine()
     query = "Select * from `spc_map_table`"
     spc_map = pd.read_sql(query, engine)
     round_dict = spc_map.set_index('Parameter_Name')['Round'].to_dict()

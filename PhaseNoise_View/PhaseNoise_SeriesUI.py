@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 import pandas as pd
 
 from .PhaseNoise_Constants import (
@@ -141,7 +142,7 @@ def redraw_graph():
         if dpg.does_item_exist(GRAPH_CONTAINER):
             dpg.delete_item(GRAPH_CONTAINER, children_only=True)
             dpg.add_text("(нет точек для графика)", parent=GRAPH_CONTAINER,
-                         color=(140, 140, 140))
+                         color=ui_theme.MUTED_RGB)
         return
 
     mode = _group_mode()
@@ -221,7 +222,7 @@ def render_series_table(meas: pd.DataFrame, series: list[tuple[int, str]]):
     dpg.delete_item(TABLE_CONTAINER, children_only=True)
     if not series:
         dpg.add_text("Нет кривых (MeasureID+N)", parent=TABLE_CONTAINER,
-                     color=(140, 140, 140))
+                     color=ui_theme.MUTED_RGB)
         return
 
     with dpg.group(parent=TABLE_CONTAINER, horizontal=True):
@@ -229,7 +230,7 @@ def render_series_table(meas: pd.DataFrame, series: list[tuple[int, str]]):
         dpg.add_button(label="Снять все", width=90, callback=lambda: on_select_all(False))
         dpg.add_text(
             f"  кривых: {len(series)} - номер: {_current_number or '-'}",
-            color=(150, 200, 255),
+            color=ui_theme.ACCENT_RGB,
         )
 
     by_pair: dict[str, dict] = {}

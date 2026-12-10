@@ -51,8 +51,8 @@ def rebuild_msk_list(dpg_, display_items, raw_msks):
     if dpg_.does_item_exist('msk_info_area'):
         dpg_.delete_item('msk_info_area', children_only=True)
         with dpg_.group(parent='msk_info_area'):
-            dpg_.add_text("Клик по МСК - информация о ней",
-                          color=(150, 150, 150))
+            from theme_settings import ui_theme
+            ui_theme.hint("Клик по МСК - информация о ней")
 
     popup_tags = []
     if dpg_.does_item_exist('msk_list_container'):

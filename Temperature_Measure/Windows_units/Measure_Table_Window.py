@@ -1,8 +1,6 @@
 import pandas as pd
 import dearpygui.dearpygui as dpg
-from sqlalchemy import create_engine
-
-from Options import get_connection_string
+from Options import get_shared_engine
 from Temperature_Measure import _layout
 from Temperature_Measure import _theme
 
@@ -22,7 +20,7 @@ def apply_cell_color(row_data, column):
 
 def create_measure_table_window(dpg, data, data_status: pd.DataFrame,
                                  spc: pd.DataFrame):
-    engine = create_engine(get_connection_string())
+    engine = get_shared_engine()
     sql = "SELECT `Parameter_Name`, `Note_mini` FROM `spc_map_table`"
     spc_map = pd.read_sql(sql, engine)
 
@@ -69,10 +67,10 @@ def create_measure_table_window(dpg, data, data_status: pd.DataFrame,
             good = int((merged_data['Status'] == 'Годен').sum())
             bad = int((merged_data['Status'] == 'Брак').sum())
         with dpg.group(horizontal=True):
-            dpg.add_text(f"Всего  {len(merged_data)}", color=_theme.MUTED_RGB)
-            dpg.add_text(f"Годных  {good}", color=_theme.OK_RGB)
-            dpg.add_text(f"Брак  {bad}",
-                         color=_theme.BAD_RGB if bad else _theme.MUTED_RGB)
+            _theme.text(f"Всего  {len(merged_data)}", role='muted')
+            _theme.text(f"Годных  {good}", role='ok')
+            _theme.text(f"Брак  {bad}",
+                         role='bad' if bad else 'muted')
         _theme.hint("Красным отмечены параметры вне допуска.")
         with dpg.table(header_row=True, resizable=True, row_background=True,
                        borders_innerH=True, borders_outerH=True,
@@ -82,12 +80,12 @@ def create_measure_table_window(dpg, data, data_status: pd.DataFrame,
             for col_info in displayed_columns:
                 dpg.add_table_column(label=col_info['display'])
 
-            for _, row in merged_data.iterrows():
+            col_origs = [c['original'] for c in displayed_columns]
+            for row_dict in merged_data.to_dict('records'):
                 with dpg.table_row(parent='measure_data_table'):
-                    for col_info in displayed_columns:
-                        cell_value = row[col_info['original']]
-                        color = apply_cell_color(row.to_dict(),
-                                                  col_info['original'])
+                    for orig_col in col_origs:
+                        cell_value = row_dict.get(orig_col)
+                        color = apply_cell_color(row_dict, orig_col)
                         dpg.add_text(str(cell_value), color=color)
     _theme.bind('measure_data_table_window')
 

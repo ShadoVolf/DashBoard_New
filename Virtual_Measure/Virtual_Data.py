@@ -14,6 +14,13 @@
       коэффициентом по частоте и сопротивлению — производные
       характеристики (Fmax, Fmin, Fptp, Fmaxm, Mono, Slope, Rmax,
       Rmin, RcRb) вычисляются из новых температурных точек;
+    * номинальная частота Fn выбирается по логике PM.cpp (MeasureSQL):
+      поле частоты ТЧХ зависит от TCHType и типа измерения —
+      Series/Saunders(FR) -> F (последовательный резонанс),
+      EqReact и прочие -> FL (нагрузочный резонанс); приоритет —
+      готовое значение Fn из таблицы psidatatemp (центральная
+      частота ТЧХ); точка настройки Tnastr приравнивается к номиналу;
+      Fmax/Fmin/Fptp/Fmaxm считаются отклонениями от номинала;
     * [PATCH] выбросы в температурных точках корректируются
       (замена на аппроксимацию/медиану соседей), если резонатор
       годен и в исходных данных есть маркер 100000 или
@@ -91,6 +98,114 @@ def _field_map():
         print(f"[Virtual] psidata_map_table error: {e}")
         _FIELD_MAP = {}
     return _FIELD_MAP
+
+
+# ============================================================================
+# Выбор поля частоты ТЧХ и номинальной частоты Fn
+# (логика PM.cpp / Main.cpp MeasureSQL, ветка KH7700)
+# ============================================================================
+# Типы измерения, при которых номинальной служит частота последовательного
+# резонанса F. Для остальных (EqReact, Saunders (FR+FL), Saunders(FL),
+# Physical ...) номинал берётся от частоты нагрузочного резонанса FL.
+# '' / '0' / 'none' считаем Series — как дефолт в Load_Data/Archive_Data.
+_SERIES_LOAD_TYPES = {'series', 'saunders(fr)', '0', '', 'none', 'null'}
+
+# Явное поле частоты ТЧХ по TCHType:
+#   'Fs(Fr)' -> F;  'FL' / 'FL0' -> FL.
+# 'по замеру' (и любое иное значение) — по типу измерения (LoadType).
+_TCH_TYPE_FIELDS = {
+    'fs(fr)': 'F',
+    'fl': 'FL',
+    'fl0': 'FL',
+}
+
+
+def _tch_frequency_field(tch_type, load_type) -> str:
+    """
+    Поле частоты ТЧХ, от которого берётся номинальная частота (PM.cpp):
+
+        TCHType == 'Fs(Fr)'          -> 'F'
+        TCHType in ('FL', 'FL0')     -> 'FL'
+        TCHType == 'по замеру' и др. -> по типу измерения:
+              Series / Saunders(FR)   -> 'F'
+              EqReact и прочие        -> 'FL'
+    """
+    tt = _safe_str(tch_type).strip().lower()
+    if tt in _TCH_TYPE_FIELDS:
+        return _TCH_TYPE_FIELDS[tt]
+    lt = _safe_str(load_type).strip().lower()
+    return 'F' if lt in _SERIES_LOAD_TYPES else 'FL'
+
+
+def _same_frequency_domain(a, b) -> bool:
+    """
+    Совпадают ли два значения по порядку величины (одна ли это шкала).
+    Защита от смешения Fn (напр., в ppm) с частотами F/FL в Гц.
+    """
+    a = _safe_float(a)
+    b = _safe_float(b)
+    if a is None or b is None:
+        return False
+    if a == 0 and b == 0:
+        return True
+    big = max(abs(a), abs(b))
+    if big == 0:
+        return False
+    return abs(a - b) / big <= 0.05
+
+
+def _select_base_nominal(base_row, temp_group, tch_field, tnastr):
+    """
+    Базовая номинальная частота нового замера (Fn, логика PM.cpp).
+
+    Порядок выбора:
+      1. Fn из таблицы psidatatemp в точке настройки Tnastr
+         (актуальная центральная частота ТЧХ — «можно брать её»);
+      2. Fn из psidatatemp по любой точке изделия (Fn у точек один);
+      3. значение поля ТЧХ (F для Series, FL для EqReact и прочих)
+         в точке настройки Tnastr — как в PM.cpp;
+      4. Fn из базовой строки psidata;
+      5. значение поля ТЧХ из базовой строки psidata.
+
+    Возвращает float или None, если ничего не найдено.
+    """
+    temp_rows = []
+    if temp_group is not None and hasattr(temp_group, 'iterrows'):
+        try:
+            for _, tr in temp_group.iterrows():
+                temp_rows.append(tr.to_dict())
+        except Exception:
+            temp_rows = []
+
+    tnastr_rows = []
+    for r in temp_rows:
+        t_v = _safe_float(r.get('Temp'))
+        if t_v is not None and abs(t_v - tnastr) < 0.1:
+            tnastr_rows.append(r)
+
+    # 1-2: Fn из psidatatemp
+    for r in tnastr_rows:
+        v = _safe_float(r.get('Fn'))
+        if v is not None:
+            return v
+    for r in temp_rows:
+        v = _safe_float(r.get('Fn'))
+        if v is not None:
+            return v
+
+    # 3: поле ТЧХ в точке настройки (как в PM.cpp)
+    for r in tnastr_rows:
+        v = _safe_float(r.get(tch_field))
+        if v is not None:
+            return v
+
+    # 4: Fn из psidata
+    v = _safe_float(base_row.get('Fn'))
+    if v is not None:
+        return v
+
+    # 5: поле ТЧХ из psidata
+    return _safe_float(base_row.get(tch_field))
 
 
 # ============================================================================
@@ -714,38 +829,69 @@ def _check_R_derivatives(base_row, range_by_param, ratio, settings):
 # Пересчёт производных из температурных точек
 # ============================================================================
 def _recompute_derived_from_temps(new_psidata, new_temps, base_row,
-                                   range_by_param, new_F, tnastr):
+                                   range_by_param, new_F, tnastr,
+                                   tch_field='F', new_nom=None):
+    """
+    Пересчёт частотных характеристик из новых температурных точек.
+
+    Как в PM.cpp (MeasureSQL): отклонения ТЧХ считаются по полю
+    tch_field ('F' для Series/Saunders(FR), 'FL' для EqReact и прочих)
+    относительно номинальной частоты new_nom; Fmax/Fmin/Fptp/Fptp_2 —
+    максимальное/минимальное отклонение, Fmaxm — отклонение с
+    наибольшим модулем (fabs(FFmax) >= fabs(FFmin) -> FFmax, иначе FFmin).
+    """
     if not new_temps:
         return
 
-    fs = [t['F'] for t in new_temps if t.get('F') is not None]
-    if fs:
-        Fmax = max(fs)
-        Fmin = min(fs)
+    # значения выбранного поля ТЧХ (F или FL); при отсутствии — fallback на F
+    fvals = [t.get(tch_field) for t in new_temps]
+    fvals = [v for v in fvals if v is not None]
+    if not fvals and tch_field != 'F':
+        tch_field = 'F'
+        fvals = [t.get('F') for t in new_temps if t.get('F') is not None]
+    if fvals:
+        # номинал (центральная частота ТЧХ) нового замера:
+        #   1) new_nom, если он в той же шкале, что и частоты точек;
+        #   2) значение поля ТЧХ в точке настройки Tnastr (PM.cpp);
+        #   3) new_F / Fn / F базовой строки (с проверкой шкалы);
+        #   4) первая точка.
+        tnastr_v = None
+        for t in new_temps:
+            if (t.get('Temp') is not None
+                    and abs(t['Temp'] - tnastr) < 0.1
+                    and t.get(tch_field) is not None):
+                tnastr_v = t[tch_field]
+                break
+
+        ref_F = None
+        probe = tnastr_v if tnastr_v is not None else fvals[0]
+        if new_nom is not None and _same_frequency_domain(new_nom, probe):
+            ref_F = new_nom
+        if ref_F is None:
+            ref_F = tnastr_v
+        if ref_F is None and tch_field == 'F' and new_F is not None:
+            ref_F = new_F
+        if ref_F is None:
+            for cand in (base_row.get('Fn'), base_row.get('F'),
+                         base_row.get(tch_field)):
+                cand_f = _safe_float(cand)
+                if cand_f is not None and _same_frequency_domain(
+                        cand_f, probe):
+                    ref_F = cand_f
+                    break
+        if ref_F is None:
+            ref_F = fvals[0]
+
+        # отклонения от номинала (как FF в PM.cpp)
+        devs = [v - ref_F for v in fvals]
+        Fmax = max(devs)
+        Fmin = min(devs)
         Fptp = Fmax - Fmin
         new_psidata['Fmax']   = Fmax
         new_psidata['Fmin']   = Fmin
         new_psidata['Fptp']   = Fptp
         new_psidata['Fptp_2'] = Fptp / 2.0
-
-        ref_F = new_F
-        if ref_F is None:
-            ref_F = _safe_float(base_row.get('Fn'))
-        if ref_F is None:
-            ref_F = _safe_float(base_row.get('F'))
-        if ref_F is None:
-            for t in new_temps:
-                if (t.get('Temp') is not None
-                        and abs(t['Temp'] - tnastr) < 0.1
-                        and t.get('F') is not None):
-                    ref_F = t['F']
-                    break
-        if ref_F is None:
-            ref_F = Fmin
-
-        dmax = Fmax - ref_F
-        dmin = Fmin - ref_F
-        new_psidata['Fmaxm'] = dmax if abs(dmax) >= abs(dmin) else dmin
+        new_psidata['Fmaxm'] = Fmax if abs(Fmax) >= abs(Fmin) else Fmin
 
     rs = [t['R'] for t in new_temps if t.get('R') is not None]
     if rs:
@@ -852,6 +998,15 @@ def generate_virtual_data(
     if tnastr is None:
         tnastr = 25.0
 
+    # Поле частоты ТЧХ ('F' или 'FL') для выбора номинала — логика PM.cpp:
+    # Series/Saunders(FR) -> F; EqReact и прочие -> FL; TCHType
+    # 'Fs(Fr)' -> F, 'FL'/'FL0' -> FL (TCHType главнее типа измерения).
+    load_type = _safe_str(spec_row.get('LoadType'))
+    tch_type = _safe_str(spec_row.get('TCHType'))
+    tch_field = _tch_frequency_field(tch_type, load_type)
+    print(f"[Virtual {_ts()}] номинальная частота ТЧХ: поле '{tch_field}' "
+          f"(LoadType='{load_type}', TCHType='{tch_type}')", flush=True)
+
     range_by_param = {r['param']: r for r in param_ranges}
 
     if selected_numbers:
@@ -943,6 +1098,21 @@ def generate_virtual_data(
         if base_R is not None:
             new_R = base_R * R_ratio
 
+        # ---- Номинальная частота (Fn) нового замера ----
+        # Логика PM.cpp (MeasureSQL): Series/Saunders(FR) -> номинал от F,
+        # EqReact и прочие -> от FL. Приоритет — готовый Fn из таблицы
+        # psidatatemp (центральная частота ТЧХ), затем поле ТЧХ в точке
+        # настройки Tnastr, затем Fn/поле ТЧХ базовой psidata-строки.
+        base_nom = _select_base_nominal(
+            base_row,
+            temp_groups[n] if n in temp_groups else None,
+            tch_field, tnastr)
+        new_nom = None
+        if base_nom is not None and abs(base_nom) > 1e-12:
+            new_nom = base_nom * F_ratio
+        if new_nom is None and new_F is not None:
+            new_nom = new_F
+
         # ---- Прямые параметры ----
         other_values = {}
         for pr in param_ranges:
@@ -973,11 +1143,12 @@ def generate_virtual_data(
                 if key in new_psidata:
                     new_psidata[key] = machine_info.get(key)
 
-        if new_F is not None:
-            if 'F' in new_psidata:
-                new_psidata['F'] = new_F
-            if 'Fn' in new_psidata:
-                new_psidata['Fn'] = new_F
+        if new_F is not None and 'F' in new_psidata:
+            new_psidata['F'] = new_F
+        # Fn = номинал по типу измерения (PM.cpp), а не всегда F:
+        # Series -> F, EqReact и прочие -> FL (Fn из таблицы приоритетнее)
+        if 'Fn' in new_psidata and new_nom is not None:
+            new_psidata['Fn'] = new_nom
 
         if new_R is not None and 'R' in new_psidata:
             new_psidata['R'] = new_R
@@ -998,7 +1169,8 @@ def generate_virtual_data(
             new_by_field[_field] = _v
         if new_F is not None:
             new_by_field['F'] = new_F
-            new_by_field['Fn'] = new_F
+        if new_nom is not None:
+            new_by_field['Fn'] = new_nom
         if new_R is not None:
             new_by_field['R'] = new_R
 
@@ -1050,6 +1222,21 @@ def generate_virtual_data(
                 if base_Rb is not None:
                     new_t['Rb'] = base_Rb * R_ratio
 
+                # Точка настройки ТЧХ приравнивается к номиналу (PM.cpp:
+                # при Temp == Tnastr частота = Fn) — но только если номинал
+                # в той же шкале, что и частоты точек (Fn может быть в ppm).
+                if (T is not None and abs(T - tnastr) < 0.1
+                        and new_nom is not None):
+                    tch_v = _safe_float(new_t.get(tch_field))
+                    if tch_v is not None and _same_frequency_domain(
+                            new_nom, tch_v):
+                        new_t[tch_field] = new_nom
+
+                # Fn в psidatatemp = номинал нового замера (PM.cpp:
+                # "Update psidatatemp set Fn=..." для всех точек изделия)
+                if new_nom is not None and 'Fn' in new_t:
+                    new_t['Fn'] = new_nom
+
                 for field in ('C0', 'Cq', 'Q', 'L'):
                     base_v = _safe_float(t_row.get(field))
                     if base_v is None:
@@ -1092,13 +1279,22 @@ def generate_virtual_data(
                         and t.get('F') is not None):
                     if 'F' in new_psidata:
                         new_psidata['F'] = t['F']
-                    if 'Fn' in new_psidata:
-                        new_psidata['Fn'] = t['F']
                     break
+            # F нет вообще — номинал берём по правилу поля ТЧХ (PM.cpp)
+            if new_nom is None:
+                for t in new_temps_for_item:
+                    if (t.get('Temp') is not None
+                            and abs(t['Temp'] - tnastr) < 0.1
+                            and t.get(tch_field) is not None):
+                        new_nom = t[tch_field]
+                        break
+            if 'Fn' in new_psidata and new_nom is not None:
+                new_psidata['Fn'] = new_nom
 
         _recompute_derived_from_temps(
             new_psidata, new_temps_for_item, base_row,
-            range_by_param, new_F, tnastr)
+            range_by_param, new_F, tnastr,
+            tch_field=tch_field, new_nom=new_nom)
 
         psidata_rows.append(new_psidata)
         temp_rows.extend(new_temps_for_item)

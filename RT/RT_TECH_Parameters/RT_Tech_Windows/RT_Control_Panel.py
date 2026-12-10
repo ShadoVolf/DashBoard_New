@@ -1,3 +1,5 @@
+from theme_settings import ui_theme
+
 def create_control_panel_rt_window(dpg):
     with dpg.window(label="Результаты измерения", width=870, height=610, pos=(450, 275), tag='result_RT_Panel'):
         with dpg.group(horizontal=True, horizontal_spacing=70, width=150):
@@ -22,6 +24,9 @@ def create_control_panel_rt_window(dpg):
             dpg.add_table_column(label="I, мА", width_fixed=True, init_width_or_weight=60)
             dpg.add_table_column(label="P, мВ", width_fixed=True, init_width_or_weight=60)
             dpg.add_table_column(label="Статус", width_fixed=True, init_width_or_weight=60)
+    ui_theme.bind('result_RT_Panel')
+    ui_theme.bind_primary('rt_save_result_button')
+    ui_theme.bind_danger('rt_clear_result_button')
 
 
 

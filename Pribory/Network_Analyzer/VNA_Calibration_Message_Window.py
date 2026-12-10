@@ -1,3 +1,5 @@
+from theme_settings import ui_theme
+
 
 def show_calibration_dialog(current_channel, ch_count, callback, dpg):
     # Удаляем предыдущее окно, если оно существует
@@ -24,6 +26,7 @@ def show_calibration_dialog(current_channel, ch_count, callback, dpg):
                 height=30,
                 callback=lambda: _handle_choice("continue", callback, dpg)
             )
+            ui_theme.bind_primary(dpg.last_item())
             dpg.add_button(
                 label="Пропустить",
                 width=100,
@@ -36,6 +39,8 @@ def show_calibration_dialog(current_channel, ch_count, callback, dpg):
                 height=30,
                 callback=lambda: _handle_choice("cancel", callback, dpg)
             )
+            ui_theme.bind_danger(dpg.last_item())
+    ui_theme.bind("calibration_dialog")
 
 
 

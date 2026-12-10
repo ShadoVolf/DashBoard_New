@@ -1,3 +1,4 @@
+from theme_settings import ui_theme
 import pandas as pd
 from tabulate import tabulate
 
@@ -18,14 +19,14 @@ def create_start_test_rt_window(dpg):
     with dpg.window(label="Тестирование приборов", width=900, height=300, tag='RT_start_test_Window',
                     modal=True,
                     no_close=False):
-        dpg.add_text("Установка")
+        ui_theme.section("Установка")
         system_op = get_system_options()
         with dpg.group(horizontal=True, horizontal_spacing=25, width=150):
             dpg.add_text(f"Тип  {system_op['тип']}")
             dpg.add_text(f"Идентификатор  {system_op['идентификатор']}")
         dpg.add_separator()
         dpg.add_separator()
-        dpg.add_text("Состав установки")
+        ui_theme.section("Состав установки")
         system_id = get_system_options()
         df = get_options_by_id(system_id['тип'], system_id['идентификатор'])
         print(tabulate(df, headers='keys', tablefmt='grid', showindex=False, missingval='—'))
@@ -84,7 +85,8 @@ def create_start_test_rt_window(dpg):
     test_all(dpg)
     dpg.add_button(label='Закрыть', tag='test_close_button_rt', parent='RT_start_test_Window', callback=close,
                    user_data=dpg)
-    dpg.bind_item_theme('test_close_button_rt', 'rt_button_theme_rt_regime')
+    ui_theme.bind_danger('test_close_button_rt')
+    ui_theme.bind('RT_start_test_Window')
 
 
 def close(sender, data, dpg):
@@ -103,9 +105,9 @@ def test_all(dpg):
     for index, row in df.iterrows():
         dpg.configure_item(f'rt_test_status_pribor_{index}', default_value=row['Status'])
         if row['Status'] == 'OK':
-            dpg.configure_item(f'rt_test_status_pribor_{index}', color=[0, 255, 0, 128])
+            dpg.configure_item(f'rt_test_status_pribor_{index}', color=ui_theme.color_for("ok"))
         else:
-            dpg.configure_item(f'rt_test_status_pribor_{index}', color=[255, 0, 0, 128])
+            dpg.configure_item(f'rt_test_status_pribor_{index}', color=ui_theme.color_for("bad"))
 
     power_state, analyzer_state, multimetr_state, r_magazine_state = get_rele_state()
 
@@ -155,23 +157,23 @@ def test_all(dpg):
     for key in power_state:
         if power_state[key]:
             dpg.configure_item(f"Power_{key}_button", label='Отключить')
-            dpg.bind_item_theme(f"Power_{key}_button", 'Use_button_theme_rt_3')
+            ui_theme.bind_rt_button(f"Power_{key}_button", 'teal')
         else:
             dpg.configure_item(f"Power_{key}_button", label='Вкл')
-            dpg.bind_item_theme(f"Power_{key}_button", 'Use_button_theme_rt')
+            ui_theme.bind_rt_button(f"Power_{key}_button", 'danger')
 
     for key in analyzer_state:
         if analyzer_state[key]:
             dpg.configure_item(f"Network_Analyzer_{key}_button", label='Анализатор(Выкл)')
-            dpg.bind_item_theme(f"Network_Analyzer_{key}_button", 'Use_button_theme_rt_3')
+            ui_theme.bind_rt_button(f"Network_Analyzer_{key}_button", 'teal')
         else:
             dpg.configure_item(f"Network_Analyzer_{key}_button", label='Анализатор(Вкл)')
-            dpg.bind_item_theme(f"Network_Analyzer_{key}_button", 'Use_button_theme_rt_1')
+            ui_theme.bind_rt_button(f"Network_Analyzer_{key}_button", 'info')
 
     for key in multimetr_state:
         if multimetr_state[key]:
             dpg.configure_item(f"V_{key}_button", label='Мультиметр(Выкл)')
-            dpg.bind_item_theme(f"V_{key}_button", 'Use_button_theme_rt_3')
+            ui_theme.bind_rt_button(f"V_{key}_button", 'teal')
         else:
             dpg.configure_item(f"V_{key}_button", label='Мультиметр(Вкл)')
-            dpg.bind_item_theme(f"V_{key}_button", 'Use_button_theme_rt_1')
+            ui_theme.bind_rt_button(f"V_{key}_button", 'info')

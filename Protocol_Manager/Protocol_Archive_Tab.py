@@ -3,6 +3,7 @@ import pandas as pd
 import dearpygui.dearpygui as dpg
 
 from Temperature_Measure import _layout
+from theme_settings import ui_theme
 from Archive_View.Archive_Data import parse_numbers_input
 from Archive_View.Archive_Constants import ALL_MSK
 from Archive_View.Archive_UI import _screen_safe
@@ -168,12 +169,13 @@ def _on_arch_file_changed(sender=None, data=None):
 # ============================================================================
 def _build_archive_tab():
     with dpg.group(horizontal=True):
-        dpg.add_text("ID протокола:", color=(180, 220, 255))
+        ui_theme.text("ID протокола:", role="header")
         dpg.add_input_text(tag='pm_arch_id_input', width=120,
                            decimal=True, on_enter=True,
                            callback=_on_archive_load_by_id)
-        dpg.add_button(label='Загрузить по ID', width=160,
-                       callback=_on_archive_load_by_id)
+        b_id = dpg.add_button(label='Загрузить по ID', width=160,
+                              callback=_on_archive_load_by_id)
+        ui_theme.bind_primary(b_id)
 
     dpg.add_separator()
 
@@ -216,33 +218,34 @@ def _build_archive_tab():
                 callback=lambda s, a: _refresh_archive_list())
         with dpg.group(width=120):
             dpg.add_spacer(height=18)
-            dpg.add_button(label='Искать', width=120,
-                           callback=_refresh_archive_list)
+            b_find = dpg.add_button(label='Искать', width=120,
+                                    callback=_refresh_archive_list)
+            ui_theme.bind_primary(b_find)
         with dpg.group(width=120):
             dpg.add_spacer(height=18)
             dpg.add_button(label='Сбросить', width=120,
                            callback=_on_reset_archive_search)
 
     dpg.add_separator()
-    dpg.add_text("", tag=_C.PM_ARCH_STATUS_TAG, color=(100, 255, 100))
+    dpg.add_text("", tag=_C.PM_ARCH_STATUS_TAG, color=ui_theme.color_for("ok"))
+    ui_theme.register_text(_C.PM_ARCH_STATUS_TAG, "ok")
     dpg.add_separator()
 
     with dpg.child_window(tag='pm_arch_list_child', width=-1, height=200,
                           border=False):
         with dpg.group(tag="pm_archive_list_container"):
-            dpg.add_text("Идёт инициализация...",
-                         color=(140, 140, 140))
+            ui_theme.hint("Идёт инициализация...")
 
     dpg.add_separator()
 
     with dpg.group(horizontal=True):
-        dpg.add_text("Выбранный протокол:", color=(150, 200, 255))
+        ui_theme.text("Выбранный протокол:", role="header")
         dpg.add_text("-", tag="pm_archive_selected_info",
-                     color=(255, 255, 100))
+                     color=ui_theme.color_for("warn"))
+        ui_theme.register_text("pm_archive_selected_info", "warn")
 
     with dpg.group(horizontal=True):
-        dpg.add_text("Номера для добавления/удаления:",
-                     color=(150, 200, 255))
+        ui_theme.text("Номера для добавления/удаления:", role="header")
         dpg.add_input_text(tag="pm_archive_edit_input",
                            hint="1, 5-10, AX123", width=400)
         dpg.configure_item("pm_archive_edit_input", enabled=False)
@@ -255,19 +258,17 @@ def _build_archive_tab():
             with dpg.child_window(tag='pm_arch_data_child', width=-340,
                                   height=-1, border=False):
                 with dpg.group(tag=_C.PM_ARCH_TABLE_CONTAINER):
-                    dpg.add_text("Выберите протокол из списка выше",
-                                 color=(140, 140, 140))
+                    ui_theme.hint("Выберите протокол из списка выше")
             with dpg.child_window(width=340, height=-1, border=True):
                 _build_pm_arch_info_panel()
 
 
 def _build_pm_arch_info_panel():
-    dpg.add_text("Информация о протоколе", color=(180, 220, 255))
-    dpg.add_separator()
+    ui_theme.section("Информация о протоколе")
 
     def info_row(label, tag):
         with dpg.group(horizontal=True):
-            dpg.add_text(f"{label}:", color=(150, 200, 255))
+            ui_theme.text(f"{label}:", role="header")
             dpg.add_text("", tag=tag)
 
     info_row("Measure_protokol_ID", 'pm_arch_info_protokol_id')
@@ -278,11 +279,11 @@ def _build_pm_arch_info_panel():
     info_row("ID замера",           'pm_arch_info_measure_id')
     info_row("Записей",             'pm_arch_info_count')
 
-    dpg.add_separator()
-    dpg.add_text("Нормы спецификации", color=(180, 220, 255))
+    ui_theme.section("Нормы спецификации")
     with dpg.group(tag=_C.PM_ARCH_NORMS_GROUP):
         dpg.add_text("- спецификация не выбрана -",
-                     tag='pm_arch_norms_hint', color=(140, 140, 140))
+                     tag='pm_arch_norms_hint', color=ui_theme.color_for("muted"))
+        ui_theme.register_text('pm_arch_norms_hint', "muted")
 
 
 # ============================================================================
@@ -347,9 +348,9 @@ def _open_order_dialog():
                     width=W, height=H,
                     pos=(max(20, (sw - W) // 2),
                          max(20, (sh - H) // 2))):
-        dpg.add_text(
+        ui_theme.text(
             f"Протокол ID = {_C._active_archive_id} | Spc = {spc_display}",
-            color=(180, 220, 255))
+            role="header")
         dpg.add_separator()
 
         dpg.add_text("1. Номер заказа:")
@@ -366,35 +367,39 @@ def _open_order_dialog():
                       callback=_on_order_date_changed)
 
         dpg.add_separator()
-        dpg.add_text("Данные выбранной позиции:",
-                     color=(180, 220, 255))
+        ui_theme.section("Данные выбранной позиции")
 
         with dpg.table(header_row=False, policy=dpg.mvTable_SizingFixedFit):
             dpg.add_table_column(label="", width_fixed=True,
                                  init_width_or_weight=180)
             dpg.add_table_column(label="")
             with dpg.table_row():
-                dpg.add_text("Контрагент:", color=(150, 200, 255))
+                ui_theme.text("Контрагент:", role="header")
                 dpg.add_text("-", tag='pm_order_contr_lbl',
-                             color=(255, 255, 100))
+                             color=ui_theme.color_for("warn"))
+                ui_theme.register_text('pm_order_contr_lbl', "warn")
             with dpg.table_row():
-                dpg.add_text("Договор:", color=(150, 200, 255))
+                ui_theme.text("Договор:", role="header")
                 dpg.add_text("-", tag='pm_order_dogovor_lbl',
-                             color=(255, 255, 100))
+                             color=ui_theme.color_for("warn"))
+                ui_theme.register_text('pm_order_dogovor_lbl', "warn")
             with dpg.table_row():
-                dpg.add_text("Остаток по графику:", color=(150, 200, 255))
+                ui_theme.text("Остаток по графику:", role="header")
                 dpg.add_text("-", tag='pm_order_remainder_lbl',
-                             color=(255, 255, 100))
+                             color=ui_theme.color_for("warn"))
+                ui_theme.register_text('pm_order_remainder_lbl', "warn")
 
         dpg.add_separator()
         with dpg.group(horizontal=True):
-            dpg.add_button(label="Сохранить", width=170,
-                           callback=_save_order_dialog)
+            b_save = dpg.add_button(label="Сохранить", width=170,
+                                    callback=_save_order_dialog)
+            ui_theme.bind_primary(b_save)
             dpg.add_button(label="Отмена", width=170,
                            callback=lambda: dpg.delete_item(_C.PM_ORDER_DIALOG))
             dpg.add_spacer(width=20)
             dpg.add_button(label="Отправить в ОТК", width=170,
                            callback=_on_send_to_lot_rk)
+    ui_theme.bind(_C.PM_ORDER_DIALOG)
 
     if init_lot:
         dpg.set_value('pm_order_lot_combo', init_lot)
@@ -623,25 +628,29 @@ def _render_arch_dates_preview_table(rows: list):
             dpg.add_text("—")
             dpg.add_text("—")
             dpg.add_text("—")
-            dpg.add_text("Нет номеров для отображения", color=(180, 180, 180))
+            ui_theme.hint("Нет номеров для отображения")
         return
 
+    ok_c = ui_theme.color_for("ok")
+    warn_c = ui_theme.color_for("warn")
+    bad_c = ui_theme.color_for("bad")
+    txt_c = ui_theme.color_for("text")
     status_map = {
-        'matched':        ("OK", (120, 235, 140)),
-        'ambiguous':      ("Пересечение МСК", (255, 200, 90)),
-        'not_found':      ("Не найден в marker", (255, 115, 115)),
-        'no_date':        ("Нет Month/Year", (255, 165, 90)),
-        'no_launch_date': ("Нет даты запуска", (255, 165, 90)),
-        'invalid_number': ("Некорректный номер", (255, 115, 115)),
+        'matched':        ("OK", ok_c),
+        'ambiguous':      ("Пересечение МСК", warn_c),
+        'not_found':      ("Не найден в marker", bad_c),
+        'no_date':        ("Нет Month/Year", warn_c),
+        'no_launch_date': ("Нет даты запуска", warn_c),
+        'invalid_number': ("Некорректный номер", bad_c),
     }
     for d in rows:
-        label, color = status_map.get(d.status, (d.status, (220, 220, 220)))
+        label, color = status_map.get(d.status, (d.status, txt_c))
         status_text = f"{label}: {d.note}" if d.note else label
         with dpg.table_row(parent='pm_arch_dates_preview_table'):
             dpg.add_text(d.number or "—")
             dpg.add_text(d.msk or "—")
             dpg.add_text(d.date_str or "—",
-                         color=(140, 235, 160) if d.date_str else (255, 120, 120))
+                         color=ok_c if d.date_str else bad_c)
             dpg.add_text(status_text, color=color)
 
 
@@ -662,21 +671,17 @@ def _open_arch_dates_dialog():
                     width=W, height=H,
                     pos=(max(20, (sw - W) // 2),
                          max(20, (sh - H) // 2))):
-        dpg.add_text(
+        ui_theme.text(
             f"Протокол ID = {_C._active_archive_id}   |   "
             f"Measure_ID = {_C._active_archive_mid or '—'}   |   "
             f"Номеров в протоколе: {len(nums)}",
-            color=(180, 220, 255),
+            role="header",
         )
-        dpg.add_separator()
         dpg.add_spacer(height=4)
 
-        dpg.add_text("1. Ручная установка дат (единая дата для всех номеров)",
-                     color=(220, 235, 255))
-        dpg.add_spacer(height=4)
+        ui_theme.section("1. Ручная установка дат (единая дата для всех номеров)")
         with dpg.group(horizontal=True):
-            dpg.add_text("Дата изготовления (MakeDate):",
-                         color=(200, 200, 200))
+            ui_theme.text("Дата изготовления (MakeDate):", role="muted")
             dpg.add_spacer(width=8)
             dpg.add_input_text(
                 tag='pm_arch_mk_date_input', width=-1,
@@ -684,8 +689,7 @@ def _open_arch_dates_dialog():
                 default_value=str(info.get('MakeDate') or ''),
             )
         with dpg.group(horizontal=True):
-            dpg.add_text("Дата перепроверки (MakeDate1):",
-                         color=(200, 200, 200))
+            ui_theme.text("Дата перепроверки (MakeDate1):", role="muted")
             dpg.add_spacer(width=4)
             dpg.add_input_text(
                 tag='pm_arch_mk_date1_input', width=-1,
@@ -694,18 +698,14 @@ def _open_arch_dates_dialog():
             )
         dpg.add_spacer(height=6)
         with dpg.group(horizontal=True):
-            dpg.add_button(label="Применить вручную", width=180,
-                           callback=_save_arch_dates_dialog)
+            b_ap = dpg.add_button(label="Применить вручную", width=180,
+                                  callback=_save_arch_dates_dialog)
+            ui_theme.bind_primary(b_ap)
             dpg.add_button(label="Закрыть", width=120,
                            callback=lambda: dpg.delete_item(_C.PM_DATES_DIALOG))
 
         dpg.add_spacer(height=6)
-        dpg.add_separator()
-        dpg.add_spacer(height=4)
-
-        dpg.add_text("2. Автоматический подбор MakeDate (по маркировке)",
-                     color=(220, 235, 255))
-        dpg.add_spacer(height=4)
+        ui_theme.section("2. Автоматический подбор MakeDate (по маркировке)")
         dpg.add_checkbox(
             label="По дате запуска (из таблицы msk_rk)",
             tag='pm_arch_use_launch_date',
@@ -715,15 +715,17 @@ def _open_arch_dates_dialog():
         dpg.add_text(
             _ARCH_DATE_HINT_MARKER,
             tag='pm_arch_dates_mode_hint',
-            color=(170, 205, 235),
+            color=ui_theme.color_for("accent"),
             wrap=W - 40,
         )
+        ui_theme.register_text('pm_arch_dates_mode_hint', "accent")
         dpg.add_spacer(height=6)
         with dpg.group(horizontal=True):
             dpg.add_button(label="Проверить подбор", width=170,
                            callback=_preview_arch_make_dates_from_marker)
-            dpg.add_button(label="Заполнить MakeDate", width=180,
-                           callback=_apply_arch_make_dates_from_marker)
+            b_fl = dpg.add_button(label="Заполнить MakeDate", width=180,
+                                  callback=_apply_arch_make_dates_from_marker)
+            ui_theme.bind_primary(b_fl)
             dpg.add_button(label="Обновить справочники", width=180,
                            callback=_reload_arch_marker_cache)
 
@@ -731,11 +733,13 @@ def _open_arch_dates_dialog():
         dpg.add_progress_bar(default_value=0.0, width=-1,
                              tag='pm_arch_dates_progress',
                              overlay="0 %")
+        ui_theme.bind_progress('pm_arch_dates_progress')
         dpg.add_text(
             "Нажмите «Проверить подбор» для предпросмотра или «Заполнить MakeDate» для записи в БД.",
             tag='pm_arch_dates_progress_text',
-            color=(170, 190, 210),
+            color=ui_theme.color_for("muted"),
         )
+        ui_theme.register_text('pm_arch_dates_progress_text', "muted")
         dpg.add_spacer(height=4)
 
         with dpg.table(
@@ -758,12 +762,15 @@ def _open_arch_dates_dialog():
             dpg.add_text("—")
             dpg.add_text("—")
             dpg.add_text("—")
-            dpg.add_text("Предпросмотр ещё не запускался", color=(160, 165, 175))
+            ui_theme.hint("Предпросмотр ещё не запускался")
+    ui_theme.bind(_C.PM_DATES_DIALOG)
 
 
 def _set_arch_dates_progress(done: int, total: int,
                              text_msg: str | None = None,
-                             color=(120, 235, 140)):
+                             color=None):
+    if color is None:
+        color = ui_theme.color_for("ok")
     """Обновляет индикатор выполнения на форме установки дат."""
     if dpg.does_item_exist('pm_arch_dates_progress'):
         frac = (done / total) if total > 0 else 1.0
@@ -782,17 +789,17 @@ def _set_arch_dates_progress(done: int, total: int,
 
 def _reload_arch_marker_cache():
     clear_marker_dates_cache()
-    _set_arch_dates_progress(0, 1, "Обновление справочников marker и msk_rk...", (180, 220, 255))
+    _set_arch_dates_progress(0, 1, "Обновление справочников marker и msk_rk...", ui_theme.color_for("header"))
     try:
         ranges = load_marker_ranges(force_reload=True)
         launch = load_msk_launch_dates(force_reload=True)
         _set_arch_dates_progress(
             1, 1,
             f"Справочники обновлены: marker={len(ranges)} диап., msk_rk={len(launch)} ключей.",
-            (120, 235, 140),
+            ui_theme.color_for("ok"),
         )
     except Exception as e:
-        _set_arch_dates_progress(0, 1, f"Ошибка загрузки справочников: {e}", (255, 115, 115))
+        _set_arch_dates_progress(0, 1, f"Ошибка загрузки справочников: {e}", ui_theme.color_for("bad"))
         _show_warning("Ошибка БД", f"Не удалось обновить справочники:\n{e}")
 
 
@@ -812,7 +819,7 @@ def _save_arch_dates_dialog():
     if _C._active_archive_mid:
         nums = _arch_dates_get_numbers()
         if nums:
-            _set_arch_dates_progress(0, len(nums), "Запись дат в psidata...", (180, 220, 255))
+            _set_arch_dates_progress(0, len(nums), "Запись дат в psidata...", ui_theme.color_for("header"))
             try:
                 cnt = update_psidata_make_dates(
                     _C._active_archive_mid, nums,
@@ -875,7 +882,7 @@ def _preview_arch_make_dates_from_marker():
     found = sum(1 for d in details if d.date_str)
     ambiguous = sum(1 for d in details if d.status == 'ambiguous')
     missing = len(details) - found
-    color = (120, 235, 140) if missing == 0 and ambiguous == 0 else (255, 200, 90)
+    color = ui_theme.color_for("ok") if missing == 0 and ambiguous == 0 else ui_theme.color_for("warn")
     mode_lbl = "по дате запуска (msk_rk)" if use_launch else "по маркировке (marker)"
     _set_arch_dates_progress(
         len(nums), len(nums),
@@ -944,7 +951,7 @@ def _apply_arch_make_dates_from_marker():
 
     _render_arch_dates_preview_table(details_all)
     ambiguous = sum(1 for d in details_all if d.status == 'ambiguous')
-    status_color = (120, 235, 140) if not missing_all and ambiguous == 0 else (255, 200, 90)
+    status_color = ui_theme.color_for("ok") if not missing_all and ambiguous == 0 else ui_theme.color_for("warn")
     _set_arch_dates_progress(
         len(nums), len(nums),
         f"Готово ({mode_lbl}): обновлено {updated_total} из {len(nums)}, "
@@ -1114,7 +1121,7 @@ def _refresh_archive_list():
             "Попробуйте выбрать «Все МСК», сбросить фильтры каскада, "
             "или использовать частичный поиск МСК / номеров.",
             parent="pm_archive_list_container",
-            color=(200, 150, 150), wrap=1000)
+            color=ui_theme.color_for("bad"), wrap=1000)
         print("[Protocol] search_archived_protocols: пусто")
         return
 
@@ -1276,7 +1283,7 @@ def _pm_fill_archive_data(df, header=None):
     if df is None or df.empty:
         dpg.add_text("- в протоколе нет записей -",
                      parent=_C.PM_ARCH_TABLE_CONTAINER,
-                     color=(140, 140, 140))
+                     color=ui_theme.color_for("muted"))
     else:
         display_cols = _build_display_cols(df, spc_map, is_archive=True)
         _render_data_table(df, _C.PM_ARCH_TABLE_CONTAINER,
@@ -1378,7 +1385,7 @@ def _on_delete_protocol_by_id(sender, app_data, user_data):
                 dpg.delete_item(ch)
             dpg.add_text("Выберите протокол из списка выше",
                          parent=_C.PM_ARCH_TABLE_CONTAINER,
-                         color=(140, 140, 140))
+                         color=ui_theme.color_for("muted"))
             _attach_arch_table_popup(enabled=False)
 
         _pm_fill_arch_info({}, None)

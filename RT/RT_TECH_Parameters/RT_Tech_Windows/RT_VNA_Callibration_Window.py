@@ -1,3 +1,4 @@
+from theme_settings import ui_theme
 import mysql.connector
 import pandas as pd
 from sqlalchemy import text, create_engine
@@ -43,7 +44,7 @@ def create_vna_call_window(sender, data, dpg):
         # Основная группа с отступами
         with dpg.group(horizontal=False, width=850):
             dpg.add_spacer(height=5)
-            dpg.add_text("Параметры калибровки", color=(220, 220, 220))
+            ui_theme.section("Параметры калибровки")
 
             # Контейнер для параметров
             with dpg.group(width=850):
@@ -115,10 +116,12 @@ def create_vna_call_window(sender, data, dpg):
 
             # Статус калибровки
             dpg.add_spacer(height=5)
-            dpg.add_text("Статус: Ожидание начала", tag="progress_status", color=(100, 255, 100))
+            ui_theme.text("Статус: Ожидание начала", role="ok", tag="progress_status")
 
         # Применяем тему к прогресс-бару
-        dpg.bind_item_theme(progress_bar, 'progress_bar_theme')
+        ui_theme.bind_progress("calibration_progress")
+        ui_theme.bind_primary('cal_start_button')
+    ui_theme.bind('RT_VNA_Call_Window')
     if len(data_cal) > 0:
         dpg.set_value('progress_status', 'Статус: Параметры загружены')
     center_window(dpg, 'RT_VNA_Call_Window')
@@ -365,9 +368,9 @@ def channel_select(dpg):
             slot = i
         else:
             dpg.configure_item(button_id, label='Анализатор(Вкл)')
-            dpg.bind_item_theme(button_id, 'Use_button_theme_rt_1')
+            ui_theme.bind_rt_button(button_id, 'info')
 
     # Установка темы для активного слота
     if 'slot' in locals() and slot != 0:
-        theme = 'Use_button_theme_rt_3' if result == 'OK' else 'Use_button_theme_rt_2'
-        dpg.bind_item_theme(f"Network_Analyzer_{slot}_button", theme)
+        variant = 'teal' if result == 'OK' else 'purple'
+        ui_theme.bind_rt_button(f"Network_Analyzer_{slot}_button", variant)

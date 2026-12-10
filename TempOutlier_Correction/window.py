@@ -18,6 +18,7 @@ from queue import Queue, Empty
 from typing import Any, Dict, List, Optional
 
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 import pandas as pd
 
 from . import data as toc_data
@@ -486,7 +487,9 @@ def _show_progress(title: str = "Анализ..."):
         dpg.add_text("Подготовка...", tag=PROGRESS_TEXT)
         dpg.add_spacer(height=6)
         dpg.add_progress_bar(tag=PROGRESS_BAR, width=-1, default_value=0.0)
-        dpg.add_text("Не закрывайте окно", color=(160, 160, 160))
+        dpg.add_text("Не закрывайте окно", color=ui_theme.MUTED_RGB)
+    ui_theme.bind(PROGRESS_WIN)
+    ui_theme.bind_progress(PROGRESS_BAR)
 
 
 def _update_progress(pct: float, msg: str = ""):
@@ -784,7 +787,7 @@ def _build_edit_table(parent: str):
             callback=_on_apply_edits,
             width=160,
         )
-        dpg.add_text("  Изменение поля сразу обновляет кривую corrected", color=(140, 180, 220))
+        dpg.add_text("  Изменение поля сразу обновляет кривую corrected", color=ui_theme.ACCENT_RGB)
 
     with dpg.table(
         parent=parent,
@@ -1379,7 +1382,7 @@ def create_temp_outlier_window():
                 dpg.add_text("Выбранные данные")
                 dpg.add_text(
                     "[BASE] = основной замер",
-                    color=(140, 180, 220),
+                    color=ui_theme.ACCENT_RGB,
                 )
                 dpg.add_listbox([], tag=SELECTED_LIST, num_items=6, width=-1)
                 with dpg.group(horizontal=True):
@@ -1399,10 +1402,11 @@ def create_temp_outlier_window():
                     default_value=False,
                 )
                 dpg.add_button(label="1. Загрузить данные", callback=_on_load, width=-1)
-                dpg.add_button(label="2. Анализ и коррекция", callback=_on_analyze, width=-1)
+                dpg.add_button(label="2. Анализ и коррекция", tag="toc_btn_analyze", callback=_on_analyze, width=-1)
                 dpg.add_button(label="3. Пересчёт метрик", callback=_on_recalc_metrics, width=-1)
                 dpg.add_button(
                     label="4. Сохранить скорректированный замер",
+                    tag="toc_btn_save",
                     callback=_on_save,
                     width=-1,
                 )
@@ -1436,7 +1440,7 @@ def create_temp_outlier_window():
                 dpg.add_text(
                     "Колесо мышки - смена номера. Желтая кривая - Скоректированная. "
                     "Правка точек - в окне Увеличить график.",
-                    color=(140, 180, 220),
+                    color=ui_theme.ACCENT_RGB,
                 )
                 with dpg.group(horizontal=True):
                     dpg.add_button(

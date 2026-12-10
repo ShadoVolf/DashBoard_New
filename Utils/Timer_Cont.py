@@ -1,3 +1,4 @@
+from theme_settings import ui_theme
 import time
 
 
@@ -42,12 +43,12 @@ class Timer_Controller:
         if self.is_running:
             self.start_time = time.time()
             self.dpg.configure_item(self.button_id, label="СТОП")
-            self.dpg.bind_item_theme('Start_button', 'Use_button_theme_rt_regime')
+            ui_theme.bind_rt_button('Start_button', 'danger')
         else:
             # self.elapsed_time += time.time() - self.start_time
             self.elapsed_time = 0.0
             self.dpg.configure_item(self.button_id, label="СТАРТ")
-            self.dpg.bind_item_theme('Start_button', 'Use_button_theme_green_regime_1')
+            ui_theme.bind_rt_button('Start_button', 'teal')
 
         # Запускаем периодическое обновление
         self._schedule_update()

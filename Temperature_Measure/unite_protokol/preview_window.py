@@ -53,11 +53,11 @@ def open_spec_preview(title, df, spc_name, tag="spec_preview_window",
     with dpg.window(label=title, tag=tag, width=w, height=h, pos=pos,
                     no_collapse=True):
         if note:
-            dpg.add_text(note, color=(150, 150, 150))
+            dpg.add_text(note, color=_theme.MUTED_RGB)
         dpg.add_text(
             f"Строк: {len(mapped)}   |   Спецификация: "
             f"{spc_name or '-'}",
-            color=(180, 180, 180),
+            color=_theme.MUTED_RGB,
         )
         dpg.add_separator()
 
@@ -68,7 +68,7 @@ def open_spec_preview(title, df, spc_name, tag="spec_preview_window",
                 with dpg.child_window(width=right_w, height=-40,
                                       border=True):
                     dpg.add_text("Нормы спецификации",
-                                 color=(180, 220, 255))
+                                 color=_theme.ACCENT_RGB)
                     dpg.add_separator()
                     _build_norms_table(spc_map, tag=f"{tag}_norms")
 
@@ -132,7 +132,7 @@ def _get_display_columns(mapped, spc_map, show_all=False):
 
 def _build_data_table(df, tag):
     if df is None or df.empty:
-        dpg.add_text("- нет данных -", color=(140, 140, 140))
+        dpg.add_text("- нет данных -", color=_theme.MUTED_RGB)
         return
     with dpg.table(tag=tag, header_row=True, borders_innerH=True,
                    borders_outerH=True, borders_innerV=True,
@@ -150,7 +150,7 @@ def _build_data_table(df, tag):
 
 def _build_norms_table(spc_map, tag):
     if spc_map is None or spc_map.empty:
-        dpg.add_text("- нормы не заданы -", color=(140, 140, 140))
+        dpg.add_text("- нормы не заданы -", color=_theme.MUTED_RGB)
         return
     if 'Order' in spc_map.columns:
         spc_map = spc_map.sort_values('Order')

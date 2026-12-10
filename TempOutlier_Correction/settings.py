@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict
 
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 
 SETTINGS_WIN = "toc_settings_window"
 
@@ -74,7 +75,7 @@ def open_settings_window() -> None:
             wrap=490,
         )
         with dpg.group(horizontal=True):
-            dpg.add_button(label="Применить", callback=_on_apply, width=120)
+            apply_b = dpg.add_button(label="Применить", callback=_on_apply, width=120)
             dpg.add_button(
                 label="Закрыть",
                 callback=lambda: dpg.delete_item(SETTINGS_WIN)
@@ -82,6 +83,10 @@ def open_settings_window() -> None:
                 else None,
                 width=100,
             )
+
+
+    ui_theme.bind(SETTINGS_WIN)
+    ui_theme.bind_primary(apply_b)
 
 
 def _on_apply(sender=None, app_data=None, user_data=None):

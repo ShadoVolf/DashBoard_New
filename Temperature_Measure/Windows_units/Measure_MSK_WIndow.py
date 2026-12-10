@@ -49,19 +49,19 @@ def create_set_msk_windows(sender, dpg):
         _theme.section("Код, имя и суффикс")
         with dpg.group(horizontal=True):
             with dpg.group(width=160):
-                dpg.add_text("Штрихкод МСК", color=_theme.MUTED_RGB)
+                _theme.text("Штрихкод МСК", role="muted")
                 dpg.add_input_text(tag='bar_code_text', decimal=True,
                                    width=-1, callback=bar_code_callback,
                                    user_data=dpg)
             with dpg.group(width=160):
-                dpg.add_text("МСК", color=_theme.MUTED_RGB)
+                _theme.text("МСК", role="muted")
                 dpg.add_input_text(tag='msk_name_text', width=-1,
                                    callback=bar_code_callback, user_data=dpg)
             with dpg.group(width=140):
-                dpg.add_text("Автосуффикс", color=_theme.MUTED_RGB)
+                _theme.text("Автосуффикс", role="muted")
                 dpg.add_text('---', tag='msk_auto_sufix_text')
             with dpg.group(width=160):
-                dpg.add_text("Суффикс МСК", color=_theme.MUTED_RGB)
+                _theme.text("Суффикс МСК", role="muted")
                 dpg.add_combo(get_msk_suffix_list(), user_data=dpg,
                               tag='suffix_msk', default_value='Нет', width=-1)
                 with dpg.popup('suffix_msk', min_size=[80, 30]):
@@ -76,10 +76,10 @@ def create_set_msk_windows(sender, dpg):
                          color=_theme.BAD_RGB)
             dpg.add_spacer(width=16)
             dpg.add_text("Спецификации")
-            dpg.add_text("Нет", tag='spc_control_text', color=_theme.BAD_RGB)
+            _theme.text("Нет", tag='spc_control_text', role='bad')
             dpg.add_spacer(width=16)
             dpg.add_text("Номера")
-            dpg.add_text("Нет", tag='numbers_control_text', color=_theme.BAD_RGB)
+            _theme.text("Нет", tag='numbers_control_text', role='bad')
         dpg.add_spacer(height=4)
         dpg.add_button(label='Сохранить', user_data=dpg, width=160, height=30,
                        tag='msk_save_button', callback=test_msk_data)

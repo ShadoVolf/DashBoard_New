@@ -1,3 +1,4 @@
+from theme_settings import ui_theme
 import time
 
 import Options
@@ -38,7 +39,7 @@ def create_rt_r_magazine_window(dpg, channel=1):
     with dpg.window(label="Электронный магазин", width=870, height=610, pos=(450, 275), tag='RT_r_magazine_Window',
                     modal=False,
                     no_close=False):
-        dpg.add_text(f"Электронный магазин: канал {channel}")
+        ui_theme.section(f"Электронный магазин: канал {channel}")
         user_data = [dpg, channel, 'EM']
         with dpg.group(horizontal=True):
             dpg.add_text(f'Диапазон значений [{min_board}...{max_board}] Ом')
@@ -141,8 +142,10 @@ def create_rt_r_magazine_window(dpg, channel=1):
                     dpg.add_text('---', tag=f'rt_1_tune_current_i')
                     dpg.add_text('---', tag=f'rt_1_tune_current_time')
                     dpg.add_text('---', tag=f'rt_1_tune_current_time_all')
-    dpg.bind_item_theme("rt_r_magazine_on_button", 'Use_button_theme_rt_1')
-    dpg.bind_item_theme('rt_tune_start_button', 'Use_button_theme_rt_1')
+    ui_theme.bind('RT_r_magazine_Window')
+    ui_theme.bind_rt_button("rt_r_magazine_on_button", 'info')
+    ui_theme.bind_rt_button('rt_tune_start_button', 'info')
+    ui_theme.bind_primary('rt_save_em_data_button')
 
 
 def find_nearest_multiple_of_100(num):
@@ -454,7 +457,7 @@ def r_magazine_on_button(sender, data, user_data):
             RT_Data.RT_DATA.u_timer.start()
             RT_Data.RT_DATA.i_timer.start()
             RT_Data.RT_DATA.power_timer.start()
-            dpg.bind_item_theme(sender, 'Use_button_theme_rt_3')
+            ui_theme.bind_rt_button(sender, 'teal')
             dpg.configure_item(sender, label='Выключить')
         print('Подключения анализатора цепей к каналу  ', channel)
         res_an = analyzer_on(channel)
@@ -478,7 +481,7 @@ def r_magazine_on_button(sender, data, user_data):
 
             else:
                 print('Не выбрана спецификация')
-                dpg.bind_item_theme(sender, 'Use_button_theme_rt_2')
+                ui_theme.bind_rt_button(sender, 'purple')
         if RT_DATA.view_magazine_time_timer is None:
             RT_DATA.view_magazine_time_timer = Timer_D_Multy(dpg, value_func=get_values_timer,
                                                              display_time='rt_tune_current_time',
@@ -541,7 +544,7 @@ def r_magazine_on_button(sender, data, user_data):
         dpg.set_value('voltage_val', '0.00')
         dpg.set_value('current_val', '0.00')
         dpg.set_value('power_val', '0.00')
-        dpg.bind_item_theme(sender, 'Use_button_theme_rt_1')
+        ui_theme.bind_rt_button(sender, 'info')
         dpg.configure_item(sender, label='Включить')
     set_button(dpg)
 

@@ -1,5 +1,6 @@
 """Окно просмотра архива БД — только сборка окна и регистрация."""
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 
 from Temperature_Measure import _layout
 from .Archive_Constants import WINDOW_TAG, TABLE_GROUP, TABLE_CONTAINER
@@ -49,9 +50,10 @@ def create_archive_view_window(dpg_ctx=None):
                 with dpg.group(tag=TABLE_CONTAINER):
                     dpg.add_text(
                         "- нажмите <Загрузить> для поиска -",
-                        tag='archive_table_hint', color=(140, 140, 140))
+                        tag='archive_table_hint', color=ui_theme.MUTED_RGB)
             with dpg.child_window(width=right_w, height=-1, border=True):
                 _build_info_panel()
 
+    ui_theme.bind(WINDOW_TAG)
     _bootstrap()
     _register_for_window_manager()

@@ -1,6 +1,7 @@
 """UI: переключение источника, диалоги переноса, журнал операций с откатом."""
 import pandas as pd
 import dearpygui.dearpygui as dpg
+from theme_settings import ui_theme
 
 from .Archive_Constants import WINDOW_TAG, _source_state
 from .Archive_ActionsLog import (
@@ -63,6 +64,7 @@ def open_overwrite_dialog():
     with dpg.window(label='Перезапись временной в основную',
                     tag=DIALOG_OVERWRITE, modal=True,
                     width=520, height=260, no_collapse=True):
+        ui_theme.bind(DIALOG_OVERWRITE)
         dpg.add_text('MSK и Measure_ID определяют, какой замер заменяется.')
         dpg.add_separator()
         dpg.add_input_text(label='МСК', tag='ow_msk', width=-1,
@@ -70,7 +72,7 @@ def open_overwrite_dialog():
         dpg.add_input_int(label='Measure_ID', tag='ow_mid', width=150,
                           default_value=mid or 0)
         dpg.add_spacer(height=8)
-        dpg.add_text('', tag='ow_status', color=(255, 180, 100), wrap=500)
+        dpg.add_text('', tag='ow_status', color=ui_theme.WARN_RGB, wrap=500)
         dpg.add_spacer(height=10)
         with dpg.group(horizontal=True):
             dpg.add_button(label='Перезаписать', width=140,
@@ -112,9 +114,10 @@ def open_archive_dialog():
     with dpg.window(label='Архивирование (основная -> архив)',
                     tag=DIALOG_ARCHIVE, modal=True,
                     width=580, height=460, no_collapse=True):
+        ui_theme.bind(DIALOG_ARCHIVE)
         dpg.add_text('Данные сначала пишутся в архив и журнал отката, '
                      'и только потом удаляются из основной.',
-                     color=(150, 200, 255), wrap=540)
+                     color=ui_theme.MUTED_RGB, wrap=540)
         dpg.add_separator()
         dpg.add_input_text(label='МСК', tag='ar_msk', width=-1,
                            default_value=msk)
@@ -136,7 +139,7 @@ def open_archive_dialog():
             dpg.add_input_text(label='от N', tag='ar_n_from', width=180)
             dpg.add_input_text(label='до N', tag='ar_n_to', width=180)
         dpg.add_spacer(height=8)
-        dpg.add_text('', tag='ar_status', color=(255, 180, 100), wrap=540)
+        dpg.add_text('', tag='ar_status', color=ui_theme.WARN_RGB, wrap=540)
         dpg.add_spacer(height=10)
         with dpg.group(horizontal=True):
             dpg.add_button(label='Архивировать', width=160,
@@ -204,6 +207,7 @@ def open_actions_log_window():
 
     with dpg.window(label='Журнал операций с таблицами',
                     tag=LOG_WINDOW, width=1180, height=680):
+        ui_theme.bind(LOG_WINDOW)
         with dpg.group(horizontal=True):
             dpg.add_text('МСК:')
             dpg.add_input_text(tag='log_filter_msk', width=150)
@@ -215,7 +219,7 @@ def open_actions_log_window():
             dpg.add_button(label='Обновить',
                            callback=lambda s, a: _refresh_log_table())
         dpg.add_separator()
-        dpg.add_text('', tag='log_status_text', color=(150, 200, 255))
+        dpg.add_text('', tag='log_status_text', color=ui_theme.MUTED_RGB)
         dpg.add_separator()
         with dpg.group(tag=LOG_TABLE_GROUP):
             pass
@@ -283,13 +287,13 @@ def _refresh_log_table():
                              f"{int(r['rows_temp'])}")
                 st = str(r['status'] or '')
                 if r['restored']:
-                    dpg.add_text('восстановлен', color=(140, 220, 140))
+                    dpg.add_text('восстановлен', color=ui_theme.OK_RGB)
                 elif st == 'completed':
-                    dpg.add_text(st, color=(150, 220, 150))
+                    dpg.add_text(st, color=ui_theme.OK_RGB)
                 elif st.startswith('archived_pending'):
-                    dpg.add_text(st, color=(255, 180, 100))
+                    dpg.add_text(st, color=ui_theme.WARN_RGB)
                 else:
-                    dpg.add_text(st, color=(220, 180, 180))
+                    dpg.add_text(st, color=ui_theme.BAD_RGB)
 
                 lid = int(r['id'])
                 action = str(r['action'] or '')
@@ -390,6 +394,7 @@ def _show_confirm(title, message, on_confirm):
         dpg.delete_item(tag)
     with dpg.window(label=title, tag=tag, modal=True,
                     width=560, height=260, no_collapse=True):
+        ui_theme.bind(tag)
         dpg.add_text(message, wrap=530)
         dpg.add_separator()
         with dpg.group(horizontal=True):

@@ -84,7 +84,7 @@ class AgingWindow:
 
     def _build_form(self):
         dpg.add_text('Расчёт старения резонаторов',
-                     color=(200, 220, 255))
+                     color=_theme.ACCENT_RGB)
         dpg.add_separator()
 
         dpg.add_checkbox(
@@ -103,25 +103,25 @@ class AgingWindow:
 
         with dpg.group(horizontal=True):
             with dpg.group():
-                dpg.add_text('Код замера 1:', color=(180, 200, 230))
+                dpg.add_text('Код замера 1:', color=_theme.MUTED_RGB)
                 dpg.add_input_text(tag='aging_m_id_1',
                                    width=200, decimal=True,
                                    hint='например: 230630')
             with dpg.group():
                 dpg.add_text('Код замера 2:',
-                             color=(180, 200, 230),
+                             color=_theme.MUTED_RGB,
                              tag='aging_m_id_2_label')
                 dpg.add_input_text(tag='aging_m_id_2',
                                    width=200, decimal=True,
                                    hint='автопоиск',
                                    enabled=False)
             with dpg.group():
-                dpg.add_text('ID старения:', color=(180, 200, 230))
+                dpg.add_text('ID старения:', color=_theme.MUTED_RGB)
                 dpg.add_input_text(tag='aging_old_id',
                                    width=140, readonly=True, hint='-')
 
         dpg.add_separator()
-        dpg.add_text('Нормы', color=(200, 220, 255))
+        dpg.add_text('Нормы', color=_theme.ACCENT_RGB)
         with dpg.group(horizontal=True):
             dpg.add_input_text(label='F max', tag='aging_f_max',
                                width=140, readonly=True)
@@ -133,23 +133,23 @@ class AgingWindow:
                                width=140, readonly=True)
 
         dpg.add_separator()
-        dpg.add_text('Результат:', color=(200, 220, 255))
+        dpg.add_text('Результат:', color=_theme.ACCENT_RGB)
         dpg.add_text('-', tag='aging_result_text',
-                     color=(140, 200, 140))
+                     color=_theme.OK_RGB)
 
     def _build_search_panel(self):
         # ---- Общий индикатор поиска ----
         with dpg.group(horizontal=True, show=False,
                        tag='aging_search_status_group'):
             dpg.add_text('Поиск...', tag='aging_search_status',
-                         color=(220, 220, 100))
+                         color=_theme.WARN_RGB)
         dpg.add_progress_bar(tag='aging_search_progress',
                              default_value=0.0, width=-1, height=6,
                              show=False)
         dpg.add_separator()
 
         # ---- Поиск по МСК ----
-        dpg.add_text('Поиск по МСК:', color=(200, 220, 255))
+        dpg.add_text('Поиск по МСК:', color=_theme.ACCENT_RGB)
         with dpg.group(horizontal=True):
             dpg.add_input_text(
                 tag='aging_msk_search_input', width=240,
@@ -159,10 +159,10 @@ class AgingWindow:
             dpg.add_button(label='Найти МСК', width=110,
                            callback=self._on_msk_search)
         with dpg.group(horizontal=True):
-            dpg.add_text('МСК:', color=(180, 200, 230))
+            dpg.add_text('МСК:', color=_theme.MUTED_RGB)
             dpg.add_combo([], tag='aging_msk_combo', width=280,
                           callback=self._on_msk_selected)
-            dpg.add_text('ID:', color=(180, 200, 230))
+            dpg.add_text('ID:', color=_theme.MUTED_RGB)
             dpg.add_combo([], tag='aging_m_id_by_msk_combo', width=200,
                           callback=self._on_mid_by_msk_selected)
 
@@ -170,7 +170,7 @@ class AgingWindow:
 
         # ---- Поиск по номеру резонатора ----
         dpg.add_text('Поиск по номеру резонатора:',
-                     color=(200, 220, 255))
+                     color=_theme.ACCENT_RGB)
         with dpg.group(horizontal=True):
             dpg.add_input_text(
                 tag='aging_number_search_input', width=240,
@@ -182,13 +182,13 @@ class AgingWindow:
                            callback=self._on_number_search)
         with dpg.group(horizontal=True):
             dpg.add_text('Найденные замеры:',
-                         color=(180, 200, 230))
+                         color=_theme.MUTED_RGB)
             dpg.add_combo([], tag='aging_m_id_by_number_combo',
                           width=520,
                           callback=self._on_mid_by_number_selected)
         dpg.add_text(
             'Выберите запись - ID подставится в "Код замера 1"',
-            color=(140, 140, 140),
+            color=_theme.MUTED_RGB,
         )
 
     # ---------------------------------- хелперы индикатора поиска
@@ -419,8 +419,8 @@ class AgingWindow:
                 dpg.add_text(_fmt(r.get('diffF')))
                 dpg.add_text(_fmt(r.get('diffR')))
                 status = r.get('Status', '') or '-'
-                color = (255, 100, 100) if status == 'Брак' \
-                        else (140, 220, 140)
+                color = _theme.BAD_RGB if status == 'Брак' \
+                        else _theme.OK_RGB
                 dpg.add_text(status, color=color)
 
     # ------------------------------------------------------------ actions
@@ -428,7 +428,7 @@ class AgingWindow:
         dpg.configure_item('aging_m_id_2', enabled=not app_data)
         dpg.configure_item(
             'aging_m_id_2_label',
-            color=(180, 200, 230) if not app_data else (120, 120, 120),
+            color=_theme.MUTED_RGB if not app_data else _theme.DIM_RGB,
         )
 
     def on_calc(self):
@@ -549,7 +549,7 @@ class AgingWindow:
             self.dpg.delete_item(tag)
         with dpg.window(label='Ошибка', modal=True,
                         width=580, height=260, tag=tag, no_resize=True):
-            dpg.add_text(message, wrap=560, color=(220, 80, 80))
+            dpg.add_text(message, wrap=560, color=_theme.BAD_RGB)
             dpg.add_separator()
             dpg.add_button(label='OK',
                            callback=lambda: dpg.delete_item(tag),

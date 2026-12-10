@@ -9,6 +9,7 @@
 import dearpygui.dearpygui as dpg
 
 from Temperature_Measure import _layout
+from theme_settings import ui_theme
 
 from . import Protocol_Constants as _C
 from .Protocol_Create_Tab import _build_create_tab, _pm_bootstrap
@@ -90,6 +91,7 @@ def create_protocol_manager_window():
             with dpg.tab(label="Архив протоколов"):
                 _build_archive_tab()
 
+    ui_theme.bind(_C.WINDOW_TAG)
     _pm_bootstrap()
     _pm_arch_bootstrap()
     _register_for_window_manager()

@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy import create_engine
 
-from Options import get_connection_string, is_fast_spec_search_enabled, is_ai_spec_enabled
+from Options import get_shared_engine, get_connection_string, is_fast_spec_search_enabled, is_ai_spec_enabled
 from datetime import datetime
 from tabulate import tabulate
 
@@ -69,7 +69,7 @@ def get_file_inf_KH7700(file_id: str, Archive):
     :param Archive:
     :param file_id:
     """
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     # SELECT * - полный набор колонок (как Make_Measure.get_file_data / new_data_compile).
     # FS/FL обязательны; R/C0/C1/Q подхватятся в get_avg_data_tts100_kh7700, если есть в таблице.
     if Archive == 0:
@@ -122,7 +122,7 @@ def get_file_inf_TCH2200(file_id: str, archive):
     Метод производит анализ файла из установки ТЧХ2200 и выводит полученную информацию.
     Параметр archive не используется, но сохранён для совместимости.
     """
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     file_name = MEASURE_DATA.measure_file['FileName']
 
     # Извлекаем msk_name и RunId из имени файла (формат: "msk_name_RunId.db")
@@ -259,7 +259,7 @@ def get_file_inf_TTS100(file_id: str, archive):
     :return:
     """
     df_data = []
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     # SELECT * - полный набор (как Make_Measure.get_file_data); F0_MHZ/FL_MHZ обязательны,
     # R/C0/C1/Q подхватятся в get_avg_data_tts100_kh7700, если есть в таблице.
     if archive == 0:
@@ -301,7 +301,7 @@ def get_file_inf_TTS100(file_id: str, archive):
 
 def get_file_inf_W2200(file_id: str, archive):
     df_data = []
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     # SELECT * - полный crystal data (параметры резонатора, если колонки есть)
     if archive == 0:
         sql = ("SELECT * FROM `crystal data` WHERE `File_ID` = '"
@@ -639,7 +639,7 @@ def get_avg_data(df_main: pd.DataFrame, df_intervals: pd.DataFrame, machine_type
             result_df = pd.DataFrame(results)
 
     elif machine_type == 'Saunders':
-        engine = create_engine(str(get_connection_string()))
+        engine = get_shared_engine()
         # Запрашиваем данные частот из таблицы setup data
         if archive == 1:
             sql = ("select `nSetupFileIndex`, `strCrystalID`, `fSetTemperature`, `fValue1` "
@@ -1937,7 +1937,7 @@ def get_psi_specification_legacy(spc_id):
     """Полный SQL nomeklatura_rk_psi на каждый вызов."""
     if not spc_id:
         return pd.DataFrame(columns=['SpcID', 'SpcName', 'NomenklaturaID'])
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     try:
         sql = (
             "SELECT `NomenklaturaID`, `SpcID`, `SpcName` "
@@ -1955,7 +1955,7 @@ def get_psi_specification_legacy(spc_id):
 def get_multy_spec_legacy(row):
     result = []
     temp_list = row['Temp_List']
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     spc_df = pd.read_sql("Select * from spc_special", engine)
     try:
         str_list1 = [str(int(float(x))) for x in temp_list]
@@ -1971,7 +1971,7 @@ def get_multy_spec_legacy(row):
 def test_temp_interval_points_legacy(data, spc_list):
     if not spc_list:
         return []
-    engine = create_engine(str(get_connection_string()))
+    engine = get_shared_engine()
     placeholders = ','.join(['%s'] * len(spc_list))
     spc_query = f"""
         SELECT s.`Name`, s.`Profile`, tp.`Temperatures`
@@ -2017,7 +2017,7 @@ def test_temp_interval_points_legacy(data, spc_list):
 def get_nominal_legacy(df_data: pd.DataFrame, machine_type: str):
     """Классический get_nominal: SQL nomeklatura_rk каждый раз, legacy find_closest."""
     if not df_data.empty:
-        engine = create_engine(str(get_connection_string()))
+        engine = get_shared_engine()
         sql = (
             "select distinct `частота`, `Cn(pF)`, `наименование`, `номенклатура` "
             "from `nomeklatura_rk` order by `наименование`"
