@@ -9,7 +9,7 @@ from packaging import version
 
 from Options import parse_connection_string
 
-version_ = '1.9.8'
+version_ = '2.0.1'
 update_date = '02.12.2026'
 
 
