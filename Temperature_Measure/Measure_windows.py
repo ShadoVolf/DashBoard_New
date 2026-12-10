@@ -937,12 +937,12 @@ def save_protokol_type(sender, data, dpg):
 
 def view_table_show(sender, data, df):
     (dpg, data, data_status, spc) = df
-    # NEW: вывод «мусорных» значений ТГК (|Ftgk/Rtgk| > 10000) — по
-    # умолчанию запрещено, управляется галочкой в окне «Таблица измерений»
-    # (state в MEASURE_DATA, подхватывается и печатью).
+    # NEW: показ столбцов ТГК (Ftgk/Rtgk) — по умолчанию выключен,
+    # управляется галочкой в окне «Таблица измерений» (state в
+    # MEASURE_DATA, подхватывается и печатью протокола).
     print_data, print_headers = prepare_print(
         data, data_status,
-        show_tgk_over_limit=MEASURE_DATA.get_tgk_over_limit_visible())
+        show_tgk_columns=MEASURE_DATA.get_tgk_columns_visible())
     if dpg.does_item_exist('measure_data_table_window'):
         dpg.delete_item('measure_data_table_window')
     create_measure_table_window(dpg, print_data, data_status, spc)
@@ -1029,11 +1029,11 @@ def prepare_print_func(df, temp=True, sorted='Positions'):
         'R_correction': bool(spc['R_correction']) if 'R_correction' in spc.index else False,
         'Q_correction': bool(spc['Q_correction']) if 'Q_correction' in spc.index else False,
     }
-    # NEW: вывод «мусорных» значений ТГК — по умолчанию запрещено,
+    # NEW: показ столбцов ТГК (Ftgk/Rtgk) — по умолчанию выключен,
     # управляется галочкой в окне «Таблица измерений» (MEASURE_DATA).
     print_data, print_headers = prepare_print(
         data, data_status,
-        show_tgk_over_limit=MEASURE_DATA.get_tgk_over_limit_visible())
+        show_tgk_columns=MEASURE_DATA.get_tgk_columns_visible())
     result_df = result_df.merge(
         print_data[['Positions', 'Status', 'Status2']],
         on='Positions', how='left')

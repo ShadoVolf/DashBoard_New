@@ -138,23 +138,25 @@ class MEASURE_DATA:
         MEASURE_DATA.print_select_dict[protokol_type] = value
         print("Выбор протокола", protokol_type, 'Установлен в', value)
 
-    # NEW: разрешение вывода «мусорных» значений ТГК (|Ftgk/Rtgk| > 10000)
-    # в таблице измерений и в протоколе. По умолчанию запрещено — вместо
-    # значения выводится пустая ячейка. Управляется галочкой
-    # measure_tgk_over_limit_check в окне «Таблица измерений».
-    tgk_over_limit_visible = False
+    # NEW: показ столбцов ТГК (Ftgk/Rtgk) в таблице измерений и в
+    # протоколе. По умолчанию выключен: столбцов нет вообще — ни на
+    # экране, ни в протоколе. Управляется галочкой
+    # measure_tgk_columns_check в окне «Таблица измерений».
+    # Мусорные значения (|Ftgk/Rtgk| > 10000) при этом гасятся
+    # в пустую ячейку всегда, независимо от галочки.
+    tgk_columns_visible = False
 
     '''
-    Блок для работы с отображением значений ТГК свыше 10000
+    Блок для работы с показом столбцов ТГК (Ftgk/Rtgk)
     '''
     @staticmethod
-    def get_tgk_over_limit_visible():
-        return MEASURE_DATA.tgk_over_limit_visible
+    def get_tgk_columns_visible():
+        return MEASURE_DATA.tgk_columns_visible
 
     @staticmethod
-    def set_tgk_over_limit_visible(value):
-        MEASURE_DATA.tgk_over_limit_visible = bool(value)
-        print("Вывод значений ТГК свыше 10000 разрешён:", bool(value))
+    def set_tgk_columns_visible(value):
+        MEASURE_DATA.tgk_columns_visible = bool(value)
+        print("Показ столбцов ТГК (Ftgk/Rtgk):", bool(value))
 
     '''
     Блок для работы с отметками сохранения и печати

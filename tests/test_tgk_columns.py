@@ -4,22 +4,25 @@
 Проверяется:
   * Archive_View.Archive_Data.load_spc_map_for_archive — параметры ТГК
     добавляются при включённых отметках в спецификации и не дублируются,
-    если строка уже пришла из spc_map_table;
+    если строка уже пришла из spc_map_table. Добавление требует
+    включённого флага is_tgk_columns_visible (галочка «Столбцы ТГК
+    (Ftgk/Rtgk)» в Архиве, по умолчанию выключена): без флага ТГК-строк
+    в spc_map нет вообще — ни в таблице, ни в нормах, ни в протоколах,
+    ни в экспорте;
   * Archive_View.Archive_Data._compute_param_masks — ТГК-параметры
     информационные: не бракуют изделие (в том числе при NaN в данных);
   * Temperature_Measure.Make_Measure.load_spc_map — параметры ТГК
     добавляются в карту параметров протокола;
   * Temperature_Measure.Make_Measure.exclude_spfr_from_rejection /
     update_statuses_based_on_nan — ТГК-параметры исключены из браковки;
-  * Temperature_Measure.Make_Measure.prepare_print — заголовки столбцов
-    ТГК подставляются в протокол;
+  * Temperature_Measure.Make_Measure.prepare_print — при
+    show_tgk_columns=False (по умолчанию) ТГК-столбцов нет вообще,
+    при True заголовки подставляются и столбцы выводятся;
   * правило отображения ТГК: значение с модулем больше 10000 — мусорное,
     вместо него выводится пустая строка (apply_rounding,
     build_archive_print_data, prepare_print); обычные параметры правило
-    не затрагивает, ровно 10000 и NaN не гасятся;
-  * вывод мусорных значений по умолчанию запрещён, разрешается
-    галочкой: флаг Archive_Data.set_tgk_over_limit_visible (Архив) и
-    параметр prepare_print show_tgk_over_limit (Измерения).
+    не затрагивает, ровно 10000 и NaN не гасятся; правило действует
+    всегда, независимо от галочки показа столбцов.
 
 Тяжёлые зависимости (sqlalchemy, serial, mysql.connector, Control_RK
 с Windows-шрифтами reportlab) подменяются стабами — в тестовом окружении
@@ -183,6 +186,11 @@ class ArchiveDataTestCase(unittest.TestCase):
         pd.read_sql = _fake_read_sql
         mod._FIELD_MAP_CACHE = None
 
+        # NEW: галочка «Столбцы ТГК» по умолчанию выключена — каждый
+        # тест включает её явно через addCleanup-сброс при необходимости.
+        mod.set_tgk_columns_visible(False)
+        self.addCleanup(mod.set_tgk_columns_visible, False)
+
         self.addCleanup(self._restore)
 
     def _restore(self):
@@ -196,7 +204,8 @@ class ArchiveDataTestCase(unittest.TestCase):
 
 class TestArchiveTgkColumns(ArchiveDataTestCase):
     def test_tgk_added_when_marks_set(self):
-        """Отметки Ftgk/Rtgk=1 -> параметры появляются в карте архива."""
+        """Флаг включён + отметки Ftgk/Rtgk=1 -> параметры в карте архива."""
+        self.mod.set_tgk_columns_visible(True)
         self.set_db(make_spec_row(), make_spc_map_table())
         spc_map = self.mod.load_spc_map_for_archive('S1')
 
@@ -217,8 +226,20 @@ class TestArchiveTgkColumns(ArchiveDataTestCase):
         self.assertEqual(rtgk['Note_mini'], 'Rtgk, Ом')
         self.assertEqual(rtgk['Order'], 91)
 
+    def test_tgk_gated_by_flag_when_marks_set(self):
+        """Галочка выключена (по умолчанию) -> ТГК-строк в карте нет,
+        даже если отметки в спецификации включены."""
+        self.set_db(make_spec_row(), make_spc_map_table())
+        spc_map = self.mod.load_spc_map_for_archive('S1')
+
+        self.assertFalse(self.mod.is_tgk_columns_visible())
+        params = set(spc_map['Parameter'])
+        self.assertNotIn('Ftgk', params)
+        self.assertNotIn('Rtgk', params)
+
     def test_tgk_absent_when_marks_unset(self):
-        """Отметки Ftgk/Rtgk=0 -> параметры не добавляются."""
+        """Флаг включён, но отметки Ftgk/Rtgk=0 -> параметры не добавляются."""
+        self.mod.set_tgk_columns_visible(True)
         self.set_db(make_spec_row(Ftgk=0, Rtgk=0), make_spc_map_table())
         spc_map = self.mod.load_spc_map_for_archive('S1')
         params = set(spc_map['Parameter'])
@@ -227,6 +248,7 @@ class TestArchiveTgkColumns(ArchiveDataTestCase):
 
     def test_tgk_absent_when_mark_columns_missing(self):
         """Колонок отметок нет в спецификации -> параметры не добавляются."""
+        self.mod.set_tgk_columns_visible(True)
         self.set_db(make_spec_row(), make_spc_map_table())
         # удаляем отметки из строки спецификации
         row = self._spec_row.drop(labels=['Ftgk', 'Rtgk'])
@@ -238,6 +260,7 @@ class TestArchiveTgkColumns(ArchiveDataTestCase):
 
     def test_no_duplicates_if_in_spc_map_table(self):
         """Если строка Ftgk уже есть в spc_map_table — дубль не создаётся."""
+        self.mod.set_tgk_columns_visible(True)
         self.set_db(make_spec_row(), make_spc_map_table(with_tgk_rows=True))
         spc_map = self.mod.load_spc_map_for_archive('S1')
         ftgk_rows = spc_map[spc_map['Parameter'] == 'Ftgk']
@@ -245,8 +268,22 @@ class TestArchiveTgkColumns(ArchiveDataTestCase):
         # строка пришла из spc_map_table — её Note сохранён
         self.assertEqual(ftgk_rows.iloc[0]['Note'], 'Ftgk из таблицы')
 
+    def test_tgk_row_from_spc_map_table_gated_by_flag(self):
+        """Строка ТГК, пришедшая из spc_map_table, тоже подчиняется
+        галочке: без неё столбцов нет вообще."""
+        self.set_db(make_spec_row(), make_spc_map_table(with_tgk_rows=True))
+        spc_map = self.mod.load_spc_map_for_archive('S1')
+        params = set(spc_map['Parameter'])
+        self.assertNotIn('Ftgk', params)
+
+        self.mod.set_tgk_columns_visible(True)
+        spc_map_on = self.mod.load_spc_map_for_archive('S1')
+        params_on = set(spc_map_on['Parameter'])
+        self.assertIn('Ftgk', params_on)
+
     def test_tgk_not_rejected_with_nan(self):
         """ТГК-параметры информационные: NaN в столбце не бракует изделие."""
+        self.mod.set_tgk_columns_visible(True)
         self.set_db(make_spec_row(), make_spc_map_table())
         spc_map = self.mod.load_spc_map_for_archive('S1')
 
@@ -269,6 +306,7 @@ class TestArchiveTgkColumns(ArchiveDataTestCase):
 
     def test_status_df_with_tgk(self):
         """build_archive_status_df: ТГК-столбцы не меняют статус изделия."""
+        self.mod.set_tgk_columns_visible(True)
         self.set_db(make_spec_row(), make_spc_map_table())
         spc_map = self.mod.load_spc_map_for_archive('S1')
 
@@ -311,6 +349,7 @@ class TestTgkBlankOverLimit(ArchiveDataTestCase):
 
     def test_apply_rounding_blanks_tgk(self):
         """apply_rounding: ТГК-значения с |v| > 10000 -> ''."""
+        self.mod.set_tgk_columns_visible(True)
         self.set_db(make_spec_row(), make_spc_map_table())
         spc_map = self.mod.load_spc_map_for_archive('S1')
 
@@ -330,6 +369,7 @@ class TestTgkBlankOverLimit(ArchiveDataTestCase):
 
     def test_apply_rounding_does_not_blank_other_params(self):
         """apply_rounding: правило только для ТГК — F=20000 остаётся."""
+        self.mod.set_tgk_columns_visible(True)
         self.set_db(make_spec_row(), make_spc_map_table())
         spc_map = self.mod.load_spc_map_for_archive('S1')
 
@@ -340,6 +380,7 @@ class TestTgkBlankOverLimit(ArchiveDataTestCase):
 
     def test_archive_print_data_blanks_tgk(self):
         """build_archive_print_data: ТГК > 10000 -> '' в данных протокола."""
+        self.mod.set_tgk_columns_visible(True)
         self.set_db(make_spec_row(), make_spc_map_table())
         spc_map = self.mod.load_spc_map_for_archive('S1')
 
@@ -361,43 +402,39 @@ class TestTgkBlankOverLimit(ArchiveDataTestCase):
         # обычный параметр со значением > 10000 не гасится
         self.assertEqual(out['F'].iloc[1], 20000.0)
 
-    def test_archive_flag_allows_over_limit(self):
-        """Галочка «Значения ТГК свыше 10000»: разрешает вывод мусора.
-
-        По умолчанию флаг запрещён (пустая ячейка); при разрешении
-        значения остаются числами и в таблице (apply_rounding), и в
-        печатных данных (build_archive_print_data).
+    def test_tgk_blank_mask_independent_of_columns_flag(self):
+        """Маска мусорных значений действует всегда — независимо от
+        галочки показа столбцов: при выключенном флаге столбцов нет
+        вообще; при включённом мусор всё равно гасится в ''.
         """
+        # флаг включён: столбцы есть, мусор гасится
+        self.mod.set_tgk_columns_visible(True)
         self.set_db(make_spec_row(), make_spc_map_table())
-        spc_map = self.mod.load_spc_map_for_archive('S1')
+        spc_map_on = self.mod.load_spc_map_for_archive('S1')
+
         df = pd.DataFrame({
-            'F': [1.0], 'Ftgk': [12345.67], 'Rtgk': [-99999.0],
-        })
-
-        # по умолчанию запрещено
-        self.assertFalse(self.mod.is_tgk_over_limit_visible())
-        out = self.mod.apply_rounding(df.copy(), spc_map)
-        self.assertEqual(out['Ftgk'].iloc[0], '')
-        self.assertEqual(out['Rtgk'].iloc[0], '')
-
-        df_print = pd.DataFrame({
             'Position': ['A1'], 'N': ['XL1'],
             'F': [1.0], 'Ftgk': [12345.67], 'Rtgk': [-99999.0],
         })
-        out_def = self.mod.build_archive_print_data(df_print.copy(), spc_map)
-        self.assertEqual(out_def['Ftgk'].iloc[0], '')
+        out_on = self.mod.build_archive_print_data(df.copy(), spc_map_on)
+        self.assertEqual(out_on['Ftgk'].iloc[0], '')    # мусор -> ''
+        self.assertEqual(out_on['Rtgk'].iloc[0], '')
+        # обычный параметр не затронут
+        self.assertEqual(out_on['F'].iloc[0], 1.0)
 
-        # разрешено галочкой -> значения выводятся как есть
-        self.mod.set_tgk_over_limit_visible(True)
-        self.addCleanup(self.mod.set_tgk_over_limit_visible, False)
-        out_ok = self.mod.apply_rounding(df.copy(), spc_map)
-        self.assertEqual(out_ok['Ftgk'].iloc[0], 12345.7)   # Round=1
-        self.assertEqual(out_ok['Rtgk'].iloc[0], -99999.0)
+        out_round = self.mod.apply_rounding(df.copy(), spc_map_on)
+        self.assertEqual(out_round['Ftgk'].iloc[0], '')
+        self.assertEqual(out_round['Rtgk'].iloc[0], '')
 
-        # то же для печатных данных (PDF/экспорт/паспорт)
-        out_vis = self.mod.build_archive_print_data(df_print.copy(), spc_map)
-        self.assertEqual(out_vis['Ftgk'].iloc[0], 12345.7)
-        self.assertEqual(out_vis['Rtgk'].iloc[0], -99999.0)
+        # флаг выключен: ТГК-строк в spc_map нет, столбцов нет вообще
+        self.mod.set_tgk_columns_visible(False)
+        spc_map_off = self.mod.load_spc_map_for_archive('S1')
+        params_off = set(spc_map_off['Parameter'])
+        self.assertNotIn('Ftgk', params_off)
+        self.assertNotIn('Rtgk', params_off)
+        out_off = self.mod.build_archive_print_data(df.copy(), spc_map_off)
+        self.assertNotIn('Ftgk', out_off.columns)
+        self.assertNotIn('Rtgk', out_off.columns)
 
 
 # ----------------------------------------------------------------------------
@@ -484,7 +521,8 @@ class TestMeasureTgkColumns(unittest.TestCase):
         self.assertTrue(out_result['Ftgk_status'].iloc[0])
 
     def test_prepare_print_headers(self):
-        """prepare_print: у столбцов ТГК в протоколе человекочитаемые заголовки."""
+        """prepare_print(show_tgk_columns=True): столбцы ТГК выводятся
+        с человекочитаемыми заголовками."""
         # как в реальном потоке: data = result_df2 (без Status),
         # Status приходит из data_status при merge внутри prepare_print
         data = pd.DataFrame({
@@ -510,7 +548,7 @@ class TestMeasureTgkColumns(unittest.TestCase):
         self.mod.get_shared_engine = lambda: object()
         try:
             print_data, rename_dict = self.mod.prepare_print(
-                data.copy(), data_status)
+                data.copy(), data_status, show_tgk_columns=True)
         finally:
             pd.read_sql = orig_read_sql
             self.mod.get_shared_engine = orig_engine
@@ -520,12 +558,57 @@ class TestMeasureTgkColumns(unittest.TestCase):
         self.assertEqual(rename_dict['Ftgk'], 'Точность настройки ТГК, ppm')
         self.assertEqual(rename_dict['Rtgk'], 'Сопротивление ТГК, Ом')
 
+    def test_prepare_print_tgk_columns_gated_by_flag(self):
+        """prepare_print: без show_tgk_columns (по умолчанию) ТГК-столбцов
+        нет вообще; при True — выводятся."""
+        data = pd.DataFrame({
+            'SETUPNUM': [1],
+            'Positions': ['A1'], 'Position_index': [1], 'Numbers': ['XL1'],
+            'F': [1.5], 'Ftgk': [2.5], 'Rtgk': [3.5],
+        })
+        data_status = pd.DataFrame({
+            'Positions': ['A1'], 'Numbers': ['XL1'],
+            'Status': [True], 'Status2': ['Good'],
+        })
+
+        orig_read_sql = pd.read_sql
+        orig_engine = self.mod.get_shared_engine
+
+        def _fake_read_sql(sql, con=None, *args, **kwargs):
+            s = str(sql)
+            if 'spc_map_table' in s:
+                return make_spc_map_table()
+            return orig_read_sql(sql, con, *args, **kwargs)
+
+        pd.read_sql = _fake_read_sql
+        self.mod.get_shared_engine = lambda: object()
+        try:
+            # по умолчанию (флаг выключен) — столбцов нет вообще
+            print_data_off, _ = self.mod.prepare_print(
+                data.copy(), data_status)
+            # флаг включён — столбцы добавляются
+            print_data_on, _ = self.mod.prepare_print(
+                data.copy(), data_status, show_tgk_columns=True)
+        finally:
+            pd.read_sql = orig_read_sql
+            self.mod.get_shared_engine = orig_engine
+
+        self.assertNotIn('Ftgk', print_data_off.columns)
+        self.assertNotIn('Rtgk', print_data_off.columns)
+        self.assertIn('F', print_data_off.columns)
+
+        self.assertIn('Ftgk', print_data_on.columns)
+        self.assertIn('Rtgk', print_data_on.columns)
+        self.assertEqual(print_data_on['Ftgk'].iloc[0], 2.5)
+        self.assertEqual(print_data_on['Rtgk'].iloc[0], 3.5)
+
     def test_prepare_print_blanks_tgk_over_limit(self):
-        """prepare_print: Ftgk/Rtgk с |v| > 10000 -> '' в протоколе.
+        """prepare_print(show_tgk_columns=True): Ftgk/Rtgk с |v| > 10000 -> ''.
 
         Общее правило модуля (mask(abs >= 10000 -> NaN) для всех числовых
         колонок) уже превращает мусор в NaN; для ТГК NaN дополнительно
-        гасится в '' — иначе reportlab печатает текст 'nan'.
+        гасится в '' — иначе reportlab печатает текст 'nan'. Маска
+        действует всегда, независимо от галочки показа столбцов.
         """
         data = pd.DataFrame({
             'SETUPNUM': [1, 1, 1],
@@ -556,7 +639,7 @@ class TestMeasureTgkColumns(unittest.TestCase):
         self.mod.get_shared_engine = lambda: object()
         try:
             print_data, _ = self.mod.prepare_print(
-                data.copy(), data_status)
+                data.copy(), data_status, show_tgk_columns=True)
         finally:
             pd.read_sql = orig_read_sql
             self.mod.get_shared_engine = orig_engine
@@ -570,57 +653,6 @@ class TestMeasureTgkColumns(unittest.TestCase):
         self.assertEqual(print_data['Rtgk'].iloc[1], '')
         self.assertEqual(print_data['Rtgk'].iloc[2], '')    # NaN -> ''
         # обычный параметр остаётся числом (общий mask даёт NaN, но не '')
-        self.assertTrue(pd.isna(print_data['F'].iloc[1]))
-        self.assertEqual(print_data['F'].iloc[0], 1.5)
-
-    def test_prepare_print_show_tgk_over_limit(self):
-        """prepare_print(show_tgk_over_limit=True): вывод мусора разрешён.
-
-        Значения ТГК с |v| >= 10000 возвращаются как есть (в обход общей
-        маски модуля), NaN остаётся пустой ячейкой; обычные параметры
-        гасятся общей маской как раньше.
-        """
-        data = pd.DataFrame({
-            'SETUPNUM': [1, 1, 1],
-            'Positions': ['A1', 'A2', 'A3'],
-            'Position_index': [1, 2, 3],
-            'Numbers': ['XL1', 'XL2', 'XL3'],
-            'F': [1.5, 20000.0, 2.5],
-            'Ftgk': [2.5, 99999.0, -123456.78],
-            'Rtgk': [3.5, 10000.0, np.nan],
-        })
-        data_status = pd.DataFrame({
-            'Positions': ['A1', 'A2', 'A3'],
-            'Numbers': ['XL1', 'XL2', 'XL3'],
-            'Status': [True, True, True],
-            'Status2': ['Good', 'Good', 'Good'],
-        })
-
-        orig_read_sql = pd.read_sql
-        orig_engine = self.mod.get_shared_engine
-
-        def _fake_read_sql(sql, con=None, *args, **kwargs):
-            s = str(sql)
-            if 'spc_map_table' in s:
-                return make_spc_map_table()
-            return orig_read_sql(sql, con, *args, **kwargs)
-
-        pd.read_sql = _fake_read_sql
-        self.mod.get_shared_engine = lambda: object()
-        try:
-            print_data, _ = self.mod.prepare_print(
-                data.copy(), data_status, show_tgk_over_limit=True)
-        finally:
-            pd.read_sql = orig_read_sql
-            self.mod.get_shared_engine = orig_engine
-
-        self.assertEqual(print_data['Ftgk'].iloc[0], 2.5)
-        self.assertEqual(print_data['Ftgk'].iloc[1], 99999.0)     # разрешено
-        self.assertEqual(print_data['Ftgk'].iloc[2], -123456.78)  # разрешено
-        self.assertEqual(print_data['Rtgk'].iloc[0], 3.5)
-        self.assertEqual(print_data['Rtgk'].iloc[1], 10000.0)     # разрешено
-        self.assertEqual(print_data['Rtgk'].iloc[2], '')          # NaN -> ''
-        # обычный параметр по-прежнему гасится общей маской модуля
         self.assertTrue(pd.isna(print_data['F'].iloc[1]))
         self.assertEqual(print_data['F'].iloc[0], 1.5)
 

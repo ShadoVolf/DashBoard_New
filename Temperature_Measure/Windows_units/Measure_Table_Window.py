@@ -20,17 +20,17 @@ def apply_cell_color(row_data, column):
 
 
 def _on_tgk_check_changed(sender=None, data=None):
-    """Переключение вывода «мусорных» значений ТГК (|Ftgk/Rtgk| > 10000).
+    """Переключение показа столбцов ТГК (Ftgk/Rtgk).
 
-    По умолчанию запрещено: вместо значения выводится пустая ячейка.
-    Состояние хранится в MEASURE_DATA — его подхватывают печать и
-    повторное открытие окна. Окно перерисовывается из исходных данных
-    замера (user_data окна) на следующем кадре — нельзя удалять окно
-    прямо внутри колбэка его собственного виджета.
+    По умолчанию выключена: столбцов нет вообще — ни в таблице, ни в
+    нормах, ни в протоколе. Состояние хранится в MEASURE_DATA — его
+    подхватывают печать и повторное открытие окна. Окно перерисовывается
+    из исходных данных замера (user_data окна) на следующем кадре —
+    нельзя удалять окно прямо внутри колбэка его собственного виджета.
     """
-    visible = (dpg.does_item_exist('measure_tgk_over_limit_check')
-               and bool(dpg.get_value('measure_tgk_over_limit_check')))
-    MEASURE_DATA.set_tgk_over_limit_visible(visible)
+    visible = (dpg.does_item_exist('measure_tgk_columns_check')
+               and bool(dpg.get_value('measure_tgk_columns_check')))
+    MEASURE_DATA.set_tgk_columns_visible(visible)
 
     stored = (dpg.get_item_user_data('measure_data_table_window')
               if dpg.does_item_exist('measure_data_table_window') else None)
@@ -46,6 +46,10 @@ def _on_tgk_check_changed(sender=None, data=None):
             view_table_show(None, None, stored)
 
 
+# Параметры ТГК (Ftgk/Rtgk) — для фильтрации в окне норм
+_TGK_PARAMS = ('Ftgk', 'Rtgk')
+
+
 def create_measure_table_window(dpg, data, data_status: pd.DataFrame,
                                  spc: pd.DataFrame):
     engine = get_shared_engine()
@@ -55,6 +59,12 @@ def create_measure_table_window(dpg, data, data_status: pd.DataFrame,
     pos, size = _layout.dialog_rect(fraction_w=0.72, fraction_h=0.82,
                                     min_w=800, min_h=600,
                                     max_w=1500, max_h=1200)
+    # NEW: строки ТГК в окно норм попадают только при включённой
+    # галочке «Столбцы ТГК (Ftgk/Rtgk)» (по умолчанию выключена) —
+    # spc приходит из Make_Measure.load_spc_map, где ТГК-строки
+    # добавляются по отметкам спецификации.
+    if not MEASURE_DATA.get_tgk_columns_visible():
+        spc = spc[~spc['Parameter'].isin(_TGK_PARAMS)]
     create_spc_table_window(dpg, spc, spc_map, main_pos=pos,
                              main_size=size)
 
@@ -104,22 +114,23 @@ def create_measure_table_window(dpg, data, data_status: pd.DataFrame,
             _theme.text(f"Годных  {good}", role='ok')
             _theme.text(f"Брак  {bad}",
                          role='bad' if bad else 'muted')
-            # NEW: разрешить вывод «мусорных» значений ТГК
-            # (|Ftgk/Rtgk| > 10000). По умолчанию запрещено — вместо
-            # значения выводится пустая ячейка. Состояние также
-            # подхватывают печать протокола (prepare_print_func) и
-            # повторное открытие окна.
+            # NEW: показать столбцы ТГК (Ftgk/Rtgk). По умолчанию
+            # выключена: столбцов нет вообще — ни здесь, ни в нормах,
+            # ни в протоколе (state также подхватывают печать и
+            # повторное открытие окна). Мусорные значения (|v| > 10000)
+            # при этом в любом случае выводятся пустой ячейкой.
             dpg.add_checkbox(
-                label='Значения ТГК свыше 10000',
-                tag='measure_tgk_over_limit_check',
-                default_value=MEASURE_DATA.get_tgk_over_limit_visible(),
+                label='Столбцы ТГК (Ftgk/Rtgk)',
+                tag='measure_tgk_columns_check',
+                default_value=MEASURE_DATA.get_tgk_columns_visible(),
                 callback=_on_tgk_check_changed)
             with dpg.tooltip(dpg.last_item()):
                 dpg.add_text(
-                    "По умолчанию запрещено: значения Ftgk/Rtgk с модулем\n"
-                    "больше 10000 считаются мусорными («заглушка» установки)\n"
-                    "и выводятся пустой ячейкой — здесь и в протоколе.\n"
-                    "Включите галочку, чтобы выводить их как есть.")
+                    "По умолчанию выключена: столбцы Ftgk/Rtgk не выводятся\n"
+                    "вообще — ни в таблице, ни в нормах, ни в протоколе.\n"
+                    "Включите галочку, чтобы добавить столбцы. Мусорные\n"
+                    "значения (|Ftgk/Rtgk| > 10000) в любом случае\n"
+                    "выводятся пустой ячейкой.")
         _theme.hint("Красным отмечены параметры вне допуска.")
         with dpg.table(header_row=True, resizable=True, row_background=True,
                        borders_innerH=True, borders_outerH=True,

@@ -954,25 +954,25 @@ def is_include_shum() -> bool:
     """Текущее состояние флага Shum*."""
     return _INCLUDE_SHUM
 
-# NEW: глобальный флаг «разрешить вывод мусорных значений ТГК»
-# (|Ftgk/Rtgk| > TGK_BLANK_LIMIT). По умолчанию запрещено: вместо
-# значения выводится пустая строка. Управляется галочкой
-# archive_tgk_over_limit_check в модуле Архив через
-# set_tgk_over_limit_visible(); протоколы, нормы и экспорт подхватывают
-# флаг автоматически, так как используют apply_rounding /
-# build_archive_print_data.
-_TGK_OVER_LIMIT_VISIBLE: bool = False
+# NEW: глобальный флаг «показывать столбцы ТГК (Ftgk/Rtgk)».
+# По умолчанию выключен: строки ТГК не попадают в spc_map вообще —
+# столбцов нет ни в таблице архива, ни в нормах, ни в протоколах, ни в
+# экспорте (колонки везде строятся из spc_map). Управляется галочкой
+# archive_tgk_columns_check в модуле Архив через set_tgk_columns_visible().
+# Правило |значение| > TGK_BLANK_LIMIT -> '' при этом действует всегда
+# (мусорные значения гасятся независимо от галочки).
+_TGK_COLUMNS_VISIBLE: bool = False
 
 
-def set_tgk_over_limit_visible(flag: bool) -> None:
-    """Разрешить/запретить вывод значений ТГК свыше 10000 по модулю."""
-    global _TGK_OVER_LIMIT_VISIBLE
-    _TGK_OVER_LIMIT_VISIBLE = bool(flag)
+def set_tgk_columns_visible(flag: bool) -> None:
+    """Показать/скрыть столбцы ТГК (Ftgk/Rtgk)."""
+    global _TGK_COLUMNS_VISIBLE
+    _TGK_COLUMNS_VISIBLE = bool(flag)
 
 
-def is_tgk_over_limit_visible() -> bool:
-    """Текущее состояние флага вывода мусорных значений ТГК."""
-    return _TGK_OVER_LIMIT_VISIBLE
+def is_tgk_columns_visible() -> bool:
+    """Текущее состояние флага столбцов ТГК."""
+    return _TGK_COLUMNS_VISIBLE
 
 def load_spc_map_for_archive(spc_name: str) -> pd.DataFrame:
     """
@@ -997,6 +997,11 @@ def load_spc_map_for_archive(spc_name: str) -> pd.DataFrame:
     в спецификации (блок «Параметры ТГК»). Столбцы информационные:
     выводятся в таблице/нормах/протоколах, на статус «Годен/Брак»
     не влияют (TGK_INFO_PARAMS в _compute_param_masks).
+
+    Добавление ТГК-строк требует включённого флага is_tgk_columns_visible()
+    (галочка «Столбцы ТГК (Ftgk/Rtgk)» в Archive_UI, по умолчанию
+    выключена): без галочки столбцов нет вообще — ни в таблице, ни
+    в нормах, ни в протоколах, ни в экспорте.
     """
     spc_df = load_specification(spc_name)
     if spc_df.empty:
@@ -1030,6 +1035,13 @@ def load_spc_map_for_archive(spc_name: str) -> pd.DataFrame:
             if use_val != 1:
                 continue
 
+        # NEW: строки ТГК, пришедшие из spc_map_table (если их кто-то
+        # добавил в БД вручную), тоже подчиняются галочке: без неё
+        # столбцов нет вообще.
+        if (param_name in TGK_INFO_PARAMS
+                and not is_tgk_columns_visible()):
+            continue
+
         max_val = _safe_float(row.get(spc_row['Max']))
         min_val = _safe_float(row.get(spc_row['Min']))
 
@@ -1056,7 +1068,8 @@ def load_spc_map_for_archive(spc_name: str) -> pd.DataFrame:
         })
 
     # NEW: параметры ТГК (Ftgk / Rtgk) — добавляются при наличии
-    # одноимённой отметки в спецификации (блок «Параметры ТГК»).
+    # одноимённой отметки в спецификации (блок «Параметры ТГК»)
+    # И включённой галочки «Столбцы ТГК (Ftgk/Rtgk)» в Archive_UI.
     # В spc_map_table строк для них нет, поэтому здесь они собираются
     # вручную. Нормы Min/Max не задаются: столбцы информационные и на
     # статус изделия не влияют (см. TGK_INFO_PARAMS в _compute_param_masks).
@@ -1064,6 +1077,9 @@ def load_spc_map_for_archive(spc_name: str) -> pd.DataFrame:
     for param_name, (note, note_mini, rnd, order) in _TGK_PARAM_SPECS.items():
         if param_name in existing_params:
             # параметр уже пришёл из spc_map_table — не дублируем
+            continue
+        if not is_tgk_columns_visible():
+            # галочка «Столбцы ТГК» выключена — столбцов нет вообще
             continue
         if _safe_int(row.get(param_name), default=0) != 1:
             # отметка в спецификации не включена
@@ -1105,18 +1121,17 @@ def apply_rounding(df, spc_map):
             pass
 
     # NEW: Ftgk/Rtgk — |значение| > TGK_BLANK_LIMIT -> пустая строка
-    # (независимо от того, задан ли у параметра Round). Гасится, только
-    # пока вывод мусорных значений не разрешён галочкой в Архиве
-    # (по умолчанию запрещено).
-    if not is_tgk_over_limit_visible():
-        for _, spc_item in spc_map.iterrows():
-            param = spc_item['Parameter']
-            if param not in TGK_INFO_PARAMS:
-                continue
-            col = resolve_param_column(out, param, spc_item)
-            if col is None:
-                continue
-            out[col] = _mask_tgk_out_of_limit(out[col])
+    # (независимо от того, задан ли у параметра Round). Действует
+    # всегда: маска мусорных значений не зависит от галочки
+    # «Столбцы ТГК (Ftgk/Rtgk)».
+    for _, spc_item in spc_map.iterrows():
+        param = spc_item['Parameter']
+        if param not in TGK_INFO_PARAMS:
+            continue
+        col = resolve_param_column(out, param, spc_item)
+        if col is None:
+            continue
+        out[col] = _mask_tgk_out_of_limit(out[col])
     return out
 
 
@@ -1288,12 +1303,12 @@ def build_archive_print_data(df: pd.DataFrame,
     # ------------------------------------------------------------------
     # 7c) Ftgk / Rtgk: |значение| > TGK_BLANK_LIMIT -> пустая строка
     #     (установка вернула «заглушку» — в протоколе пустое место).
-    #     Не гасится, если вывод разрешён галочкой в Архиве.
+    #     Действует всегда: маска мусорных значений не зависит от
+    #     галочки «Столбцы ТГК (Ftgk/Rtgk)».
     # ------------------------------------------------------------------
-    if not is_tgk_over_limit_visible():
-        for tgk_param in TGK_INFO_PARAMS:
-            if tgk_param in out.columns:
-                out[tgk_param] = _mask_tgk_out_of_limit(out[tgk_param])
+    for tgk_param in TGK_INFO_PARAMS:
+        if tgk_param in out.columns:
+            out[tgk_param] = _mask_tgk_out_of_limit(out[tgk_param])
 
     # ------------------------------------------------------------------
     # 8) Пустые значения -> ''  (для отрисовки в PDF)
