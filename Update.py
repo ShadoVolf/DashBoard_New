@@ -9,8 +9,8 @@ from packaging import version
 
 from Options import parse_connection_string
 
-version_ = '1.9.8'
-update_date = '02.12.2026'
+version_ = '2.0.0'
+update_date = '10.12.2026'
 
 
 @staticmethod

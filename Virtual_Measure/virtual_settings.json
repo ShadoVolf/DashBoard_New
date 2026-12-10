@@ -11,13 +11,13 @@
     "last_param": ""
   },
   "last_used": {
-    "rtype": "РК411ЭБ",
-    "spc": "РК411ЭБ-6ДУ-108,2Мгц",
-    "msk": "826-45",
-    "measure_id": "259985",
+    "rtype": "Etalon",
+    "spc": "Etalon",
+    "msk": "126-584",
+    "measure_id": "279920",
     "only_good": false,
-    "machine_type": "KH7700",
-    "machine_sn": "0271"
+    "machine_type": "Transat",
+    "machine_sn": "599614"
   },
   "nn": {
     "mlp_enabled": true,
