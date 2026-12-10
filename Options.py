@@ -440,6 +440,37 @@ def create_settings_window(dpg):
         except Exception as e:
             print(f'[Settings] save model to DB: {e}')
 
+    def _plural_windows(n: int) -> str:
+        n = int(n)
+        if n % 10 == 1 and n % 100 != 11:
+            return f'{n} окно'
+        if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
+            return f'{n} окна'
+        return f'{n} окон'
+
+    def _on_reset_layout(sender, app_data, user_data):
+        """Кнопка 'Сбросить раскладку окон' (см. window_settings.reset_layout)."""
+        count = None
+        try:
+            import window_settings
+            count = window_settings.reset_layout()
+            print(f'[Settings] раскладка окон сброшена (окон: {count})')
+        except Exception as e:
+            print(f'[Settings] сброс раскладки окон: {e}')
+        if not dpg.does_item_exist('settings_reset_layout_status'):
+            return
+        if count is None:
+            dpg.set_value(
+                'settings_reset_layout_status',
+                'Не удалось сбросить раскладку (подробности в консоли).',
+            )
+        else:
+            dpg.set_value(
+                'settings_reset_layout_status',
+                f'Раскладка сброшена ({_plural_windows(count)}). '
+                'Файл сохранённых изменений удалён.',
+            )
+
     pos, size = _layout.dialog_rect(
         fraction_w=0.34, fraction_h=0.60,
         min_w=540, min_h=580, max_w=680, max_h=760,
@@ -480,6 +511,19 @@ def create_settings_window(dpg):
             'Выкл. - все окна открываются с исходными размерами.',
             wrap=size[0] - 40,
         )
+        dpg.add_button(
+            label='Сбросить раскладку окон',
+            tag='settings_reset_layout_btn',
+            width=220,
+            callback=_on_reset_layout,
+        )
+        ui_theme.hint(
+            'Возвращает всем окнам исходные размеры и положения \n'
+            '(сразу и после следующего запуска): сохранённые \n'
+            'пользовательские изменения удаляются.',
+            wrap=size[0] - 40,
+        )
+        ui_theme.hint('', tag='settings_reset_layout_status', wrap=size[0] - 40)
         dpg.add_spacer(height=6)
 
         ui_theme.section('Поиск спецификаций')

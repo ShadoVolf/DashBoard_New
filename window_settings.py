@@ -23,6 +23,11 @@
 
 Управляется настройкой Options: 'save_window_layout'
 (окно «Настройки», пункт 'Сохранять размеры и положение окон').
+
+Кнопка 'Сбросить раскладку окон' (окно «Настройки», раздел «Окна»)
+вызывает reset_layout(): возвращает окнам исходные размеры/положения
+(снимок фиксируется при создании окна в этой сессии) и удаляет
+сохранённые пользовательские изменения (window_layout.json).
 """
 import json
 import os
@@ -50,6 +55,9 @@ _IGNORE_PREFIXES = ('Message_windows_',)
 
 _KNOWN_WINDOWS: dict = {}   # тег окна -> внутренний item id (меняется при пересоздании)
 _STORE: dict = {}             # tag -> {'pos': [x, y], 'size': [w, h]}
+_DEFAULTS: dict = {}          # tag -> исходная (кодовая) раскладка окна,
+                              # снятая при его создании в этой сессии;
+                              # нужна кнопке 'Сбросить раскладку окон'
 _DIRTY = False                # кэш изменён, но ещё не записан на диск
 _LOADED = False
 _LAST_CHECK = 0.0
@@ -83,6 +91,7 @@ def _ensure_loaded():
     _LOADED = True
     path = _layout_path()
     if not os.path.isfile(path):
+        _STORE = {}
         return
     try:
         with open(path, 'r', encoding='utf-8') as f:
@@ -163,14 +172,13 @@ def _window_state(tag, cfg):
 # =============================================================================
 # Восстановление и захват состояния
 # =============================================================================
-def _apply_to_window(tag):
-    """Применить сохранённые размер/положение (если есть)."""
-    data = _STORE.get(tag)
+def _apply_geometry(tag, data):
+    """Применить к окну размер/положение из словаря (если корректны)."""
     if not data:
-        return
+        return False
     cfg = _window_config(tag)
     if cfg is None or not _is_trackable(tag, cfg):
-        return
+        return False
     try:
         size = data.get('size') or (0, 0)
         if (not cfg.get('no_resize', False)
@@ -180,8 +188,36 @@ def _apply_to_window(tag):
         if not cfg.get('no_move', False):
             pos = data.get('pos') or (0, 0)
             dpg.set_item_pos(tag, (int(pos[0]), int(pos[1])))
+        return True
     except Exception as e:
-        print(f'[WindowLayout] не удалось применить сохранённое для {tag}: {e}')
+        print(f'[WindowLayout] не удалось применить геометрию к {tag}: {e}')
+        return False
+
+
+def _apply_to_window(tag):
+    """Применить сохранённые размер/положение (если есть)."""
+    _apply_geometry(tag, _STORE.get(tag))
+
+
+def _remember_default(tag, cfg=None):
+    """Запомнить исходную (кодовую) раскладку окна этой сессии.
+
+    Вызывается при первом обнаружении окна - ДО применения сохранённых
+    пользовательских изменений, поэтому фиксирует именно размеры/положение,
+    заданные кодом при создании окна. Нужна для reset_layout().
+    """
+    if cfg is None:
+        cfg = _window_config(tag)
+    if cfg is None or not _is_trackable(tag, cfg):
+        return
+    try:
+        if not dpg.is_item_shown(tag):
+            return
+    except Exception:
+        pass
+    state = _window_state(tag, cfg)
+    if state[2] > 0 and state[3] > 0:
+        _DEFAULTS[tag] = {'pos': [state[0], state[1]], 'size': [state[2], state[3]]}
 
 
 def _capture(tag, cfg=None):
@@ -250,12 +286,15 @@ def _discovery_pass():
         tag = _resolve_tag(item_id)
         if not tag or _is_ignored(tag):
             continue
+        cfg = _window_config(tag)
         if _KNOWN_WINDOWS.get(tag) != item_id:
             # Новое окно или пересозданное (id сменился):
-            # применяем сохранённые размер/положение.
+            # запоминаем его исходную (кодовую) раскладку...
             _KNOWN_WINDOWS[tag] = item_id
+            _remember_default(tag, cfg)
+            # ...и применяем сохранённые пользовательские размер/положение.
             _apply_to_window(tag)
-        changed |= _capture(tag)
+        changed |= _capture(tag, cfg)
     if changed:
         _write()
 
@@ -270,10 +309,42 @@ def reset_session():
     (тесты); при обычном перезапуске приложения процесс новый и состояние
     и так пустое.
     """
-    global _KNOWN_WINDOWS, _LOADED, _DIRTY
+    global _KNOWN_WINDOWS, _DEFAULTS, _STORE, _LOADED, _DIRTY
     _KNOWN_WINDOWS = {}
+    _DEFAULTS = {}
+    _STORE = {}
     _LOADED = False
     _DIRTY = False
+
+
+def reset_layout() -> int:
+    """Сбросить раскладку окон (кнопка 'Сбросить раскладку окон').
+
+    1) возвращает открытым окнам исходные (кодовые) размеры и положения -
+       снимки, зафиксированные при создании каждого окна в этой сессии;
+    2) удаляет сохранённые пользовательские изменения (window_layout.json
+       и кэш), чтобы после перезапуска окна открылись с исходными размерами.
+
+    Работает независимо от настройки save_window_layout: это явное
+    действие пользователя, а не режим сохранения.
+    Возвращает число окон, к которым применён сброс.
+    """
+    count = 0
+    for tag in list(_DEFAULTS.keys()):
+        if _is_ignored(tag):
+            continue
+        try:
+            if not dpg.does_item_exist(tag):
+                _DEFAULTS.pop(tag, None)
+                continue
+        except Exception:
+            continue
+        if _apply_geometry(tag, _DEFAULTS.get(tag)):
+            count += 1
+    forget_saved()
+    print(f'[WindowLayout] раскладка сброшена (окон: {count}), '
+          'сохранённые изменения удалены')
+    return count
 
 
 def apply_all():
