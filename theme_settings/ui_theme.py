@@ -477,7 +477,11 @@ def _build_global_theme(tag: str, mode: str):
             _add_style("mvStyleVar_IndentSpacing", 16)
 
         if plot_cat is not None:
-            with dpg.theme_component(dpg.mvAll, category=plot_cat):
+            # category — параметр add_theme_color/add_theme_style, а НЕ theme_component:
+            # dpg.theme_component() принимает только item_type (mvAll/конкретный тип),
+            # передача category=plot_cat вызывала ошибку [1000] "category keyword does not exist".
+            # Категория Plots указывается у каждого цвета отдельно.
+            with dpg.theme_component(dpg.mvAll):
                 _add_color("mvPlotCol_FrameBg", p["PLOT_FRAME"], category=plot_cat)
                 _add_color("mvPlotCol_PlotBg", p["PLOT_BG"], category=plot_cat)
                 _add_color("mvPlotCol_PlotBorder", p["BORDER"], category=plot_cat)
@@ -612,7 +616,12 @@ def _sync_legacy_themes(mode: str):
     with dpg.theme(tag="progress_bar_theme"):
         with dpg.theme_component(dpg.mvProgressBar, tag="progress_bar_theme_comp"):
             dpg.add_theme_color(dpg.mvThemeCol_PlotHistogram, p["OK"])
-            _add_style("mvPlotStyleVar_PlotPadding", 0, 0)
+            # mvPlotStyleVar_* обязан идти с категорией Plots, иначе он молча
+            # проталкивается в стек ImGui-стилей с чужим enum-значением.
+            _add_style(
+                "mvPlotStyleVar_PlotPadding", 0, 0,
+                category=getattr(dpg, "mvThemeCat_Plots", None),
+            )
 
     rt_map = {
         "Use_button_theme_rt": "danger",
