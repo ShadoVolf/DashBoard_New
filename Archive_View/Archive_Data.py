@@ -953,6 +953,27 @@ def set_include_shum(flag: bool) -> None:
 def is_include_shum() -> bool:
     """Текущее состояние флага Shum*."""
     return _INCLUDE_SHUM
+
+# NEW: глобальный флаг «разрешить вывод мусорных значений ТГК»
+# (|Ftgk/Rtgk| > TGK_BLANK_LIMIT). По умолчанию запрещено: вместо
+# значения выводится пустая строка. Управляется галочкой
+# archive_tgk_over_limit_check в модуле Архив через
+# set_tgk_over_limit_visible(); протоколы, нормы и экспорт подхватывают
+# флаг автоматически, так как используют apply_rounding /
+# build_archive_print_data.
+_TGK_OVER_LIMIT_VISIBLE: bool = False
+
+
+def set_tgk_over_limit_visible(flag: bool) -> None:
+    """Разрешить/запретить вывод значений ТГК свыше 10000 по модулю."""
+    global _TGK_OVER_LIMIT_VISIBLE
+    _TGK_OVER_LIMIT_VISIBLE = bool(flag)
+
+
+def is_tgk_over_limit_visible() -> bool:
+    """Текущее состояние флага вывода мусорных значений ТГК."""
+    return _TGK_OVER_LIMIT_VISIBLE
+
 def load_spc_map_for_archive(spc_name: str) -> pd.DataFrame:
     """
     Карта норм из spc_map_table, фильтр по Use=1.
@@ -1084,15 +1105,18 @@ def apply_rounding(df, spc_map):
             pass
 
     # NEW: Ftgk/Rtgk — |значение| > TGK_BLANK_LIMIT -> пустая строка
-    # (независимо от того, задан ли у параметра Round).
-    for _, spc_item in spc_map.iterrows():
-        param = spc_item['Parameter']
-        if param not in TGK_INFO_PARAMS:
-            continue
-        col = resolve_param_column(out, param, spc_item)
-        if col is None:
-            continue
-        out[col] = _mask_tgk_out_of_limit(out[col])
+    # (независимо от того, задан ли у параметра Round). Гасится, только
+    # пока вывод мусорных значений не разрешён галочкой в Архиве
+    # (по умолчанию запрещено).
+    if not is_tgk_over_limit_visible():
+        for _, spc_item in spc_map.iterrows():
+            param = spc_item['Parameter']
+            if param not in TGK_INFO_PARAMS:
+                continue
+            col = resolve_param_column(out, param, spc_item)
+            if col is None:
+                continue
+            out[col] = _mask_tgk_out_of_limit(out[col])
     return out
 
 
@@ -1263,11 +1287,13 @@ def build_archive_print_data(df: pd.DataFrame,
 
     # ------------------------------------------------------------------
     # 7c) Ftgk / Rtgk: |значение| > TGK_BLANK_LIMIT -> пустая строка
-    #     (установка вернула «заглушку» — в протоколе пустое место)
+    #     (установка вернула «заглушку» — в протоколе пустое место).
+    #     Не гасится, если вывод разрешён галочкой в Архиве.
     # ------------------------------------------------------------------
-    for tgk_param in TGK_INFO_PARAMS:
-        if tgk_param in out.columns:
-            out[tgk_param] = _mask_tgk_out_of_limit(out[tgk_param])
+    if not is_tgk_over_limit_visible():
+        for tgk_param in TGK_INFO_PARAMS:
+            if tgk_param in out.columns:
+                out[tgk_param] = _mask_tgk_out_of_limit(out[tgk_param])
 
     # ------------------------------------------------------------------
     # 8) Пустые значения -> ''  (для отрисовки в PDF)

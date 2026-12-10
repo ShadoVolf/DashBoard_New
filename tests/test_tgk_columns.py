@@ -16,7 +16,10 @@
   * правило отображения ТГК: значение с модулем больше 10000 — мусорное,
     вместо него выводится пустая строка (apply_rounding,
     build_archive_print_data, prepare_print); обычные параметры правило
-    не затрагивает, ровно 10000 и NaN не гасятся.
+    не затрагивает, ровно 10000 и NaN не гасятся;
+  * вывод мусорных значений по умолчанию запрещён, разрешается
+    галочкой: флаг Archive_Data.set_tgk_over_limit_visible (Архив) и
+    параметр prepare_print show_tgk_over_limit (Измерения).
 
 Тяжёлые зависимости (sqlalchemy, serial, mysql.connector, Control_RK
 с Windows-шрифтами reportlab) подменяются стабами — в тестовом окружении
@@ -358,6 +361,44 @@ class TestTgkBlankOverLimit(ArchiveDataTestCase):
         # обычный параметр со значением > 10000 не гасится
         self.assertEqual(out['F'].iloc[1], 20000.0)
 
+    def test_archive_flag_allows_over_limit(self):
+        """Галочка «Значения ТГК свыше 10000»: разрешает вывод мусора.
+
+        По умолчанию флаг запрещён (пустая ячейка); при разрешении
+        значения остаются числами и в таблице (apply_rounding), и в
+        печатных данных (build_archive_print_data).
+        """
+        self.set_db(make_spec_row(), make_spc_map_table())
+        spc_map = self.mod.load_spc_map_for_archive('S1')
+        df = pd.DataFrame({
+            'F': [1.0], 'Ftgk': [12345.67], 'Rtgk': [-99999.0],
+        })
+
+        # по умолчанию запрещено
+        self.assertFalse(self.mod.is_tgk_over_limit_visible())
+        out = self.mod.apply_rounding(df.copy(), spc_map)
+        self.assertEqual(out['Ftgk'].iloc[0], '')
+        self.assertEqual(out['Rtgk'].iloc[0], '')
+
+        df_print = pd.DataFrame({
+            'Position': ['A1'], 'N': ['XL1'],
+            'F': [1.0], 'Ftgk': [12345.67], 'Rtgk': [-99999.0],
+        })
+        out_def = self.mod.build_archive_print_data(df_print.copy(), spc_map)
+        self.assertEqual(out_def['Ftgk'].iloc[0], '')
+
+        # разрешено галочкой -> значения выводятся как есть
+        self.mod.set_tgk_over_limit_visible(True)
+        self.addCleanup(self.mod.set_tgk_over_limit_visible, False)
+        out_ok = self.mod.apply_rounding(df.copy(), spc_map)
+        self.assertEqual(out_ok['Ftgk'].iloc[0], 12345.7)   # Round=1
+        self.assertEqual(out_ok['Rtgk'].iloc[0], -99999.0)
+
+        # то же для печатных данных (PDF/экспорт/паспорт)
+        out_vis = self.mod.build_archive_print_data(df_print.copy(), spc_map)
+        self.assertEqual(out_vis['Ftgk'].iloc[0], 12345.7)
+        self.assertEqual(out_vis['Rtgk'].iloc[0], -99999.0)
+
 
 # ----------------------------------------------------------------------------
 # Тесты протокола измерений (Temperature_Measure.Make_Measure)
@@ -529,6 +570,57 @@ class TestMeasureTgkColumns(unittest.TestCase):
         self.assertEqual(print_data['Rtgk'].iloc[1], '')
         self.assertEqual(print_data['Rtgk'].iloc[2], '')    # NaN -> ''
         # обычный параметр остаётся числом (общий mask даёт NaN, но не '')
+        self.assertTrue(pd.isna(print_data['F'].iloc[1]))
+        self.assertEqual(print_data['F'].iloc[0], 1.5)
+
+    def test_prepare_print_show_tgk_over_limit(self):
+        """prepare_print(show_tgk_over_limit=True): вывод мусора разрешён.
+
+        Значения ТГК с |v| >= 10000 возвращаются как есть (в обход общей
+        маски модуля), NaN остаётся пустой ячейкой; обычные параметры
+        гасятся общей маской как раньше.
+        """
+        data = pd.DataFrame({
+            'SETUPNUM': [1, 1, 1],
+            'Positions': ['A1', 'A2', 'A3'],
+            'Position_index': [1, 2, 3],
+            'Numbers': ['XL1', 'XL2', 'XL3'],
+            'F': [1.5, 20000.0, 2.5],
+            'Ftgk': [2.5, 99999.0, -123456.78],
+            'Rtgk': [3.5, 10000.0, np.nan],
+        })
+        data_status = pd.DataFrame({
+            'Positions': ['A1', 'A2', 'A3'],
+            'Numbers': ['XL1', 'XL2', 'XL3'],
+            'Status': [True, True, True],
+            'Status2': ['Good', 'Good', 'Good'],
+        })
+
+        orig_read_sql = pd.read_sql
+        orig_engine = self.mod.get_shared_engine
+
+        def _fake_read_sql(sql, con=None, *args, **kwargs):
+            s = str(sql)
+            if 'spc_map_table' in s:
+                return make_spc_map_table()
+            return orig_read_sql(sql, con, *args, **kwargs)
+
+        pd.read_sql = _fake_read_sql
+        self.mod.get_shared_engine = lambda: object()
+        try:
+            print_data, _ = self.mod.prepare_print(
+                data.copy(), data_status, show_tgk_over_limit=True)
+        finally:
+            pd.read_sql = orig_read_sql
+            self.mod.get_shared_engine = orig_engine
+
+        self.assertEqual(print_data['Ftgk'].iloc[0], 2.5)
+        self.assertEqual(print_data['Ftgk'].iloc[1], 99999.0)     # разрешено
+        self.assertEqual(print_data['Ftgk'].iloc[2], -123456.78)  # разрешено
+        self.assertEqual(print_data['Rtgk'].iloc[0], 3.5)
+        self.assertEqual(print_data['Rtgk'].iloc[1], 10000.0)     # разрешено
+        self.assertEqual(print_data['Rtgk'].iloc[2], '')          # NaN -> ''
+        # обычный параметр по-прежнему гасится общей маской модуля
         self.assertTrue(pd.isna(print_data['F'].iloc[1]))
         self.assertEqual(print_data['F'].iloc[0], 1.5)
 

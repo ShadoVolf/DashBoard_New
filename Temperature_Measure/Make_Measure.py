@@ -2056,9 +2056,17 @@ def analyze_quality_control(df):
 
 
 # Создаёт датафрейм для вывода на печать
-def prepare_print(data, data_status):
+def prepare_print(data, data_status, show_tgk_over_limit=False):
     df_sorted = data.sort_values(by='Numbers')
     data = df_sorted.drop(columns=['SETUPNUM', 'Position_index'], errors='ignore')
+
+    # NEW: исходные значения ТГК — общий mask(... >= 10000 -> NaN) ниже
+    # гасит все числовые колонки без разбора; если вывод мусорных
+    # значений ТГК разрешён (show_tgk_over_limit, галочка в окне
+    # «Таблица измерений»), их нужно вернуть на места в конце.
+    tgk_original = {p: data[p].copy()
+                    for p in TGK_INFO_PARAMS if p in data.columns}
+
     numeric_cols = data.columns.difference(['Positions', 'Numbers'])
 
     data[numeric_cols] = data[numeric_cols].mask(abs(data[numeric_cols]) >= 10000, np.nan)
@@ -2132,16 +2140,25 @@ def prepare_print(data, data_status):
             return v
         data['Status'] = data['Status'].map(_to_status_label)
 
-    # NEW: Ftgk / Rtgk — мусорные значения (|v| > TGK_BLANK_LIMIT) и NaN
-    # в протокол не выводятся: вместо них пустая строка. Общий
+    # NEW: Ftgk / Rtgk — по умолчанию вывод мусорных значений запрещён:
+    # |v| > TGK_BLANK_LIMIT и NaN заменяются пустой строкой. Общий
     # mask(... >= 10000 -> NaN) выше уже перевёл мусор в NaN, но NaN
     # reportlab печатает текстом 'nan', поэтому здесь он гасится явно.
     # Правило идемпотентно: '' при повторном вызове остаётся ''.
-    for tgk_param in TGK_INFO_PARAMS:
-        if tgk_param not in data.columns:
-            continue
-        num = pd.to_numeric(data[tgk_param], errors='coerce')
-        data[tgk_param] = data[tgk_param].where(
-            num.notna() & (num.abs() <= TGK_BLANK_LIMIT), '')
+    #
+    # Если вывод разрешён (show_tgk_over_limit=True, галочка в окне
+    # «Таблица измерений»), исходные значения ТГК возвращаются как есть
+    # (в обход общей маски), но NaN по-прежнему выводится пустой ячейкой.
+    if show_tgk_over_limit:
+        for tgk_param, orig in tgk_original.items():
+            data[tgk_param] = orig.where(
+                pd.to_numeric(orig, errors='coerce').notna(), '')
+    else:
+        for tgk_param in TGK_INFO_PARAMS:
+            if tgk_param not in data.columns:
+                continue
+            num = pd.to_numeric(data[tgk_param], errors='coerce')
+            data[tgk_param] = data[tgk_param].where(
+                num.notna() & (num.abs() <= TGK_BLANK_LIMIT), '')
 
     return data, rename_dict

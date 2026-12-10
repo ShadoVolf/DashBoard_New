@@ -3,6 +3,7 @@ import dearpygui.dearpygui as dpg
 from Options import get_shared_engine
 from Temperature_Measure import _layout
 from Temperature_Measure import _theme
+from Temperature_Measure.measure_data_class import MEASURE_DATA
 
 
 def apply_cell_color(row_data, column):
@@ -16,6 +17,33 @@ def apply_cell_color(row_data, column):
     if status_col in row_data:
         return _theme.BAD_RGB if not row_data[status_col] else _theme.TEXT_RGB
     return _theme.TEXT_RGB
+
+
+def _on_tgk_check_changed(sender=None, data=None):
+    """Переключение вывода «мусорных» значений ТГК (|Ftgk/Rtgk| > 10000).
+
+    По умолчанию запрещено: вместо значения выводится пустая ячейка.
+    Состояние хранится в MEASURE_DATA — его подхватывают печать и
+    повторное открытие окна. Окно перерисовывается из исходных данных
+    замера (user_data окна) на следующем кадре — нельзя удалять окно
+    прямо внутри колбэка его собственного виджета.
+    """
+    visible = (dpg.does_item_exist('measure_tgk_over_limit_check')
+               and bool(dpg.get_value('measure_tgk_over_limit_check')))
+    MEASURE_DATA.set_tgk_over_limit_visible(visible)
+
+    stored = (dpg.get_item_user_data('measure_data_table_window')
+              if dpg.does_item_exist('measure_data_table_window') else None)
+    if stored:
+        from Temperature_Measure.Measure_windows import view_table_show
+        try:
+            # перерисовать на следующем кадре: нельзя удалять окно
+            # прямо внутри колбэка его собственного виджета
+            dpg.set_frame_callback(
+                1, lambda: view_table_show(None, None, stored))
+        except AttributeError:
+            # запасной вариант для старых версий Dear PyGui
+            view_table_show(None, None, stored)
 
 
 def create_measure_table_window(dpg, data, data_status: pd.DataFrame,
@@ -76,6 +104,22 @@ def create_measure_table_window(dpg, data, data_status: pd.DataFrame,
             _theme.text(f"Годных  {good}", role='ok')
             _theme.text(f"Брак  {bad}",
                          role='bad' if bad else 'muted')
+            # NEW: разрешить вывод «мусорных» значений ТГК
+            # (|Ftgk/Rtgk| > 10000). По умолчанию запрещено — вместо
+            # значения выводится пустая ячейка. Состояние также
+            # подхватывают печать протокола (prepare_print_func) и
+            # повторное открытие окна.
+            dpg.add_checkbox(
+                label='Значения ТГК свыше 10000',
+                tag='measure_tgk_over_limit_check',
+                default_value=MEASURE_DATA.get_tgk_over_limit_visible(),
+                callback=_on_tgk_check_changed)
+            with dpg.tooltip(dpg.last_item()):
+                dpg.add_text(
+                    "По умолчанию запрещено: значения Ftgk/Rtgk с модулем\n"
+                    "больше 10000 считаются мусорными («заглушка» установки)\n"
+                    "и выводятся пустой ячейкой — здесь и в протоколе.\n"
+                    "Включите галочку, чтобы выводить их как есть.")
         _theme.hint("Красным отмечены параметры вне допуска.")
         with dpg.table(header_row=True, resizable=True, row_background=True,
                        borders_innerH=True, borders_outerH=True,

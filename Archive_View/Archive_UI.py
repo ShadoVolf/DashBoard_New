@@ -25,6 +25,7 @@ from .Archive_Data import (
     build_archive_status_df,
     resolve_param_column, log_missing_params,   # ← добавить
     set_include_shum,                           # NEW
+    set_tgk_over_limit_visible,                 # NEW: вывод ТГК > 10000
 )
 from .Archive_Helpers import _current_psi_type, _load_spc_map_for_display, sanitize_tmax_tmin_value
 # ============================================================
@@ -142,6 +143,25 @@ def _on_shum_check_changed(sender=None, data=None):
         _fill_table(df)
     spc_name = dpg.get_value('archive_spc_combo') or ''
     _fill_norms(spc_name)
+
+
+# NEW: разрешение вывода «мусорных» значений ТГК (|Ftgk/Rtgk| > 10000).
+# Единая точка проверки — включена ли галочка (по умолчанию запрещено:
+# вместо значения выводится пустая ячейка).
+def _tgk_over_limit_visible() -> bool:
+    return (dpg.does_item_exist('archive_tgk_over_limit_check')
+            and bool(dpg.get_value('archive_tgk_over_limit_check')))
+
+
+# NEW: переключение галочки — обновляет глобальный флаг в Archive_Data
+# и перерисовывает таблицу. Протоколы и экспорт подхватят флаг
+# автоматически (apply_rounding / build_archive_print_data).
+def _on_tgk_check_changed(sender=None, data=None):
+    set_tgk_over_limit_visible(_tgk_over_limit_visible())
+
+    df = dpg.get_item_user_data(WINDOW_TAG)
+    if df is not None and not df.empty:
+        _fill_table(df)
 
 
 # ---------------------------------------------------------------- фильтр-бар
@@ -328,6 +348,18 @@ def _build_info_panel():
         dpg.add_checkbox(label='Параметры шума (Shum)',
                          tag='archive_shum_check', default_value=False,
                          callback=_on_shum_check_changed)
+        # NEW: разрешить вывод «мусорных» значений ТГК (|Ftgk/Rtgk| > 10000).
+        # По умолчанию запрещено — вместо значения выводится пустая ячейка.
+        dpg.add_checkbox(label='Значения ТГК свыше 10000',
+                         tag='archive_tgk_over_limit_check',
+                         default_value=False,
+                         callback=_on_tgk_check_changed)
+        with dpg.tooltip(dpg.last_item()):
+            dpg.add_text(
+                "По умолчанию запрещено: значения Ftgk/Rtgk с модулем\n"
+                "больше 10000 считаются мусорными («заглушка» установки)\n"
+                "и выводятся пустой ячейкой — в таблице, протоколах и\n"
+                "экспорте. Включите галочку, чтобы выводить их как есть.")
         dpg.add_button(label='Экспорт в Excel', width=-1, height=28,
                        tag='archive_excel_button',
                        callback=lambda s, a: export_archive_to_excel())
