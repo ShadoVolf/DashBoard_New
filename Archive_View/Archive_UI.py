@@ -25,6 +25,7 @@ from .Archive_Data import (
     build_archive_status_df,
     resolve_param_column, log_missing_params,   # ← добавить
     set_include_shum,                           # NEW
+    set_tgk_columns_visible,                    # NEW: столбцы ТГК (Ftgk/Rtgk)
 )
 from .Archive_Helpers import _current_psi_type, _load_spc_map_for_display, sanitize_tmax_tmin_value
 # ============================================================
@@ -136,6 +137,27 @@ def _shum_visible() -> bool:
 # так как и они, и UI используют load_spc_map_for_archive().
 def _on_shum_check_changed(sender=None, data=None):
     set_include_shum(_shum_visible())
+
+    df = dpg.get_item_user_data(WINDOW_TAG)
+    if df is not None and not df.empty:
+        _fill_table(df)
+    spc_name = dpg.get_value('archive_spc_combo') or ''
+    _fill_norms(spc_name)
+
+
+# NEW: показ столбцов ТГК (Ftgk/Rtgk) в Архиве. Единая точка проверки —
+# включена ли галочка (по умолчанию выключена: столбцов нет вообще).
+def _tgk_columns_visible() -> bool:
+    return (dpg.does_item_exist('archive_tgk_columns_check')
+            and bool(dpg.get_value('archive_tgk_columns_check')))
+
+
+# NEW: переключение галочки — обновляет глобальный флаг в Archive_Data
+# и перерисовывает таблицу + нормы. Протоколы, экспорт и объединённые
+# протоколы подхватят флаг автоматически, так как и они, и UI строят
+# столбцы из load_spc_map_for_archive().
+def _on_tgk_check_changed(sender=None, data=None):
+    set_tgk_columns_visible(_tgk_columns_visible())
 
     df = dpg.get_item_user_data(WINDOW_TAG)
     if df is not None and not df.empty:
@@ -328,6 +350,21 @@ def _build_info_panel():
         dpg.add_checkbox(label='Параметры шума (Shum)',
                          tag='archive_shum_check', default_value=False,
                          callback=_on_shum_check_changed)
+        # NEW: показать столбцы ТГК (Ftgk/Rtgk). По умолчанию выключена:
+        # столбцов нет вообще — ни в таблице, ни в нормах, ни в протоколах,
+        # ни в экспорте (все строят колонки из spc_map). Мусорные значения
+        # (модуль больше 10000) при этом гасятся в пустую ячейку всегда.
+        dpg.add_checkbox(label='Столбцы ТГК (Ftgk/Rtgk)',
+                         tag='archive_tgk_columns_check',
+                         default_value=False,
+                         callback=_on_tgk_check_changed)
+        with dpg.tooltip(dpg.last_item()):
+            dpg.add_text(
+                "По умолчанию выключена: столбцы Ftgk/Rtgk не выводятся\n"
+                "вообще — ни в таблице архива, ни в нормах, ни в протоколах,\n"
+                "ни в экспорте. Включите галочку, чтобы добавить столбцы.\n"
+                "Мусорные значения (|Ftgk/Rtgk| > 10000) при этом в любом\n"
+                "случае выводятся пустой ячейкой.")
         dpg.add_button(label='Экспорт в Excel', width=-1, height=28,
                        tag='archive_excel_button',
                        callback=lambda s, a: export_archive_to_excel())

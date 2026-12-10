@@ -342,6 +342,30 @@ PHASE_NOISE_PARAMS = {
     'Shum', 'Shum1', 'Shum2', 'Shum3', 'Shum4',
 }
 
+# NEW: информационные параметры ТГК (термокомпенсированный кварцевый
+# генератор). Включаются отметками в спецификации (одноимённые столбцы
+# Ftgk / Rtgk, блок «Параметры ТГК» редактора спецификаций).
+#
+# В spc_map_table строк для них НЕТ (см. эталонный дамп в
+# Assistant/spc_map_fallback.py), поэтому в карту параметров они
+# добавляются программно при включённой отметке (load_spc_map).
+#
+# Нормы Min/Max в спецификации не предусмотрены, поэтому параметры
+# чисто информационные: столбцы выводятся в протоколе, но на статус
+# «Годен/Брак» не влияют (исключаются из браковки и аномалий).
+TGK_INFO_PARAMS = ('Ftgk', 'Rtgk')
+
+# Заголовки столбцов ТГК для протокола (Note из spc_map_table отсутствуют)
+TGK_PARAM_LABELS = {
+    'Ftgk': 'Точность настройки ТГК, ppm',
+    'Rtgk': 'Сопротивление ТГК, Ом',
+}
+
+# Порог отображения ТГК: значение с модулем больше порога — мусорное
+# («заглушка» установки вместо измерения). В протоколе и таблице
+# измерений вместо него выводится пустая строка (см. prepare_print).
+TGK_BLANK_LIMIT = 10000.0
+
 
 def load_spc_map(row):
     """Загружает активные параметры спецификации из spc_map_table.
@@ -350,6 +374,11 @@ def load_spc_map(row):
     в обработке Temperature_Measure и не маппятся в psidata.
     Доступ к колонкам Use/Max/Min - безопасный (нет KeyError, если
     колонки ещё нет в specification).
+
+    NEW: параметры ТГК (Ftgk / Rtgk) в spc_map_table отсутствуют —
+    они добавляются в конец карты при включённых одноимённых отметках
+    в спецификации (блок «Параметры ТГК»). Столбцы информационные:
+    выводятся в протоколе, на браковку не влияют (TGK_INFO_PARAMS).
     """
     engine = get_shared_engine()
 
@@ -400,6 +429,32 @@ def load_spc_map(row):
             }),
             axis=1
         )
+
+    # NEW: параметры ТГК (Ftgk / Rtgk) — добавляются при наличии
+    # одноимённой отметки в спецификации (блок «Параметры ТГК»).
+    # В spc_map_table строк для них нет, поэтому здесь они собираются
+    # вручную. Нормы Min/Max не задаются: столбцы информационные и на
+    # статус изделия не влияют (см. TGK_INFO_PARAMS).
+    existing_params = set(result_df['Parameter'].astype(str)) if not result_df.empty else set()
+    tgk_rows = []
+    for tgk_param in TGK_INFO_PARAMS:
+        if tgk_param in existing_params:
+            # параметр уже пришёл из spc_map_table — не дублируем
+            continue
+        if not _spc_flag(row, tgk_param):
+            # отметка в спецификации не включена
+            continue
+        tgk_rows.append({
+            'Parameter': tgk_param,
+            'Max': None,
+            'Min': None,
+            'Code': '0',
+        })
+    if tgk_rows:
+        result_df = pd.concat(
+            [result_df, pd.DataFrame(tgk_rows)], ignore_index=True)
+        print(f'Добавлены параметры ТГК по отметкам спецификации: '
+              f"{', '.join(r['Parameter'] for r in tgk_rows)}")
 
     print('Спецификация ПСИ на изделие')
     print(tabulate(
@@ -606,6 +661,12 @@ def set_specification_to_data(spc_data, data, anomal_use=True):
     mask = exclude_spfr_from_rejection(mask, params)
 
     anomaly_masks = calculate_anomalies(data, params, use=anomal_use)
+
+    # NEW: Ftgk / Rtgk — информационные параметры ТГК: аномалии (включая
+    # NaN) в этих столбцах не бракуют изделие и не помечают его аномальным.
+    for tgk_param in [p for p in params if p in TGK_INFO_PARAMS]:
+        anomaly_masks[tgk_param] = False
+
     error_mask = (~mask) | anomaly_masks
     code_values = spc_params['Code'].reindex(params).astype(int)
     result_df = prepare_result_df(
@@ -657,12 +718,25 @@ def exclude_spfr_from_rejection(mask, params):
     for spfr_param in spfr_params:
         mask[spfr_param] = True
         print(f"Параметр {spfr_param} исключен из браковки изделия")
+    # NEW: Ftgk / Rtgk — информационные параметры ТГК (без норм Min/Max).
+    # Столбцы только выводятся в протоколе, на браковку не влияют.
+    for tgk_param in [p for p in params if p in TGK_INFO_PARAMS]:
+        mask[tgk_param] = True
+        print(f"Параметр {tgk_param} исключен из браковки изделия")
     return mask
 
 
 def update_statuses_based_on_nan(result_df, data_df, param_columns):
     result_df = result_df.copy()
     data_df = data_df.copy()
+
+    # NEW: информационные параметры ТГК (Ftgk / Rtgk) не влияют на статус:
+    # NaN в этих столбцах не бракует изделие и не помечает его аномальным.
+    param_columns = [p for p in param_columns if p not in TGK_INFO_PARAMS]
+
+    if not param_columns:
+        return result_df, data_df
+
     nan_mask = data_df[param_columns].isna().any(axis=1)
 
     data_df.loc[nan_mask, 'Anomal_Status'] = True
@@ -1981,10 +2055,22 @@ def analyze_quality_control(df):
     }
 
 
-# Создаёт датафрейм для вывода на печать
-def prepare_print(data, data_status):
+# Создаёт датафрейм для вывода на печать.
+# show_tgk_columns: показывать столбцы ТГК (Ftgk/Rtgk). По умолчанию
+# False — столбцов нет вообще (ни в таблице измерений, ни в протоколе).
+# Мусорные значения (|v| > TGK_BLANK_LIMIT) при этом гасятся в пустую
+# ячейку всегда, независимо от show_tgk_columns.
+def prepare_print(data, data_status, show_tgk_columns=False):
     df_sorted = data.sort_values(by='Numbers')
     data = df_sorted.drop(columns=['SETUPNUM', 'Position_index'], errors='ignore')
+
+    # NEW: галочка «Столбцы ТГК (Ftgk/Rtgk)» выключена — столбцов
+    # нет вообще: выкидываем их до всех остальных преобразований.
+    if not show_tgk_columns:
+        tgk_cols = [p for p in TGK_INFO_PARAMS if p in data.columns]
+        if tgk_cols:
+            data = data.drop(columns=tgk_cols)
+
     numeric_cols = data.columns.difference(['Positions', 'Numbers'])
 
     data[numeric_cols] = data[numeric_cols].mask(abs(data[numeric_cols]) >= 10000, np.nan)
@@ -2014,6 +2100,13 @@ def prepare_print(data, data_status):
     rename_dict['Positions'] = 'Позиция'
     rename_dict['Numbers'] = 'Номер РК'
     rename_dict['Status'] = 'Статус'
+
+    # NEW: параметры ТГК — заголовки для протокола (в spc_map_table их
+    # нет). Переименование применяется только к существующим колонкам
+    # (см. valid_rename), поэтому подставлять можно безусловно.
+    for tgk_param, tgk_label in TGK_PARAM_LABELS.items():
+        rename_dict.setdefault(tgk_param, tgk_label)
+
     valid_rename = {k: v for k, v in rename_dict.items() if k in data.columns}
 
     # Статус сопоставляем строго по паре (Позиция, Номер), как на экране:
@@ -2050,4 +2143,18 @@ def prepare_print(data, data_status):
                 return 'Брак'
             return v
         data['Status'] = data['Status'].map(_to_status_label)
+
+    # NEW: Ftgk / Rtgk — мусорные значения (|v| > TGK_BLANK_LIMIT) и NaN
+    # заменяются пустой строкой. Общий mask(... >= 10000 -> NaN) выше уже
+    # перевёл мусор в NaN, но NaN reportlab печатает текстом 'nan',
+    # поэтому здесь он гасится явно. Действует всегда, независимо от
+    # галочки «Столбцы ТГК» (она управляет только наличием столбцов).
+    # Правило идемпотентно: '' при повторном вызове остаётся ''.
+    for tgk_param in TGK_INFO_PARAMS:
+        if tgk_param not in data.columns:
+            continue
+        num = pd.to_numeric(data[tgk_param], errors='coerce')
+        data[tgk_param] = data[tgk_param].where(
+            num.notna() & (num.abs() <= TGK_BLANK_LIMIT), '')
+
     return data, rename_dict

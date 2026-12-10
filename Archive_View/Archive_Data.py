@@ -67,6 +67,51 @@ _PARAM_FALLBACKS = {
     'RmaxRmin':  'RR1',
 }
 
+# ===========================================================================
+# NEW: параметры ТГК (термокомпенсированный кварцевый генератор).
+#
+# Отметки в спецификации задаются одноимёнными столбцами Ftgk / Rtgk
+# (редактор спецификаций, вкладка «Параметры НУ», блок «Параметры ТГК»).
+# В spc_map_table строк для этих параметров НЕТ (см. эталонный дамп в
+# Assistant/spc_map_fallback.py), поэтому столбцы архива/протокола
+# добавляются программно при включённой отметке.
+#
+# Нормы (Min/Max) для ТГК-параметров в спецификации не предусмотрены,
+# поэтому столбцы информационные и на статус «Годен/Брак» не влияют
+# (см. TGK_INFO_PARAMS в _compute_param_masks).
+#
+# Значения берутся из одноимённых колонок psidata Ftgk / Rtgk: они
+# заполняются установкой при измерении и переносятся виртуальным замером.
+# Если в данных замера колонки нет — столбец не выводится (прежнее
+# поведение, resolve_param_column вернёт None).
+# ===========================================================================
+# (Parameter, Note — полное название, Note_mini — короткое, Round, Order)
+_TGK_PARAM_SPECS = {
+    'Ftgk': ('Точность настройки ТГК, ppm', 'Ftgk, ppm', 1, 90),
+    'Rtgk': ('Сопротивление ТГК, Ом',       'Rtgk, Ом', 1, 91),
+}
+
+# Имена информационных параметров ТГК (не влияют на браковку)
+TGK_INFO_PARAMS = frozenset(_TGK_PARAM_SPECS)
+
+# Порог отображения ТГК: значение с модулем больше порога — мусорное
+# (установка вернула «заглушку» вместо измерения), в таблице/протоколе
+# вместо него выводится пустая строка (см. _mask_tgk_out_of_limit).
+TGK_BLANK_LIMIT = 10000.0
+
+
+def _mask_tgk_out_of_limit(col: pd.Series) -> pd.Series:
+    """Ftgk/Rtgk: |значение| > TGK_BLANK_LIMIT -> '' (пустая ячейка).
+
+    Правило чисто отображенческое: применяется на путях вывода
+    (таблица архива, протоколы, экспорт). NaN и нечисловые значения
+    остаются как есть — места вывода и сами гасят NaN (fillna('') в
+    build_archive_print_data, pd.isna -> '' в Archive_UI). Повторный
+    вызов идемпотентен: строка '' числом не считается.
+    """
+    num = pd.to_numeric(col, errors='coerce')
+    return col.where(~(num.abs() > TGK_BLANK_LIMIT), '')
+
 
 def _coalesce_fallback_inplace(mapped, param, primary_col):
     """Если у param есть fallback-колонка — заполнить NULL в primary_col из неё.
@@ -908,6 +953,27 @@ def set_include_shum(flag: bool) -> None:
 def is_include_shum() -> bool:
     """Текущее состояние флага Shum*."""
     return _INCLUDE_SHUM
+
+# NEW: глобальный флаг «показывать столбцы ТГК (Ftgk/Rtgk)».
+# По умолчанию выключен: строки ТГК не попадают в spc_map вообще —
+# столбцов нет ни в таблице архива, ни в нормах, ни в протоколах, ни в
+# экспорте (колонки везде строятся из spc_map). Управляется галочкой
+# archive_tgk_columns_check в модуле Архив через set_tgk_columns_visible().
+# Правило |значение| > TGK_BLANK_LIMIT -> '' при этом действует всегда
+# (мусорные значения гасятся независимо от галочки).
+_TGK_COLUMNS_VISIBLE: bool = False
+
+
+def set_tgk_columns_visible(flag: bool) -> None:
+    """Показать/скрыть столбцы ТГК (Ftgk/Rtgk)."""
+    global _TGK_COLUMNS_VISIBLE
+    _TGK_COLUMNS_VISIBLE = bool(flag)
+
+
+def is_tgk_columns_visible() -> bool:
+    """Текущее состояние флага столбцов ТГК."""
+    return _TGK_COLUMNS_VISIBLE
+
 def load_spc_map_for_archive(spc_name: str) -> pd.DataFrame:
     """
     Карта норм из spc_map_table, фильтр по Use=1.
@@ -925,6 +991,17 @@ def load_spc_map_for_archive(spc_name: str) -> pd.DataFrame:
         (галочка «Параметры шума (Shum)» в Archive_UI);
       * при выключенной галочке Shum* не попадают в spc_map вообще —
         ни в таблицу, ни в нормы, ни в протоколы.
+
+    NEW: параметры ТГК (Ftgk / Rtgk) в spc_map_table отсутствуют —
+    они добавляются в конец карты при включённых одноимённых отметках
+    в спецификации (блок «Параметры ТГК»). Столбцы информационные:
+    выводятся в таблице/нормах/протоколах, на статус «Годен/Брак»
+    не влияют (TGK_INFO_PARAMS в _compute_param_masks).
+
+    Добавление ТГК-строк требует включённого флага is_tgk_columns_visible()
+    (галочка «Столбцы ТГК (Ftgk/Rtgk)» в Archive_UI, по умолчанию
+    выключена): без галочки столбцов нет вообще — ни в таблице, ни
+    в нормах, ни в протоколах, ни в экспорте.
     """
     spc_df = load_specification(spc_name)
     if spc_df.empty:
@@ -958,6 +1035,13 @@ def load_spc_map_for_archive(spc_name: str) -> pd.DataFrame:
             if use_val != 1:
                 continue
 
+        # NEW: строки ТГК, пришедшие из spc_map_table (если их кто-то
+        # добавил в БД вручную), тоже подчиняются галочке: без неё
+        # столбцов нет вообще.
+        if (param_name in TGK_INFO_PARAMS
+                and not is_tgk_columns_visible()):
+            continue
+
         max_val = _safe_float(row.get(spc_row['Max']))
         min_val = _safe_float(row.get(spc_row['Min']))
 
@@ -982,6 +1066,35 @@ def load_spc_map_for_archive(spc_name: str) -> pd.DataFrame:
             'Note': note,
             'Note_mini': note_mini,
         })
+
+    # NEW: параметры ТГК (Ftgk / Rtgk) — добавляются при наличии
+    # одноимённой отметки в спецификации (блок «Параметры ТГК»)
+    # И включённой галочки «Столбцы ТГК (Ftgk/Rtgk)» в Archive_UI.
+    # В spc_map_table строк для них нет, поэтому здесь они собираются
+    # вручную. Нормы Min/Max не задаются: столбцы информационные и на
+    # статус изделия не влияют (см. TGK_INFO_PARAMS в _compute_param_masks).
+    existing_params = {str(r['Parameter']) for r in result}
+    for param_name, (note, note_mini, rnd, order) in _TGK_PARAM_SPECS.items():
+        if param_name in existing_params:
+            # параметр уже пришёл из spc_map_table — не дублируем
+            continue
+        if not is_tgk_columns_visible():
+            # галочка «Столбцы ТГК» выключена — столбцов нет вообще
+            continue
+        if _safe_int(row.get(param_name), default=0) != 1:
+            # отметка в спецификации не включена
+            continue
+        result.append({
+            'Parameter': param_name,
+            'Max': None,
+            'Min': None,
+            'Code': 0,
+            'Round': rnd,
+            'Order': order,
+            'Note': note,
+            'Note_mini': note_mini,
+        })
+
     return pd.DataFrame(result)
 
 
@@ -1006,6 +1119,19 @@ def apply_rounding(df, spc_map):
             out[col] = pd.to_numeric(out[col], errors='coerce').round(int(rnd))
         except Exception:
             pass
+
+    # NEW: Ftgk/Rtgk — |значение| > TGK_BLANK_LIMIT -> пустая строка
+    # (независимо от того, задан ли у параметра Round). Действует
+    # всегда: маска мусорных значений не зависит от галочки
+    # «Столбцы ТГК (Ftgk/Rtgk)».
+    for _, spc_item in spc_map.iterrows():
+        param = spc_item['Parameter']
+        if param not in TGK_INFO_PARAMS:
+            continue
+        col = resolve_param_column(out, param, spc_item)
+        if col is None:
+            continue
+        out[col] = _mask_tgk_out_of_limit(out[col])
     return out
 
 
@@ -1060,6 +1186,8 @@ def build_archive_print_data(df: pd.DataFrame,
       4) сортирует параметры по Order из spc_map_table;
       5) переименовывает реальные колонки в имена параметров (для PDF);
       6) округляет значения по Round из spc_map_table;
+      6b) Ftgk/Rtgk с модулем больше 10000 -> '' (мусорное значение,
+          в протоколе пустое место);
       7) пустые значения -> ''.
     """
     # ------------------------------------------------------------------
@@ -1171,6 +1299,16 @@ def build_archive_print_data(df: pd.DataFrame,
                 return ''
             return v
         out[_tmax_col] = out[_tmax_col].map(_mask_out_of_range)
+
+    # ------------------------------------------------------------------
+    # 7c) Ftgk / Rtgk: |значение| > TGK_BLANK_LIMIT -> пустая строка
+    #     (установка вернула «заглушку» — в протоколе пустое место).
+    #     Действует всегда: маска мусорных значений не зависит от
+    #     галочки «Столбцы ТГК (Ftgk/Rtgk)».
+    # ------------------------------------------------------------------
+    for tgk_param in TGK_INFO_PARAMS:
+        if tgk_param in out.columns:
+            out[tgk_param] = _mask_tgk_out_of_limit(out[tgk_param])
 
     # ------------------------------------------------------------------
     # 8) Пустые значения -> ''  (для отрисовки в PDF)
@@ -1925,6 +2063,13 @@ def _compute_param_masks(mapped, spc_map):
             param_masks[rsp] = (~param_masks[spfr]) | param_masks[rsp]
     for spfr in [p for p in param_masks if p.startswith('SPFR_')]:
         param_masks[spfr] = pd.Series(True, index=mapped.index, dtype=bool)
+
+    # NEW: Ftgk / Rtgk — информационные параметры ТГК (без норм Min/Max).
+    # Столбцы только выводятся в таблице/протоколе, на статус
+    # «Годен/Брак» не влияют (аналог SPFR_*).
+    for tgk_param in [p for p in param_masks if p in TGK_INFO_PARAMS]:
+        param_masks[tgk_param] = pd.Series(
+            True, index=mapped.index, dtype=bool)
     return param_masks
 
 def _compute_param_masks_3(mapped, spc_map):
@@ -1956,6 +2101,13 @@ def _compute_param_masks_3(mapped, spc_map):
                 (~param_masks[spfr_param]) | param_masks[rsp_param])
     for spfr_param in [p for p in param_masks if p.startswith('SPFR_')]:
         param_masks[spfr_param] = pd.Series(
+            True, index=mapped.index, dtype=bool)
+
+    # NEW: Ftgk / Rtgk — информационные параметры ТГК (без норм Min/Max).
+    # Столбцы только выводятся в таблице/протоколе, на статус
+    # «Годен/Брак» не влияют (аналог SPFR_*).
+    for tgk_param in [p for p in param_masks if p in TGK_INFO_PARAMS]:
+        param_masks[tgk_param] = pd.Series(
             True, index=mapped.index, dtype=bool)
 
     return param_masks
