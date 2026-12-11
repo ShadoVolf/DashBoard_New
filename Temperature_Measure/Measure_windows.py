@@ -317,6 +317,10 @@ def create_themes(dpg):
 #                              Окна модуля
 # ============================================================================
 def create_stat_result_window(dpg):
+    # окно могло остаться от прошлого открытия: пересоздание с тем же
+    # тегом уронит add_window с "Alias already exists"
+    if dpg.does_item_exist('stat_result_window'):
+        dpg.delete_item('stat_result_window')
     pos, size = _layout.compute_main_layout()["stat_result_window"]
     with dpg.window(label="Результаты обработки измерений",
                     width=size[0], height=size[1], pos=pos,
@@ -643,7 +647,7 @@ def auto_print_result_psi(sender, data, dpg):
 
 def auto_print_result_otk(sender, data, dpg):
     for i in range(1, MEASURE_DATA.slot_count + 1):
-        tag = f"Print_bd_PSI_result_{i}_button"
+        tag = f"Print_bd_OTK_result_{i}_button"
         df = dpg.get_item_user_data(tag)
         print_report(sender, data, df)
 
@@ -691,6 +695,82 @@ def make_measure(sender, data, dpg):
 # ============================================================================
 #                       Таблица результатов
 # ============================================================================
+# Базовые ширины колонок рассчитаны на окно результатов на экране 1920 px
+# (сумма ~1400). На меньших экранах окно уже, и таблица фиксированной
+# ширины вылезает за клиентскую область окна ("сдвинута за размеры
+# формы") - правые колонки не видны без прокрутки. Поэтому ширины
+# подгоняются под фактическую ширину окна (_result_col_widths).
+# (заголовок, базовая ширина, минимальная ширина)
+_RESULT_BASE_COLS = [
+    ("N", 36, 24),
+    ("Код партии", 90, 48),
+    ("Спецификация", 250, 100),
+    ("МСК", 130, 60),
+    ("Статус", 70, 40),
+    ("Всего", 60, 32),
+    ("Годных", 70, 36),
+    ("Брак", 60, 32),
+    ("Коды брака", 360, 100),
+    ("Таблица", 80, 64),
+    ("База", 100, 80),
+    ("Печать", 80, 56),
+]
+
+# Хром окна (паддинги + рамка, ~17 px) и накладные расходы одной колонки
+# (cell padding 2x4 px + вертикальная граница, ~9 px): фактическая ширина
+# содержимого таблицы = сумма ширин колонок + overhead * число колонок.
+_RESULT_WIN_CHROME = 17
+_RESULT_COL_OVERHEAD = 9
+
+# Резерв по вертикали: заголовок окна + шапка "ИТОГ" + разделитель +
+# нижний отступ; без него таблица упирается в нижнюю границу окна
+# и окно получает вертикальную прокрутку.
+_RESULT_TABLE_V_RESERVE = 84
+
+
+def _result_col_widths(dpg):
+    """Ширины колонок таблицы результатов, подогнанные под окно.
+
+    База рассчитана на экран 1920 px; на меньших экранах окно результатов
+    уже, и таблица фиксированной ширины вылезает за клиентскую область
+    ("сдвинута за размеры формы"). Алгоритм:
+      * окно широкое   -> базовые ширины как есть;
+      * окно среднее   -> минимумы + пропорциональная доля остатка;
+      * окно совсем узкое -> минимумы (работает горизонтальная прокрутка).
+    """
+    try:
+        win_w = dpg.get_item_width('stat_result_window') or 0
+    except Exception:
+        win_w = 0
+    if not win_w:
+        _, win_sz = _layout.compute_main_layout()["stat_result_window"]
+        win_w = win_sz[0]
+    avail = int(win_w) - _RESULT_WIN_CHROME \
+        - _RESULT_COL_OVERHEAD * len(_RESULT_BASE_COLS)
+    total = sum(base for _, base, _ in _RESULT_BASE_COLS)
+    mins = sum(mn for _, _, mn in _RESULT_BASE_COLS)
+    if avail >= total:
+        return [base for _, base, _ in _RESULT_BASE_COLS]
+    if avail >= mins:
+        k = (avail - mins) / (total - mins)
+        return [mn + int((base - mn) * k)
+                for _, base, mn in _RESULT_BASE_COLS]
+    return [mn for _, _, mn in _RESULT_BASE_COLS]
+
+
+def _track_res_tag(*tags):
+    """Запомнить теги динамических элементов таблицы результатов.
+
+    Popup-окна dearpygui - корневые окна: удаление таблицы, контейнера
+    или кнопки-родителя их НЕ удаляет, теги (алиасы) остаются занятыми.
+    Без явного удаления повторное построение таблицы падает с
+    "Alias already exists" (SystemError в add_selectable).
+    """
+    for tag in tags:
+        if tag not in _RES_DYNAMIC_TAGS:
+            _RES_DYNAMIC_TAGS.append(tag)
+
+
 def _count_color(value, kind):
     try:
         number = int(value)
@@ -726,7 +806,9 @@ def update_result_table(dpg):
             win_h = dpg.get_item_height('stat_result_window') or 360
         except Exception:
             win_h = 360
-        table_h = max(140, int(win_h) - (96 if len(data) == 0 else 70))
+        table_h = max(140, int(win_h) - (96 if len(data) == 0
+                                         else _RESULT_TABLE_V_RESERVE))
+        col_widths = _result_col_widths(dpg)
         with dpg.table(header_row=True, row_background=True,
                        borders_innerH=True, borders_outerH=True,
                        borders_innerV=True, borders_outerV=True,
@@ -734,30 +816,10 @@ def update_result_table(dpg):
                        policy=dpg.mvTable_SizingFixedFit,
                        tag='result_view_table',
                        label='Результат измерения параметров'):
-            dpg.add_table_column(label="N", width_fixed=True,
-                                 init_width_or_weight=36)
-            dpg.add_table_column(label="Код партии", width_fixed=True,
-                                 init_width_or_weight=90)
-            dpg.add_table_column(label="Спецификация", width_fixed=True,
-                                 init_width_or_weight=250)
-            dpg.add_table_column(label="МСК", width_fixed=True,
-                                 init_width_or_weight=130)
-            dpg.add_table_column(label="Статус", width_fixed=True,
-                                 init_width_or_weight=70)
-            dpg.add_table_column(label="Всего", width_fixed=True,
-                                 init_width_or_weight=60)
-            dpg.add_table_column(label="Годных", width_fixed=True,
-                                 init_width_or_weight=70)
-            dpg.add_table_column(label="Брак", width_fixed=True,
-                                 init_width_or_weight=60)
-            dpg.add_table_column(label="Коды брака", width_fixed=True,
-                                 init_width_or_weight=360)
-            dpg.add_table_column(label="Таблица", width_fixed=True,
-                                 init_width_or_weight=80)
-            dpg.add_table_column(label="База", width_fixed=True,
-                                 init_width_or_weight=100)
-            dpg.add_table_column(label="Печать", width_fixed=True,
-                                 init_width_or_weight=80)
+            for (col_label, _, _), col_w in zip(_RESULT_BASE_COLS,
+                                                col_widths):
+                dpg.add_table_column(label=col_label, width_fixed=True,
+                                     init_width_or_weight=col_w)
             if len(data) > 0:
                 for key, value in data.items():
                     status = MEASURE_DATA.get_save_status(value['Slot'])
@@ -805,11 +867,15 @@ def update_result_table(dpg):
                                                       value['Slot']],
                                            tag=f"Save_bd_PSI_result_{value['Slot']}_button")
                             with dpg.popup(f"Save_bd_PSI_result_{value['Slot']}_button",
-                                           min_size=[100, 30]):
+                                           min_size=[100, 30],
+                                           tag=f"Save_bd_PSI_result_{value['Slot']}_popup"):
                                 dpg.add_selectable(label="Сохранить ПСИ",
                                                    callback=auto_save_result_psi,
                                                    user_data=dpg,
                                                    tag='save_set_PSI_' + str(value['Slot']) + '_select')
+                            _track_res_tag(
+                                f"Save_bd_PSI_result_{value['Slot']}_popup",
+                                'save_set_PSI_' + str(value['Slot']) + '_select')
 
                         dpg.add_button(label='Печать', callback=print_report,
                                        user_data=[value['Psi_Data'],
@@ -823,7 +889,8 @@ def update_result_table(dpg):
                                                   value['Slot']],
                                        tag=f"Print_bd_PSI_result_{value['Slot']}_button")
                         with dpg.popup(f"Print_bd_PSI_result_{value['Slot']}_button",
-                                       min_size=[100, 30]):
+                                       min_size=[100, 30],
+                                       tag=f"Print_bd_PSI_result_{value['Slot']}_popup"):
                             dpg.add_selectable(label="Печать ПСИ",
                                                callback=auto_print_result_psi,
                                                user_data=dpg,
@@ -843,6 +910,12 @@ def update_result_table(dpg):
                                              tag=f"print_set_psi_corr_ch_{str(value['Slot'])}_chose",
                                              callback=save_protokol_type,
                                              user_data=dpg)
+                        _track_res_tag(
+                            f"Print_bd_PSI_result_{value['Slot']}_popup",
+                            'print_set_PSI_' + str(value['Slot']) + '_select',
+                            f"print_set_psi_ch_table_{str(value['Slot'])}_chose",
+                            f"print_set_psi_ch_temp_{str(value['Slot'])}_chose",
+                            f"print_set_psi_corr_ch_{str(value['Slot'])}_chose")
                         if status['Print_PSI']:
                             _theme.bind_not_use(f"Print_bd_PSI_result_{value['Slot']}_button")
                         else:
@@ -882,11 +955,15 @@ def update_result_table(dpg):
                                                           value['Slot']],
                                                tag=f"Save_bd_OTK_result_{value['Slot']}_button")
                                 with dpg.popup(f"Save_bd_OTK_result_{value['Slot']}_button",
-                                               min_size=[100, 30]):
+                                               min_size=[100, 30],
+                                               tag=f"Save_bd_OTK_result_{value['Slot']}_popup"):
                                     dpg.add_selectable(label="Сохранить ОТК",
                                                        callback=auto_save_result_otk,
                                                        user_data=dpg,
                                                        tag='save_set_OTK_' + str(value['Slot']) + '_select')
+                                _track_res_tag(
+                                    f"Save_bd_OTK_result_{value['Slot']}_popup",
+                                    'save_set_OTK_' + str(value['Slot']) + '_select')
 
                             dpg.add_button(label='Печать', callback=print_report,
                                            user_data=[value['OTK_Data'],
@@ -900,7 +977,8 @@ def update_result_table(dpg):
                                                       value['Slot']],
                                            tag=f"Print_bd_OTK_result_{value['Slot']}_button")
                             with dpg.popup(f"Print_bd_OTK_result_{value['Slot']}_button",
-                                           min_size=[100, 30]):
+                                           min_size=[100, 30],
+                                           tag=f"Print_bd_OTK_result_{value['Slot']}_popup"):
                                 dpg.add_selectable(label="Печать ОТК",
                                                    callback=auto_print_result_otk,
                                                    user_data=dpg,
@@ -920,6 +998,12 @@ def update_result_table(dpg):
                                                  tag=f"print_set_corr_ch_{str(value['Slot'])}_chose",
                                                  callback=save_protokol_type,
                                                  user_data=dpg)
+                            _track_res_tag(
+                                f"Print_bd_OTK_result_{value['Slot']}_popup",
+                                'print_set_OTK_' + str(value['Slot']) + '_select',
+                                f"print_set_otk_ch_table_{str(value['Slot'])}_chose",
+                                f"print_set_otk_ch_temp_{str(value['Slot'])}_chose",
+                                f"print_set_corr_ch_{str(value['Slot'])}_chose")
                             if status['Print_OTK']:
                                 _theme.bind_not_use(f"Print_bd_OTK_result_{value['Slot']}_button")
                             else:
