@@ -27,6 +27,8 @@ import types
 if 'Options' not in sys.modules:
     opt = types.ModuleType('Options')
     opt.get_connection_string = lambda: 'sqlite:///:memory:'
+    opt.get_shared_engine = lambda *a, **k: None
+    opt.is_ai_spec_enabled = lambda: False
     opt._fast = True
     opt.is_fast_spec_search_enabled = lambda: bool(getattr(opt, '_fast', True))
     opt.set_fast_spec_search = lambda v: setattr(opt, '_fast', bool(v)) or True
@@ -60,11 +62,11 @@ if 'Temperature_Measure.measure_data_class' not in sys.modules:
     mdc.MEASURE_DATA = MEASURE_DATA
     sys.modules['Temperature_Measure.measure_data_class'] = mdc
 
-# Имя файла Analyze_Data.py лежит в ROOT (артефакты патча)
+# Analyze_Data.py лежит в Temperature_Measure/ (структура репозитория)
 import importlib.util
 
 spec = importlib.util.spec_from_file_location(
-    'Analyze_Data', ROOT / 'Analyze_Data.py'
+    'Analyze_Data', ROOT / 'Temperature_Measure' / 'Analyze_Data.py'
 )
 Analyze_Data = importlib.util.module_from_spec(spec)
 sys.modules['Analyze_Data'] = Analyze_Data
@@ -170,6 +172,101 @@ class TestTempClassify(unittest.TestCase):
     def test_none(self):
         self.assertEqual(
             classify_temp_match([-40, 25], [0, 50, 100]), 'none'
+        )
+
+    def test_covered_profile_wider_than_file(self):
+        """Профиль спецификации шире файла: все точки файла нормированы."""
+        self.assertEqual(
+            classify_temp_match([-40, -10, 0, 25, 85], [-55, -40, -10, 0, 25, 85]),
+            'covered'
+        )
+
+
+class TestTempClassifyLogCases(unittest.TestCase):
+    """Кейсы из лога этапа 2 автоподбора (файл -40..85 с шагом 5)."""
+
+    FILE_TEMPS = [
+        -40.0, -35.0, -30.0, -25.0, -20.0, -15.0, -10.0, -5.0, 0.0,
+        5.0, 10.0, 15.0, 20.0, 25.0, 28.0, 30.0, 35.0, 40.0, 45.0,
+        50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 85.0
+    ]
+
+    def test_rk549b_bx_profile_wider(self):
+        """РК549B-...BX: профиль -55..85 шире файла -40..85 -> covered."""
+        profile = [
+            -55.0, -50.0, -45.0, -40.0, -35.0, -30.0, -25.0, -20.0,
+            -15.0, -10.0, 0.0, 10.0, 15.0, 20.0, 25.0, 28.0, 30.0,
+            35.0, 40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0,
+            80.0, 85.0
+        ]
+        self.assertEqual(
+            classify_temp_match(self.FILE_TEMPS, profile), 'covered'
+        )
+
+    def test_rk386mm_c1_60_85(self):
+        """РК386ММ6-С1: профиль -60..85, файл -40..85 -> covered."""
+        profile = [
+            -60.0, -50.0, -40.0, -30.0, -20.0, -10.0, 0.0, 10.0,
+            20.0, 25.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 85.0
+        ]
+        self.assertEqual(
+            classify_temp_match(self.FILE_TEMPS, profile), 'covered'
+        )
+
+    def test_rk549b_bx1_from_log_is_now_kept(self):
+        """Проверка в канале фильтра: раньше covered отсеивался как 'none'."""
+        profile = [
+            -55.0, -50.0, -45.0, -40.0, -35.0, -30.0, -25.0, -20.0,
+            -15.0, -10.0, 0.0, 10.0, 15.0, 20.0, 25.0, 28.0, 30.0,
+            35.0, 40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0,
+            80.0, 85.0
+        ]
+        match = classify_temp_match(self.FILE_TEMPS, profile)
+        self.assertIn(match, ('exact', 'subset', 'covered'))
+
+    def test_rk533_partial_rejection_stays(self):
+        """РК533А-20М3-3: профиль 70..100 при файле -40..85 -> partial."""
+        profile = [70.0, 75.0, 80.0, 85.0, 87.0, 90.0, 95.0, 100.0]
+        self.assertEqual(
+            classify_temp_match(self.FILE_TEMPS, profile), 'partial'
+        )
+
+    def test_rk547_disjoint_is_none(self):
+        """РК547-20М-X: профиль 73..113, файла -40..85 -> none."""
+        profile = [73.0, 83.0, 88.0, 93.0, 98.0, 103.0, 113.0]
+        self.assertEqual(
+            classify_temp_match(self.FILE_TEMPS, profile), 'none'
+        )
+
+    def test_tolerance_half_degree(self):
+        """T0.5-спецификации: точки 0.0/0.5 и 25.0/25.5 считаются близкими."""
+        self.assertEqual(
+            classify_temp_match(
+                [-40.0, 0.5, 25.5, 85.0], [-40.0, 0.0, 25.0, 85.0]
+            ), 'exact'
+        )
+
+    def test_single_point_28c_exact(self):
+        """Файл с одной точкой 28C против профиля 28C -> exact."""
+        self.assertEqual(classify_temp_match([28.0], [28.0]), 'exact')
+
+    def test_single_point_vs_wide_profile_covered(self):
+        """Файл 28C против профиля -40..85 -> covered."""
+        self.assertEqual(
+            classify_temp_match([28.0], [-40.0, 0.0, 25.0, 28.0, 85.0]),
+            'covered'
+        )
+
+    def test_subset_from_log_rk549a_kept(self):
+        """РК549А-EX1: профиль -40..85 (25 точек) внутри файла (27 точек) ->
+        subset, как в логе (OK [subset])."""
+        profile = [
+            -40.0, -35.0, -30.0, -25.0, -20.0, -15.0, -10.0, 0.0,
+            10.0, 15.0, 20.0, 25.0, 28.0, 30.0, 35.0, 40.0, 45.0,
+            50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 85.0
+        ]
+        self.assertEqual(
+            classify_temp_match(self.FILE_TEMPS, profile), 'subset'
         )
 
 

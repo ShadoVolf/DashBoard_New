@@ -600,14 +600,28 @@ def test_spcecification(slot):
         temp_list_db = list(map(float, temp_str.split()))
         temp_list_data = data['Temp_List']
 
-        set_data = set(temp_list_data)
-        set_db = set(temp_list_db)
-        len_data = len(temp_list_data)
-        len_db = len(temp_list_db)
+        # Единая семантика соответствия с автоподбором
+        # (Analyze_Data.classify_temp_match): exact / subset / covered /
+        # partial / none. Раньше «профиль шире файла» ошибочно считался
+        # несоответствием.
+        try:
+            from Temperature_Measure.Analyze_Data import classify_temp_match
+            match = classify_temp_match(temp_list_data, temp_list_db)
+        except ImportError:
+            set_data = set(temp_list_data)
+            set_db = set(temp_list_db)
+            if set_data == set_db:
+                match = 'exact'
+            elif set_db.issubset(set_data):
+                match = 'subset'
+            elif set_data.issubset(set_db):
+                match = 'covered'
+            else:
+                match = 'partial'
 
-        if set_data == set_db and len_data == len_db:
+        if match == 'exact':
             temp_results.append("OK")
-        elif set_db.issubset(set_data) and len_data >= len_db:
+        elif match in ('subset', 'covered'):
             temp_results.append("OK (Интервал избыточен)")
         else:
             temp_results.append("Не соответствует")

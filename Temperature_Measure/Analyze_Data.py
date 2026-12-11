@@ -1079,6 +1079,10 @@ SCORE_BASE = 1000.0
 SCORE_CAPACITY_MATCH = 30.0
 SCORE_TEMP_EXACT = 50.0
 SCORE_TEMP_SUBSET = 20.0
+# Спецификация нормирует более широкий интервал, чем измерено в файле:
+# соответствие есть, но слабее subset (у файла нет норм для точек вне профиля
+# — наоборот: у спецификации есть нормы на все точки файла).
+SCORE_TEMP_COVERED = 10.0
 
 
 # -----------------------------------------------------------------------------
@@ -1305,26 +1309,87 @@ def score_with_temp_match(base_score: float, temp_match: str) -> float:
         return base_score + SCORE_TEMP_EXACT
     if temp_match == 'subset':
         return base_score + SCORE_TEMP_SUBSET
+    if temp_match == 'covered':
+        return base_score + SCORE_TEMP_COVERED
     return base_score
+
+
+# Допуск при сопоставлении точек температурного профиля: файл и профиль
+# могут отличаться на соседние градидуированные точки (напр. 0.0 против
+# 0.5 в T0.5-спецификациях) без потери смысла соответствия.
+TEMP_MATCH_TOLERANCE = 0.51  # °C
+
+
+def _as_temp_set(temps) -> set:
+    """Уникальные температуры как float; None при ошибке преобразования."""
+    try:
+        return set(float(x) for x in temps)
+    except (TypeError, ValueError):
+        return None
 
 
 def classify_temp_match(file_temps, profile_temps) -> str:
     """
-    'exact' | 'subset' | 'none'
-    file_temps / profile_temps - iterable чисел.
+    Классифицирует соответствие температурного профиля спецификации (profile_temps)
+    набору температур измерительного файла (file_temps).
+
+    Сравнение по ДИАПАЗОНАМ и точкам внутри диапазона файла:
+      'exact'   - диапазоны и множества точек совпадают (с допуском);
+      'subset'  - диапазон профиля внутри диапазона файла и каждая точка
+                  профиля измерена: файл измерен с запасом, у спецификации
+                  есть данные на каждую свою точку;
+      'covered' - диапазон файла внутри диапазона профиля и каждая точка
+                  профиля, лежащая внутри диапазона файла, измерена:
+                  спецификация нормирует более широкий интервал
+                  (напр. файл -40..85, профиль -55..85 или -60..85);
+      'partial' - диапазоны пересекаются частично или у профиля есть точка
+                   внутри диапазона файла, по которой нет измерения;
+      'none'    - нет общих точек или профиль пуст.
+
+    Ранее 'covered' ошибочно классифицировался как 'none' ("профиль не
+    совпадает") - см. issue: спецификации с более широким температурным
+    интервалом, чем измеренный, отсевались, хотя их нормы применимы
+    ко всем измеренным точкам (неиспользуемые точки профиля просто
+    не имеют данных и не проверяются: Make_Measure фильтрует данные
+    по data['Temps'].isin(profile)).
     """
-    try:
-        ft = set(float(x) for x in file_temps)
-        pt = set(float(x) for x in profile_temps)
-    except (TypeError, ValueError):
+    ft = _as_temp_set(file_temps)
+    pt = _as_temp_set(profile_temps)
+    if ft is None or pt is None:
         return 'none'
-    if not pt:
+    if not pt or not ft:
         return 'none'
-    if ft == pt:
-        return 'exact'
-    if pt.issubset(ft):
+
+    tol = TEMP_MATCH_TOLERANCE
+    fmin, fmax = min(ft), max(ft)
+    pmin, pmax = min(pt), max(pt)
+
+    def _close(a, b):
+        return abs(a - b) <= tol
+
+    # каждая точка профиля внутри диапазона файла должна быть измерена
+    in_file_range = [x for x in pt if fmin - tol <= x <= fmax + tol]
+    profile_backed = all(any(_close(x, y) for y in ft) for x in in_file_range)
+
+    shared = any(any(_close(x, y) for y in pt) for x in ft)
+
+    profile_range_in_file = pmin >= fmin - tol and pmax <= fmax + tol
+    file_range_in_profile = fmin >= pmin - tol and fmax <= pmax + tol
+
+    if not profile_backed:
+        return 'partial' if shared else 'none'
+    if profile_range_in_file and file_range_in_profile:
+        # множества точек совпадают (каждая близка к какой-то из другой)
+        points_equal = (
+            all(any(_close(x, y) for y in ft) for x in pt)
+            and all(any(_close(x, y) for y in pt) for x in ft)
+        )
+        return 'exact' if points_equal else 'subset'
+    if profile_range_in_file:
         return 'subset'
-    return 'none'
+    if file_range_in_profile:
+        return 'covered'
+    return 'partial'
 
 
 def filter_and_rank_nomenclature(df_nom: pd.DataFrame, target_hz: float,
@@ -1608,15 +1673,27 @@ def test_temp_interval_points_fast(data, spc_list):
             dropped.append((name, 'нет в БД specification/profile', None))
             continue
         match = classify_temp_match(file_temps, pt)
-        if match in ('exact', 'subset'):
+        if match in ('exact', 'subset', 'covered'):
             kept.append((name, match, tstr))
             kept_names.append(name)
         else:
-            dropped.append((
-                name,
-                f'профиль не совпадает (file={sorted(file_temps)}, profile={pt})',
-                tstr
-            ))
+            # какие точки не совпали — для быстрой диагностики в логе
+            try:
+                ft = set(float(x) for x in file_temps)
+                missing_in_file = sorted(t for t in set(pt) if t not in ft)
+                missing_in_spc = sorted(t for t in ft if t not in set(pt))
+            except (TypeError, ValueError):
+                missing_in_file, missing_in_spc = [], []
+            reason = f'профиль не совпадает ({match})'
+            if match == 'partial':
+                reason = (
+                    f'профиль пересекается частично: нет данных для точек '
+                    f'спецификации {missing_in_file}, точки файла вне профиля '
+                    f'{missing_in_spc}'
+                )
+            elif match == 'none':
+                reason = 'нет общих точек с профилем спецификации'
+            dropped.append((name, reason, tstr))
 
     log_temp_filter(file_temps, kept, dropped)
     return kept_names
@@ -1993,19 +2070,18 @@ def test_temp_interval_points_legacy(data, spc_list):
             file_temps = set(file_temps_raw)
     except Exception:
         file_temps = set(file_temps_raw) if file_temps_raw is not None else set()
-    data_len = len(file_temps)
 
     def check_temps(temp_str):
         if not temp_str:
             return False
         try:
             db_temps = list(map(float, str(temp_str).split()))
-            return (
-                (set(db_temps) == file_temps and len(db_temps) == data_len)
-                or (set(db_temps).issubset(file_temps) and data_len >= len(db_temps))
-            )
         except (ValueError, AttributeError):
             return False
+        # та же семантика, что и classify_temp_match: exact | subset | covered
+        return classify_temp_match(file_temps, db_temps) in (
+            'exact', 'subset', 'covered'
+        )
 
     if spc_df.empty:
         return []
