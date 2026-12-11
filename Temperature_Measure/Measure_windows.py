@@ -490,19 +490,26 @@ def get_file_inf(sender, data, dpg):
                              init_width_or_weight=36)
         dpg.add_table_column(label='Номинал, Гц', width_fixed=True,
                              init_width_or_weight=110)
+        # Позиции/Количество/CL ужаты в пользу "Номера": надпись
+        # диапазона номеров (" TX0001...TX0090", ~112 px) приходит
+        # ПОЗДНЕЕ через configure_item (после ПУСК), авто-ширина
+        # колонки под неё не подстраивается - нужен явный запас
         dpg.add_table_column(label='Позиции', width_fixed=True,
-                             init_width_or_weight=170)
+                             init_width_or_weight=140)
         dpg.add_table_column(label='Количество, шт.', width_fixed=True,
-                             init_width_or_weight=110)
+                             init_width_or_weight=80)
         dpg.add_table_column(label='Температуры', width_fixed=True,
                              init_width_or_weight=170)
         dpg.add_table_column(label='Нагрузка', width_fixed=True,
                              init_width_or_weight=80)
         dpg.add_table_column(label='CL, пФ', width_fixed=True,
-                             init_width_or_weight=60)
+                             init_width_or_weight=50)
         dpg.add_table_column(label='Спецификация', width_fixed=True,
                              init_width_or_weight=270)
-        dpg.add_table_column(label='Номера')
+        # "Номера": явная ширина под " TX0001...TX0090" (~112 px) с
+        # запасом; раньше была авто-ширина, подогнанная под "Нет"
+        dpg.add_table_column(label='Номера', width_fixed=True,
+                             init_width_or_weight=120)
         dpg.add_table_column(label='МСК')
         dpg.add_table_column(label='Пуск', width_fixed=True,
                              init_width_or_weight=64)
