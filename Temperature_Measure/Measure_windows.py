@@ -8,6 +8,8 @@
 """
 import locale
 
+import dearpygui.dearpygui as _dpg
+
 from Temperature_Measure import _layout
 from Temperature_Measure import _theme
 from Authorization.Login import LoginUser
@@ -335,6 +337,9 @@ def create_stat_result_window(dpg):
         dpg.add_separator()
         update_result_table(dpg)
     _theme.bind('stat_result_window')
+    # пересчёт таблицы при ручном растягивании окна и смене темы
+    _ensure_result_resize_hook()
+    _theme.register_theme_callback(_on_result_theme_changed)
 
 
 def create_select_file_window(dpg):
@@ -702,12 +707,16 @@ def make_measure(sender, data, dpg):
 # ============================================================================
 #                       Таблица результатов
 # ============================================================================
-# Базовые ширины колонок рассчитаны на окно результатов на экране 1920 px
-# (сумма ~1400). На меньших экранах окно уже, и таблица фиксированной
-# ширины вылезает за клиентскую область окна ("сдвинута за размеры
-# формы") - правые колонки не видны без прокрутки. Поэтому ширины
-# подгоняются под фактическую ширину окна (_result_col_widths).
-# (заголовок, базовая ширина, минимальная ширина)
+# Базовые ширины колонок - это ВЕСА (init_width_or_weight) stretch-
+# раскладки mvTable_SizingStretchProp: таблица делит ширину клиентской
+# области окна пропорционально этим числам и НИКОГДА не вылезает за неё.
+# Раньше использовались фиксированные ширины с политикой FixedFit: в
+# тёмной/светлой теме другие шрифт (15 px) и CellPadding (8x5), колонки
+# раздувались под содержимое, и правые "База"/"Печать" уходили за
+# границы окна, включая горизонтальную прокрутку. Stretch-колонки ImGui
+# не растут шире своей доли при широком содержимом - размер таблицы
+# жёстко привязан к размеру окна в любой теме.
+# (заголовок, вес, минимальная ширина для узких окон)
 _RESULT_BASE_COLS = [
     ("N", 36, 24),
     ("Код партии", 90, 48),
@@ -723,46 +732,30 @@ _RESULT_BASE_COLS = [
     ("Печать", 80, 56),
 ]
 
-# Хром окна (паддинги + рамка, ~17 px) и накладные расходы одной колонки
-# (cell padding 2x4 px + вертикальная граница, ~9 px): фактическая ширина
-# содержимого таблицы = сумма ширин колонок + overhead * число колонок.
-_RESULT_WIN_CHROME = 17
-_RESULT_COL_OVERHEAD = 9
-
 # Резерв по вертикали: заголовок окна + шапка "ИТОГ" + разделитель +
 # нижний отступ; без него таблица упирается в нижнюю границу окна
-# и окно получает вертикальную прокрутку.
-_RESULT_TABLE_V_RESERVE = 84
+# и окно получает вертикальную прокрутку. 100 px хватает и на дефолтную
+# тему (клиентская область начинается на ~62 px ниже верха окна), и на
+# тёмную/светлую (~72 px: шрифт 15 px + ItemSpacing 6). Замерено
+# бинарным поиском под xvfb: окно 360 -> таблица максимум 278-290 px.
+_RESULT_TABLE_V_RESERVE = 100
 
 
-def _result_col_widths(dpg):
-    """Ширины колонок таблицы результатов, подогнанные под окно.
+def _result_table_height(dpg):
+    """Высота таблицы результатов от клиентской области окна.
 
-    База рассчитана на экран 1920 px; на меньших экранах окно результатов
-    уже, и таблица фиксированной ширины вылезает за клиентскую область
-    ("сдвинута за размеры формы"). Алгоритм:
-      * окно широкое   -> базовые ширины как есть;
-      * окно среднее   -> минимумы + пропорциональная доля остатка;
-      * окно совсем узкое -> минимумы (работает горизонтальная прокрутка).
+    Высота окна минус резерв на заголовок окна, шапку "ИТОГ" с
+    разделителем и нижний отступ. Резерв рассчитан на самую "толстую"
+    тему (тёмная/светлая: шрифт 15 px, ItemSpacing 6), поэтому в теме
+    "По умолчанию" таблица лишь на несколько пикселей ниже возможного
+    максимума - зато ни в одной теме не появляется вертикальная
+    прокрутка самого окна.
     """
     try:
-        win_w = dpg.get_item_width('stat_result_window') or 0
+        win_h = dpg.get_item_height('stat_result_window') or 360
     except Exception:
-        win_w = 0
-    if not win_w:
-        _, win_sz = _layout.compute_main_layout()["stat_result_window"]
-        win_w = win_sz[0]
-    avail = int(win_w) - _RESULT_WIN_CHROME \
-        - _RESULT_COL_OVERHEAD * len(_RESULT_BASE_COLS)
-    total = sum(base for _, base, _ in _RESULT_BASE_COLS)
-    mins = sum(mn for _, _, mn in _RESULT_BASE_COLS)
-    if avail >= total:
-        return [base for _, base, _ in _RESULT_BASE_COLS]
-    if avail >= mins:
-        k = (avail - mins) / (total - mins)
-        return [mn + int((base - mn) * k)
-                for _, base, mn in _RESULT_BASE_COLS]
-    return [mn for _, _, mn in _RESULT_BASE_COLS]
+        win_h = 360
+    return max(140, int(win_h) - _RESULT_TABLE_V_RESERVE)
 
 
 def _track_res_tag(*tags):
@@ -776,6 +769,65 @@ def _track_res_tag(*tags):
     for tag in tags:
         if tag not in _RES_DYNAMIC_TAGS:
             _RES_DYNAMIC_TAGS.append(tag)
+
+
+_RESULT_RESIZE_HOOKED = False
+
+
+def _refit_result_table(dpg):
+    """Подогнать высоту таблицы результатов под окно (без перестройки).
+
+    Дешёвая операция для resize окна и смены темы: ширина при
+    StretchProp подстраивается сама, достаточно сконфигурировать
+    высоту под новую геометрию окна.
+    """
+    if not dpg.does_item_exist('result_view_table'):
+        return
+    try:
+        dpg.configure_item('result_view_table',
+                           height=_result_table_height(dpg))
+    except Exception as e:
+        print(f"[Measure_windows] refit result table: {e}")
+
+
+def _rebuild_result_table():
+    """Перестроить таблицу результатов под текущий размер окна/тему.
+
+    Вызывается при смене темы (меняется шрифт/паддинги) и как запасной
+    путь при resize, если лёгкая подгонка (_refit_result_table)
+    невозможна.
+    """
+    try:
+        if not _dpg.does_item_exist('stat_result_window'):
+            return
+        update_result_table(_dpg)
+    except Exception as e:
+        print(f"[Measure_windows] rebuild result table: {e}")
+
+
+def _ensure_result_resize_hook():
+    """Повесить handler-реестр на окно результатов (один раз)."""
+    global _RESULT_RESIZE_HOOKED
+    if _RESULT_RESIZE_HOOKED:
+        return
+    try:
+        with _dpg.item_handler_registry(tag='stat_result_resize_handler'):
+            _dpg.add_item_resize_handler(
+                callback=lambda s, a: _refit_result_table(_dpg))
+        _dpg.bind_item_handler_registry(
+            'stat_result_window', 'stat_result_resize_handler')
+        _RESULT_RESIZE_HOOKED = True
+    except Exception as e:
+        print(f"[Measure_windows] result resize handler: {e}")
+
+
+def _on_result_theme_changed(_mode):
+    """Пересобрать таблицу результатов после смены темы.
+
+    Тёмная/светлая тема меняет шрифт (15 px) и CellPadding - метрики
+    колонок пересчитываются, stretch-таблица заново подгоняет высоту.
+    """
+    _rebuild_result_table()
 
 
 def _count_color(value, kind):
@@ -809,24 +861,27 @@ def update_result_table(dpg):
                 'Пока пусто. Откройте файл и нажмите "ПУСК" в строке программы.',
                 color=_theme.MUTED_RGB, wrap=-1,
             )
-        try:
-            win_h = dpg.get_item_height('stat_result_window') or 360
-        except Exception:
-            win_h = 360
-        table_h = max(140, int(win_h) - (96 if len(data) == 0
-                                         else _RESULT_TABLE_V_RESERVE))
-        col_widths = _result_col_widths(dpg)
+        # Пустая таблица (только шапка) не должна занимать высоту под
+        # прокрутку: height=0 = авто-высота, окно не получает лишний
+        # скролл в тёмной/светлой теме (проверено рендером под xvfb:
+        # иначе подсказка + таблица 420px переполняют окно на 13px).
+        table_h = _result_table_height(dpg) if len(data) > 0 else 0
+        # StretchProp + scrollX=False: ширина таблицы жёстко равна
+        # клиентской области окна, колонки делят её по весам и не
+        # могут раздуться под содержимое (шрифт/паддинги темы больше
+        # не влияют) - кнопки "База"/"Печать" всегда видны, без
+        # горизонтальной прокрутки в тёмной и светлой теме.
         with dpg.table(header_row=True, row_background=True,
                        borders_innerH=True, borders_outerH=True,
                        borders_innerV=True, borders_outerV=True,
-                       scrollX=True, scrollY=True, height=table_h,
-                       policy=dpg.mvTable_SizingFixedFit,
+                       scrollX=False, scrollY=True, height=table_h,
+                       policy=dpg.mvTable_SizingStretchProp,
                        tag='result_view_table',
                        label='Результат измерения параметров'):
-            for (col_label, _, _), col_w in zip(_RESULT_BASE_COLS,
-                                                col_widths):
-                dpg.add_table_column(label=col_label, width_fixed=True,
-                                     init_width_or_weight=col_w)
+            for col_label, weight, _ in _RESULT_BASE_COLS:
+                dpg.add_table_column(label=col_label,
+                                     width_stretch=True,
+                                     init_width_or_weight=weight)
             if len(data) > 0:
                 for key, value in data.items():
                     status = MEASURE_DATA.get_save_status(value['Slot'])
@@ -1011,10 +1066,10 @@ def update_result_table(dpg):
                                 f"print_set_otk_ch_table_{str(value['Slot'])}_chose",
                                 f"print_set_otk_ch_temp_{str(value['Slot'])}_chose",
                                 f"print_set_corr_ch_{str(value['Slot'])}_chose")
-                            if status['Print_OTK']:
-                                _theme.bind_not_use(f"Print_bd_OTK_result_{value['Slot']}_button")
-                            else:
-                                _theme.bind_use(f"Print_bd_OTK_result_{value['Slot']}_button")
+                        if status['Print_OTK']:
+                            _theme.bind_not_use(f"Print_bd_OTK_result_{value['Slot']}_button")
+                        else:
+                            _theme.bind_use(f"Print_bd_OTK_result_{value['Slot']}_button")
 
 
 def save_protokol_type(sender, data, dpg):
