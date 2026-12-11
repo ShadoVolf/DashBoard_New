@@ -12,18 +12,21 @@
     пересборке таблицы;
   * пересоздание окна результатов при существующем окне (меню
     "Окна -> Результаты") не падает;
-  * ширины колонок подгоняются под фактическую ширину окна
-    (_result_col_widths): сумма ширин + накладные расходы не шире
-    клиентской области окна — фикс "таблица сдвинута за размеры
-    формы" (раньше 12 фиксированных колонок суммировались в ~1400 px
-    и на экранах меньше 1920 вылезали за окно);
-  * минимальные ширины колонок не ниже заданных (кнопки "Таблица"/
-    "Сохранить"/"Печать" не обрезаются).
+  * таблица строится политикой mvTable_SizingStretchProp со
+    scrollX=False: колонки — stretch с весами (_RESULT_BASE_COLS,
+    init_width_or_weight = пропорции), ширина таблицы жёстко привязана
+    к клиентской области окна — фикс "кнопка Печать уходит за
+    пределы видимости в тёмной/светлой теме (нужна прокрутка)"
+    (FixedFit раздувал колонки под содержимое при метриках тем:
+    шрифт 15 px, CellPadding 8x5 — сумма ширин доходила до ~1533 px);
+  * высота таблицы оставляет место шапке окна (_result_table_height:
+    высота окна минус резерв _RESULT_TABLE_V_RESERVE), пустая таблица
+    строится с авто-высотой (height=0).
 
 Тяжёлые зависимости (sqlalchemy, serial, mysql.connector, Report с
 Windows-шрифтами reportlab и т.п.) подменяются стабами — тестируемая
 логика их не использует. Рендеринг не требуется: проверяются теги
-элементов и арифметика ширин.
+элементов, политика таблицы и арифметика высоты.
 """
 import importlib.util
 import locale
@@ -348,42 +351,84 @@ class ResultTableTestCase(unittest.TestCase):
                 self.dpg.does_item_exist(pattern.format(s=1)),
                 f'{pattern} должен быть удалён при пересборке')
 
-    def test_column_widths_fit_window(self):
-        """Ширины колонок + накладные расходы не шире окна (фикс
-        'таблица сдвинута за размеры формы'). В очень узком окне
-        (меньше суммы минимумов) колонки остаются при минимумах и
-        работает горизонтальная прокрутка (scrollX)."""
-        mins = [mn for _, _, mn in self.mod._RESULT_BASE_COLS]
-        min_fit = (sum(mins) + self.mod._RESULT_WIN_CHROME
-                   + self.mod._RESULT_COL_OVERHEAD
-                   * len(self.mod._RESULT_BASE_COLS))
-        for win_w in (588, 930, 1148, 1404, 1600):
-            with self.subTest(window_width=win_w):
-                self.dpg.configure_item('stat_result_window',
-                                        width=win_w)
-                widths = self.mod._result_col_widths(self.dpg)
-                overhead = (self.mod._RESULT_WIN_CHROME
-                            + self.mod._RESULT_COL_OVERHEAD
-                            * len(self.mod._RESULT_BASE_COLS))
-                if win_w >= min_fit:
-                    self.assertLessEqual(
-                        sum(widths) + overhead, win_w,
-                        'колонки шире клиентской области окна')
-                else:
-                    self.assertEqual(
-                        widths, mins,
-                        'в узком окне должны остаться минимальные ширины')
-                for got, mn in zip(widths, mins):
-                    self.assertGreaterEqual(got, mn)
+    def test_table_stretch_policy_no_hscroll(self):
+        """Таблица строится stretch-политикой без горизонтальной
+        прокрутки — размер привязан к окну (фикс «кнопка Печать
+        уходит за пределы видимости в тёмной/светлой теме»).
 
-    def test_column_widths_base_on_wide_window(self):
-        """На широком окне — базовые ширины без ужимания."""
-        self.dpg.configure_item('stat_result_window', width=1600)
-        widths = self.mod._result_col_widths(self.dpg)
-        base = [base for _, base, _ in self.mod._RESULT_BASE_COLS]
-        self.assertEqual(widths, base)
+        Внимание: get_item_configuration в dearpygui 2.3.1 всегда
+        отдаёт policy=mvTable_SizingFixedFit (баг readback — политика
+        применяется при рендере), поэтому политика проверяется по
+        исходнику update_result_table, а не по конфигу; поведение
+        политики (ширина колонок следует за окном) покрыто
+        интеграционными тестами с рендером под xvfb.
+        """
+        import inspect
+        self._fill_measure_data()
+        self.mod.update_result_table(self.dpg)
+        cfg = self.dpg.get_item_configuration('result_view_table')
+        self.assertIn(
+            'mvTable_SizingStretchProp',
+            inspect.getsource(self.mod.update_result_table),
+            'таблица должна строиться политикой StretchProp')
+        self.assertFalse(
+            cfg['scrollX'],
+            'горизонтальная прокрутка таблицы должна быть выключена')
+        self.assertTrue(cfg['scrollY'])
+        # все 12 колонок — stretch с весами _RESULT_BASE_COLS
+        cols = self.dpg.get_item_children('result_view_table')[0]
+        self.assertEqual(len(cols), len(self.mod._RESULT_BASE_COLS))
+        for col, (_label, weight, _mn) in zip(cols,
+                                              self.mod._RESULT_BASE_COLS):
+            ccfg = self.dpg.get_item_configuration(col)
+            self.assertTrue(
+                ccfg.get('width_stretch'),
+                'колонки должны быть stretch (не фиксированными)')
+            self.assertFalse(
+                ccfg.get('width_fixed'),
+                'колонки не должны быть width_fixed (иначе FixedFit '
+                'раздует их под содержимое и кнопка Печать уйдёт '
+                'за границу окна в тёмной/светлой теме)')
+            self.assertEqual(
+                ccfg.get('init_width_or_weight'), float(weight),
+                'вес колонки должен совпадать с _RESULT_BASE_COLS')
 
-    def test_table_height_reserve(self):
+    def test_result_table_height_reserve(self):
+        """Высота таблицы = высота окна минус резерв: таблица не
+        уезжает за нижнюю границу (нет вертикальной прокрутки окна
+        ни в одной теме — резерв подобран под самую «толстую»)."""
+        self._fill_measure_data()
+        for win_h in (360, 400, 520):
+            with self.subTest(window_height=win_h):
+                self.dpg.configure_item('stat_result_window', height=win_h)
+                table_h = self.mod._result_table_height(self.dpg)
+                self.assertEqual(
+                    table_h, max(140, win_h - self.mod._RESULT_TABLE_V_RESERVE))
+                self.assertLessEqual(
+                    table_h + self.mod._RESULT_TABLE_V_RESERVE, win_h)
+
+    def test_empty_table_auto_height(self):
+        """Пустая таблица (до измерений) строится с авто-высотой
+        (height=0): подсказка «Пока пусто…» не переполняет окно
+        в тёмной/светлой теме."""
+        self.measure_data.measure_data = {}
+        self.mod.update_result_table(self.dpg)
+        cfg = self.dpg.get_item_configuration('result_view_table')
+        self.assertEqual(cfg['height'], 0,
+                         'пустая таблица должна быть авто-высоты')
+
+    def test_filled_table_fixed_height(self):
+        """Таблица с данными занимает рассчитанную высоту (не
+        авто): строки не растягивают окно."""
+        self._fill_measure_data()
+        self.dpg.configure_item('stat_result_window', height=520)
+        self.mod.update_result_table(self.dpg)
+        cfg = self.dpg.get_item_configuration('result_view_table')
+        self.assertEqual(cfg['height'],
+                         self.mod._result_table_height(self.dpg))
+        self.assertGreater(cfg['height'], 0)
+
+    def test_table_height_reserve_legacy_check(self):
         """Высота таблицы оставляет место шапке окна и не уезжает
         за нижнюю границу."""
         self._fill_measure_data()
