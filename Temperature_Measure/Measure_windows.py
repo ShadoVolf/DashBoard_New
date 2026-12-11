@@ -35,6 +35,8 @@ from Temperature_Measure.Save_To_mySql import save_psidata
 from Temperature_Measure.Windows_units import Measure_Number_Window
 from Temperature_Measure.Windows_units.Measure_MSK_WIndow import \
     create_set_msk_windows
+from Temperature_Measure.Windows_units.Measure_Wheel_Window import \
+    create_set_wheel_windows
 from Temperature_Measure.Windows_units.Measure_Spc_Window import \
     create_set_specification_windows, add_local_spc_to_list
 from Temperature_Measure.Windows_units.Measure_Spur_Add import \
@@ -516,6 +518,10 @@ def get_file_inf(sender, data, dpg):
         dpg.add_table_column(label='Номера', width_fixed=True,
                              init_width_or_weight=120)
         dpg.add_table_column(label='МСК')
+        # NEW: опциональный ID измерительного круга (минимум 4 цифры),
+        # выбор из справочника или ручной ввод
+        dpg.add_table_column(label='ID круга', width_fixed=True,
+                             init_width_or_weight=90)
         dpg.add_table_column(label='Пуск', width_fixed=True,
                              init_width_or_weight=64)
 
@@ -572,6 +578,16 @@ def get_file_inf(sender, data, dpg):
                                        callback=show_msk_input_window,
                                        user_data=dpg,
                                        tag='msk_wrt_' + str(count) + '_select')
+                # NEW: ID измерительного круга (опционально): «Нет» либо
+                # ПКМ -> «Выбрать» (справочник кругов или ручной ввод)
+                dpg.add_selectable(label='Нет',
+                                   tag='wheel_' + str(count) + '_select')
+                with dpg.popup('wheel_' + str(count) + '_select',
+                               min_size=[80, 30]):
+                    dpg.add_selectable(label="Выбрать",
+                                       callback=create_wheel_window,
+                                       user_data=dpg,
+                                       tag='wheel_set_' + str(count) + '_select')
                 _MEAS_DYNAMIC_TAGS.extend([
                     f'control_set_{count}_select',
                     f'spc_ins_{count}_select',
@@ -579,6 +595,7 @@ def get_file_inf(sender, data, dpg):
                     f'num_set_{count}_select',
                     f'msk_set_{count}_select',
                     f'msk_wrt_{count}_select',
+                    f'wheel_set_{count}_select',
                     f'start_set_{count}_select',
                 ])
                 dpg.add_button(label='ПУСК', user_data=dpg,
@@ -623,6 +640,12 @@ def create_msk_window(sender, data, dpg):
         dpg.delete_item('msk_select_window')
     create_set_msk_windows(sender, dpg)
     _layout.center_on_screen('msk_select_window')
+
+
+def create_wheel_window(sender, data, dpg):
+    """Открыть окно «Измерительный круг» (справочник или ручной ввод)."""
+    create_set_wheel_windows(sender, dpg)
+    _layout.center_on_screen('wheel_select_window')
 
 
 def get_msk_list_callback(sender, data, dpg):
@@ -1139,9 +1162,38 @@ def save_measures_data(sender, data, df):
     prepare_print_func(df, False)
     (data, data_status, spc_map, stat_df,
      spc, slot, protokol_type, result_df, data_temp, dpg, slot_m) = df
+    # NEW: журнал измерительных кругов — при обработке (сохранении в
+    # основную БД) пишем строку Measure_ID | Wheel_ID | MSK |
+    # Пользователь | Дата | Spc | годных | брак
+    _log_wheel_measure(spc, slot, slot_m, protokol_type, data_status)
     MEASURE_DATA.set_save_status(slot=slot_m, status_type='Save',
                                  status=True, protokol_type=protokol_type)
     update_result_table(dpg)
+
+
+def _log_wheel_measure(spc, slot, slot_m, protokol_type, data_status):
+    """Записать журнал замеров по измерительному кругу (таблица
+    measure_wheel_log). ID круга берётся из слота; Wheel_ID NULL,
+    если оператор его не указывал (поле необязательное).
+    """
+    try:
+        from Temperature_Measure.Wheel_ID import save_wheel_measure_log
+        mid = MEASURE_DATA.get_measure_id(slot=slot_m, type_=protokol_type)
+        stt = analyze_quality_control(data_status)
+        operator = str(LoginUser.login[3]) + " " + str(LoginUser.login[5])
+        ok, message = save_wheel_measure_log(
+            measure_id=mid,
+            wheel_id=MEASURE_DATA.get_wheel_id(slot),
+            msk=MEASURE_DATA.get_msk(slot),
+            operator=operator,
+            date=get_current_datetime(),
+            spc=spc['Name'],
+            good=stt['passed'],
+            bad=stt['failed'],
+        )
+        print(('[Wheel_ID] ' if ok else '[Wheel_ID] ОШИБКА: ') + message)
+    except Exception as e:
+        print(f'[Wheel_ID] журнал кругов не записан: {e}')
 
 
 def prepare_print_func(df, temp=True, sorted='Positions'):

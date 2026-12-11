@@ -60,3 +60,56 @@
   + `tests/test_result_table.py` — тесты ширин переписаны под
     stretch-раскладку, добавлены тесты высоты и авто-высоты;
   + `Temperature_Measure/КАК_ПОСТАВИТЬ.txt` — раздел «Результаты».
+
+---
+
+## TM-002 — ID измерительного круга: справочник, колонка в «Обработке измерений» и журнал замеров
+
+* **Статус:** РЕАЛИЗОВАНО (ветка `feature/wheel-id-archive`).
+* **Постановка:** при обработке измерений добавить опциональное
+  указание ID измерительного круга (оснастка-карусель с позициями
+  резонаторов). Оператор либо выбирает круг из таблицы справочника
+  «Тип установки | Корпус | Количество позиций | ID (минимум
+  4 цифры) | Статус | Дата ремонта (Очистки) | note», либо вводит
+  номер вручную. При сохранении результатов обработки в основную
+  БД — запись в новую таблицу журнала: Measure_ID | Wheel_ID |
+  MSK | Пользователь | Дата | Spc | годных | брак.
+* **Решение:**
+  + `Temperature_Measure/Wheel_ID.py` (новый) — слой данных:
+    справочник `measure_wheel_directory` и журнал
+    `measure_wheel_log` (создаются `CREATE TABLE IF NOT EXISTS`
+    при первом обращении к БД coordinator); валидация ID —
+    минимум 4 цифры (`is_valid_wheel_id` / `normalize_wheel_id`);
+    запись журнала идемпотентна (`ON DUPLICATE KEY UPDATE` по
+    `Measure_ID` — повторная обработка слота не плодит строки);
+  + `Windows_units/Measure_Wheel_Window.py` (новый) — окно
+    «Измерительный круг»: таблица справочника (ПКМ по ячейке ID →
+    «Выбрать»), ручной ввод номера, форма добавления круга в
+    справочник (в т.ч. обновление существующего по ID);
+  + `Measure_windows.py` — колонка «ID круга» в таблице партий
+    окна «Обработка измерений» (ПКМ → «Выбрать», по аналогии с
+    МСК; тег popup'а учтён в `_MEAS_DYNAMIC_TAGS`);
+    `save_measures_data` пишет строку журнала
+    (`_log_wheel_measure`: годных/брак — из
+    `analyze_quality_control`);
+  + `measure_data_class.py` — `MEASURE_DATA.wheel_id` (словарь
+    слот → ID; сбрасывается вместе с остальными данными слота).
+  + Wheel_ID — необязательное поле: пустой ID не блокирует
+    обработку, в журнале пишется NULL.
+* **Проверка:** юнит-тесты `tests/test_wheel_id.py` (16 шт., БД
+  подменена фейковым engine): валидация ID, INSERT справочника и
+  журнала с параметрами, DDL один раз на процесс, фильтр
+  справочника по типу установки, отказ при некорректном ID,
+  пустой Wheel_ID.
+* **Изменённые файлы:**
+  + `Temperature_Measure/Wheel_ID.py` (новый);
+  + `Temperature_Measure/Windows_units/Measure_Wheel_Window.py`
+    (новый);
+  + `Temperature_Measure/Measure_windows.py`;
+  + `Temperature_Measure/measure_data_class.py`;
+  + `Temperature_Measure/Windows_units/Measure_Window.py`
+    (подсказка про ПКМ);
+  + `tests/test_wheel_id.py` (новый), `tests/test_result_table.py`
+    (стаб нового окна);
+  + `Temperature_Measure/КАК_ПОСТАВИТЬ.txt`,
+    `Documentation/seed.py` (документация).

@@ -156,6 +156,8 @@ def _ensure_stub_deps():
     stub('Windows_units', Measure_Number_Window=types.SimpleNamespace())
     stub('Windows_units.Measure_MSK_WIndow',
          create_set_msk_windows=lambda *a, **k: None)
+    stub('Windows_units.Measure_Wheel_Window',
+         create_set_wheel_windows=lambda *a, **k: None)
     stub('Windows_units.Measure_Spc_Window',
          create_set_specification_windows=lambda *a, **k: None,
          add_local_spc_to_list=lambda *a, **k: None)

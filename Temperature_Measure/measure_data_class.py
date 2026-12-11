@@ -34,9 +34,15 @@ class MEASURE_DATA:
 
     numbers_select_dict = {}
     '''
-    Содержит данные на установленные МСК словарь
+    Содержит данные на установленные МСК слот-словарь
     '''
     msk = {}
+
+    '''
+    Содержит словарь ID измерительных кругов по слотам
+    (назначается опционально при обработке измерений)
+    '''
+    wheel_id = {}
 
     '''
     Словарь содержит данные обработок по номеру slota обработки
@@ -349,6 +355,24 @@ class MEASURE_DATA:
             return None
 
     '''
+    Блок функций для работы с ID измерительных кругов
+    '''
+
+    # Устанавливает ID измерительного круга для слота (опционально)
+    @staticmethod
+    def add_wheel_id(slot, wheel_id):
+        MEASURE_DATA.wheel_id[str(slot)] = str(wheel_id)
+
+    @staticmethod
+    def delete_wheel_id(slot):
+        if str(slot) in MEASURE_DATA.wheel_id:
+            del MEASURE_DATA.wheel_id[str(slot)]
+
+    @staticmethod
+    def get_wheel_id(slot):
+        return MEASURE_DATA.wheel_id.get(str(slot))
+
+    '''
     ****************************************************************************************************
     '''
     '''
@@ -496,6 +520,7 @@ class MEASURE_DATA:
         MEASURE_DATA.spc_select_data = pd.DataFrame()
         MEASURE_DATA.active_slot_number = None
         MEASURE_DATA.msk = {}
+        MEASURE_DATA.wheel_id = {}
         MEASURE_DATA.measure_data = {}
         MEASURE_DATA.etalon = {}
         MEASURE_DATA.etalon_type = {}

@@ -277,6 +277,14 @@ def run_nl_query_impl(sender, data, dpg_):
                      color=ui_theme.BAD_RGB)
         return
 
+    # -------- 2.5. Голый запрос «мск <номер>» → Архив БД --------
+    # «мск 456» / «МСК: 25-24»: открыть МСК в модуле Архив БД,
+    # найти её и загрузить данные в таблицу на экране.
+    bare_msk = archive_parser.parse_bare_msk(q)
+    if bare_msk:
+        _exec_archive_tool(bare_msk['intent'], bare_msk['params'], dpg_)
+        return
+
     # -------- Spec / temp interval (создание спецификаций и интервалов) --------
     spc_parsed = spec_parser.parse(q)
     if spc_parsed:
@@ -347,6 +355,7 @@ def run_nl_query_impl(sender, data, dpg_):
         _log(dpg_,
              'Не удалось разобрать запрос к архиву. Примеры:\n'
              '  «открой архив»\n'
+             '  «мск 456» — открыть МСК в Архиве БД и загрузить данные\n'
              '  «найди мск 456» / «поиск мск по 25-24»\n'
              '  «загрузи архив МСК 456»\n'
              '  «все мск для номеров JN4450-JN4460»\n'

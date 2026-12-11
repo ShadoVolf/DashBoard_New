@@ -624,6 +624,26 @@ def _tool_list_last_msk(params, dpg_):
     }
 
 
+def _resolve_msk_load(msk, spc, date):
+    """Найти МСК по вводу оператора.
+
+    Порядок: точное совпадение → единственное частичное совпадение
+    («456» → «25-2456»). Возвращает (msk, df, matches):
+      matches == []      — точное совпадение (df по полному фильтру);
+      matches == [m]     — точного нет, подгружен единственный частичный;
+      len(matches) > 1   — неоднозначно, df пустой.
+    """
+    df = load_archive_data(msk=msk, spc=spc, date=date, only_good=False)
+    if df is not None and not df.empty:
+        return msk, df, []
+    matches = [m for m in search_archive_msk(msk) if str(m) != str(msk)]
+    if len(matches) == 1:
+        m = matches[0]
+        return m, load_archive_data(msk=m, spc=spc, date=date,
+                                     only_good=False), matches
+    return msk, df, matches
+
+
 def _tool_load_archive(params, dpg_):
     msk = _norm(params.get('msk'))
     spc_raw = _norm(params.get('spc'))
@@ -652,8 +672,36 @@ def _tool_load_archive(params, dpg_):
     if not any((msk, spc, measure_id, numbers)):
         return {
             'error': 'Нужна МСК, спецификация, ID замера или номера',
-            'hint': 'Пример: «загрузи архив МСК 456» / «архив спецификация РК507-98.415М-220»',
+            'hint': 'Пример: «мск 456» / «загрузи архив МСК 456» / «архив спецификация РК507-98.415М-220»',
         }
+
+    # --- «находим её»: точное совпадение МСК или единственный
+    #     частичный кандидат; при нескольких — список найденных МСК
+    df = None
+    if msk and not numbers and not measure_id:
+        msk, df, msk_matches = _resolve_msk_load(msk, spc, date)
+        if len(msk_matches) > 1:
+            _ensure_archive_open(dpg_)
+            try:
+                from Archive_View.Archive_Search import (
+                    _display_msk_search_results,
+                )
+                _display_msk_search_results(msk_matches, msk)
+            except Exception:
+                if dpg.does_item_exist('archive_status_text'):
+                    dpg.set_value(
+                        'archive_status_text',
+                        f'Поиск МСК по "{msk}": найдено {len(msk_matches)}',
+                    )
+            return {
+                'count': len(msk_matches),
+                'partial': msk,
+                'msks': list(msk_matches)[:100],
+                'note': (
+                    f'По «{msk}» найдено {len(msk_matches)} МСК. '
+                    'Уточните номер или выберите МСК в комбо архива.'
+                ),
+            }
 
     _ensure_archive_open(dpg_)
     _set_ui_selection(msk=msk, spc=spc, measure_id=measure_id, numbers=numbers)
@@ -666,7 +714,7 @@ def _tool_load_archive(params, dpg_):
             )
         elif measure_id:
             df = load_archive_data(measure_id=measure_id, only_good=False)
-        else:
+        elif df is None:
             df = load_archive_data(
                 msk=msk, spc=spc, date=date, only_good=False,
             )

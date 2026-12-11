@@ -46,14 +46,30 @@
    В номерах кнопка "<<<" заменена на "OK".
    В таблице измерений сверху сводка: всего / годных / брак.
 
+6. ID измерительного круга
+   В таблице партий окна "Обработка измерений" новая колонка
+   "ID круга" (необязательная, по умолчанию "Нет"). ПКМ по ячейке -
+   "Выбрать": открывается окно "Измерительный круг" со таблицей
+   справочника "Тип установки | Корпус | Количество позиций | ID |
+   Статус | Дата ремонта (Очистки) | note". Круг либо выбирается
+   из таблицы (ПКМ по ID - "Выбрать"), либо номер вводится вручную
+   (минимум 4 цифры). Там же форма добавления круга в справочник.
+   При сохранении результатов ("База") в БД coordinator пишется
+   строка журнала measure_wheel_log: Measure_ID | Wheel_ID | MSK |
+   Пользователь | Дата | Spc | годных | брак. Обе таблицы
+   (measure_wheel_directory, measure_wheel_log) создаются
+   автоматически при первом обращении.
+
 Файлы
 -----
 _theme.py                          новый
 _layout.py                         чуть шире левая колонка
+Wheel_ID.py                        новый: справочник и журнал кругов
 Measure_windows.py
 Windows_units/Measure_Window.py
 Windows_units/Measure_Number_Window.py
 Windows_units/Measure_MSK_WIndow.py
+Windows_units/Measure_Wheel_Window.py   новый: окно выбора круга
 Windows_units/Measure_Spc_Window.py
 Windows_units/Measure_Spur_Add.py
 Windows_units/Measure_Table_Window.py

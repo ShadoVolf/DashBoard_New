@@ -14,6 +14,12 @@ _MSK_PATTERN = re.compile(
     r'(?:мск|msk|мк)[\s:№#]*([A-Za-zА-Яа-я0-9\-]+(?:\s*[A-Za-zА-Яа-я0-9\-]+)?)',
     re.IGNORECASE,
 )
+# Голый запрос «мск <номер>» — весь запрос состоит только из МСК:
+# «мск 456», «МСК: 25-24», «мк 456»
+_BARE_MSK_RE = re.compile(
+    r'^\s*(?:мск|msk|мк)\s*[:№#]?\s*([A-Za-zА-Яа-я0-9\-]+)\s*$',
+    re.IGNORECASE,
+)
 _MEASURE_ID_PATTERN = re.compile(
     r'(?:id[\s\-]?замер\w*|замер\w*\s*(?:id|№)?|measure[_\s]?id)'
     r'[\s:=#]*(\d+)', re.IGNORECASE,
@@ -99,6 +105,13 @@ def parse(q: str) -> Optional[dict]:
     spc = _extract_spc(text)
     measure_id = _extract_measure_id(text)
     numbers = _extract_numbers(text)
+    # «загрузи архив МСК 456»: значение после «мск» — это номер МСК,
+    # а не серийный номер резонатора. Не даём ему перехватить ветку
+    # list_msk_by_numbers — иначе запрос про МСК уходит в номера.
+    if msk and numbers:
+        numbers = ([n for n in numbers
+                    if str(n).strip().upper() != str(msk).strip().upper()]
+                   or None)
     last_n = _extract_last_n(text)
     date = _extract_date(text)
     date_from, date_to = _extract_period(text)
@@ -160,7 +173,9 @@ def parse(q: str) -> Optional[dict]:
         }
 
     # ---- поиск МСК по части номера ----
-    if has_search and re.search(r'мск|msk', low) and (has_arch or 'по' in low):
+    # msk задан явно после «мск» — «найди мск 456» тоже поиск МСК
+    if has_search and re.search(r'мск|msk', low) and (
+            has_arch or 'по' in low or msk):
         partial = msk
         if not partial:
             # «найди мск 456» / «поиск мск по 25-24»
@@ -228,6 +243,24 @@ def _has_archive_kw(low: str) -> bool:
     return any(k in low for k in (
         'архив', 'archive', 'просмотр архив', 'модуль архив',
     ))
+
+
+def parse_bare_msk(q: str) -> Optional[dict]:
+    """Голый запрос «мск <номер>» — весь запрос состоит только из МСК.
+
+    «мск 456» / «МСК: 25-24» / «мк 456» — открыть МСК в модуле
+    Архив БД, найти её и загрузить данные в таблицу на экране.
+
+    Возвращает {'intent': 'open_archive', 'params': {'msk': ...}}
+    либо None, если запрос не является голой МСК-формой.
+    """
+    if not q or not q.strip():
+        return None
+    m = _BARE_MSK_RE.match(q.strip())
+    if not m:
+        return None
+    val = m.group(1).strip()
+    return {'intent': 'open_archive', 'params': {'msk': val}}
 
 
 def _extract_msk(text: str) -> Optional[str]:

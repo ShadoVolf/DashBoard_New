@@ -111,6 +111,14 @@ def create_main_menu(dpg):
             user_data=dpg,
         )
 
+        # === НОВОЕ: пункт верхнего уровня «Архив» (вызов Архив БД) ===
+        dpg.add_menu_item(
+            label="Архив",
+            callback=show_archive_window,
+            tag='Archive_Main_Menu',
+            user_data=dpg,
+        )
+
         with dpg.menu(label="Спецификации"):
             dpg.add_menu_item(label="Температурные таблицы",
                               callback=show_temp_profile,
