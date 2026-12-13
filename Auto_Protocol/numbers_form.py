@@ -7,15 +7,16 @@
 
 Порядок работы:
   1. Оператор выбирает установку в форме нового задания и нажимает
-     «Задать номера...»;
+     «Номера...» в строке позиции задания;
   2. В открывшейся форме выбирает ТИП КРУГА (из справочника типов),
      затем круг (из кругов этого типа для данной установки) и, при
      необходимости, ставит галочку «С нагрузочной ёмкостью» — тогда
      позиция под ёмкость не показывается;
   3. Задаёт номера: заполнение диапазона позиций (Начало/Конец/Номер)
      или ручной ввод в таблице;
-  4. «Сохранить» переносит первый номер в форму нового задания,
-     выбор круга и границ запоминается для создаваемого задания.
+  4. «Сохранить» переносит номера в строку позиции задания: первый
+     номер, выбранный круг, галочку ёмкости, границы диапазона и
+     точную карту «позиция: номер» по всем заполненным позициям.
 
 Размеры элементов (combo, поля ввода, таблица) вычисляются от размера
 окна формы: форма занимает большую часть экрана, элементы её заполняют.
@@ -32,9 +33,12 @@ import pandas as pd
 from theme_settings import ui_theme
 from Auto_Protocol import constants as C
 from Auto_Protocol import db
+from Auto_Protocol.job_items import numbers_map_to_str
 
 # Локальное состояние формы (аналог active_slot_number + numbers_select_dict
-# в ручном модуле, но без обращения к MEASURE_DATA)
+# в ручном модуле, но без обращения к MEASURE_DATA).
+# 'row' — индекс строки позиции задания в форме нового задания (ui),
+# для которой открыта форма (None — старый режим без позиций).
 _STATE = {
     'machine': None,
     'machine_type': None,
@@ -45,6 +49,7 @@ _STATE = {
     'df': pd.DataFrame(columns=['Positions', 'Numbers']),
     'start_pos': None,
     'end_pos': None,
+    'row': None,
     # размеры элементов, вычисляемые от размера окна формы
     'ui': {'combo_w': 260, 'input_w': 260, 'cell_w': 260},
 }
@@ -53,8 +58,12 @@ _STATE = {
 # ===========================================================================
 # Открытие формы
 # ===========================================================================
-def open_numbers_form(dpg, machine):
-    """Открывает окно задания номеров для выбранной установки."""
+def open_numbers_form(dpg, machine, row=None):
+    """Открывает окно задания номеров для выбранной установки.
+
+    :param row: индекс строки позиции задания (ui._JOB_ROWS), для которой
+                задаются номера; None — старый режим (поле «Начальный номер»).
+    """
     machine = (machine or '').strip()
     machine_type = db.get_machine_type(machine) if machine else None
     if machine_type is None:
@@ -71,6 +80,7 @@ def open_numbers_form(dpg, machine):
         'df': pd.DataFrame(columns=['Positions', 'Numbers']),
         'start_pos': None,
         'end_pos': None,
+        'row': row,
     })
 
     if dpg.does_item_exist(C.NUMBERS_WINDOW_TAG):
@@ -390,9 +400,10 @@ def on_clear(sender, app_data, dpg):
 def on_save(sender, app_data, dpg):
     """Переносит результат в форму нового задания и закрывает окно.
 
-    В форму нового задания пишется первый номер; выбор круга, галочка
-    нагрузочной ёмкости и границы диапазона запоминаются и попадут
-    в создаваемое задание (get_selection()).
+    При открытии для строки позиции задания (row is not None) в строку
+    пишутся: первый номер, круг, галочка ёмкости, границы диапазона и
+    точная карта «позиция: номер» по всем заполненным позициям.
+    В старом режиме (row is None) в форму пишется только первый номер.
     """
     df = _STATE['df']
     numbers = [str(v).strip().upper() for v in df['Numbers'].tolist()]
@@ -411,20 +422,39 @@ def on_save(sender, app_data, dpg):
     _STATE['start_pos'] = positions[0] if positions else None
     _STATE['end_pos'] = positions[-1] if positions else None
 
+    # точная карта «позиция: номер» по заполненным позициям таблицы
+    visible = set(positions)
+    pairs = []
+    for idx in df.index:
+        pos = str(df.at[idx, 'Positions'])
+        num = str(df.at[idx, 'Numbers']).strip().upper()
+        if num and num != '0000' and pos in visible:
+            pairs.append((pos, num))
+    numbers_map = numbers_map_to_str(pairs)
+
     try:
-        if dpg.does_item_exist(C.NUMBERS_TAG):
-            dpg.set_value(C.NUMBERS_TAG, first_number)
+        # ленивый импорт против циклической зависимости ui <-> numbers_form
+        from Auto_Protocol import ui
+        if _STATE.get('row') is not None:
+            ui.apply_item_numbers(
+                dpg, _STATE['row'], circle=_STATE['circle'],
+                circle_type=_STATE.get('circle_type'),
+                hide_cap=bool(_STATE.get('hide_cap')),
+                start_pos=_STATE['start_pos'], end_pos=_STATE['end_pos'],
+                first_number=first_number, numbers_map=numbers_map)
+            ui._set_status(
+                dpg, f"Номера позиции N{_STATE['row'] + 1}: круг "
+                     f"{_STATE['circle']} (тип {_STATE['circle_type']}), "
+                     f"первый номер {first_number}, позиций {len(pairs)}")
+        else:
+            if dpg.does_item_exist(C.NUMBERS_TAG):
+                dpg.set_value(C.NUMBERS_TAG, first_number)
+            ui._set_status(dpg, f"Номера заданы: круг {_STATE['circle']} "
+                                f"(тип {_STATE['circle_type']}), "
+                                f"первый номер {first_number}, "
+                                f"позиций {len(numbers)}")
     except Exception:
         traceback.print_exc()
-
-    # статус в главном окне (ленивый импорт против циклической зависимости)
-    try:
-        from Auto_Protocol import ui
-        ui._set_status(dpg, f"Номера заданы: круг {_STATE['circle']} "
-                            f"(тип {_STATE['circle_type']}), "
-                            f"первый номер {first_number}, "
-                            f"позиций {len(numbers)}")
-    except Exception:
         print(f"[Auto_Protocol/numbers] Номера заданы: "
               f"круг {_STATE['circle']}, первый номер {first_number}")
 
@@ -458,4 +488,5 @@ def reset():
         'df': pd.DataFrame(columns=['Positions', 'Numbers']),
         'start_pos': None,
         'end_pos': None,
+        'row': None,
     })
