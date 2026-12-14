@@ -2,6 +2,9 @@
 
 Таблицы (создаются автоматически при первом запуске):
   * auto_protocol_jobs            — общий журнал заданий (все операторы);
+  * auto_protocol_job_items       — позиции задания (МСК/партии): слот,
+                                     контрольный образец, МСК, спецификации,
+                                     номера и позиции (как в ручном модуле);
   * auto_protocol_log             — полный лог режима от всех операторов;
   * auto_protocol_circle_type_list — справочник типов кругов (название,
                                      количество позиций, позиция под
@@ -99,6 +102,25 @@ def init_db():
                 KEY `apj_file_id` (`File_ID`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3
             """,
+            # ------------------- позиции заданий (МСК/партии) -------------------
+            """
+            CREATE TABLE IF NOT EXISTS `auto_protocol_job_items` (
+                `ID` INT NOT NULL AUTO_INCREMENT,
+                `Job_ID` INT NOT NULL,
+                `Slot_Num` INT NOT NULL,
+                `Is_Control` TINYINT(1) NOT NULL DEFAULT 0,
+                `Msk_Name` VARCHAR(255) NULL,
+                `Spc_List` TEXT NULL,
+                `Numbers_Str` VARCHAR(64) NULL,
+                `Numbers_Map` TEXT NULL,
+                `Circle_Name` VARCHAR(16) NULL,
+                `Hide_Load_Cap` TINYINT(1) NULL,
+                `Start_Pos` VARCHAR(16) NULL,
+                `End_Pos` VARCHAR(16) NULL,
+                PRIMARY KEY (`ID`),
+                KEY `apji_job` (`Job_ID`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3
+            """,
             # ------------------- полный лог режима -------------------
             """
             CREATE TABLE IF NOT EXISTS `auto_protocol_log` (
@@ -148,6 +170,10 @@ def init_db():
                 "`Start_Pos` VARCHAR(16) NULL",
                 "`End_Pos` VARCHAR(16) NULL",
                 "`Control_Slots` VARCHAR(64) NULL",
+                "`Temp_Print_File` VARCHAR(512) NULL",
+                "`Archived` TINYINT(1) NOT NULL DEFAULT 0",
+                "`Archived_At` DATETIME NULL",
+                "`Archived_By` VARCHAR(255) NULL",
             ):
                 try:
                     conn.execute(text(
@@ -377,8 +403,15 @@ def list_specifications(name_filter=None, limit=200):
 def create_job(operator, machine_name, machine_ip, file_name, spc_name=None,
                numbers_str=None, output_mode='file', psi_type='ПСИ',
                circle_name=None, hide_load_cap=None, start_pos=None,
-               end_pos=None, control_slots=None):
-    """Создаёт задание в статусе waiting, возвращает его ID."""
+               end_pos=None, control_slots=None, items=None):
+    """Создаёт задание в статусе waiting, возвращает его ID.
+
+    :param items: список позиций задания (dict-ы с ключами slot, control,
+                  msk, spc_list, numbers, numbers_map, circle, hide_cap,
+                  start_pos, end_pos) — по одной на партию (слот) файла.
+                  Пусто/None — задание в старом формате (одна спецификация
+                  на все партии, поля *_name/numbers_str выше).
+    """
     init_db()
     engine = create_engine(str(get_connection_string()))
     with engine.begin() as conn:
@@ -395,31 +428,112 @@ def create_job(operator, machine_name, machine_ip, file_name, spc_name=None,
              'circle': circle_name, 'cap': hide_load_cap, 'spos': start_pos,
              'epos': end_pos, 'cslots': control_slots, 'st': 'waiting'})
         job_id = res.lastrowid
+        if items:
+            _insert_job_items(conn, job_id, items)
     engine.dispose()
-    log_message(f"Создано задание №{job_id}: установка '{machine_name}', "
-                f"файл '{file_name}', спецификация='{spc_name or 'авто'}', "
-                f"номера='{numbers_str or 'авто'}', круг='{circle_name or ''}',"
-                f" контрольные слоты='{control_slots or ''}', "
-                f"вывод={output_mode}, тип={psi_type}", job_id, operator)
+    if items:
+        summary = '; '.join(
+            f"{it.get('slot')}"
+            f"{': K.O.' if it.get('control') else ': ' + (', '.join(it.get('spc_list') or []) or 'авто')}"
+            for it in items)
+        log_message(f"Создано задание №{job_id}: установка '{machine_name}', "
+                    f"файл '{file_name}', позиций: {len(items)} ({summary}), "
+                    f"вывод={output_mode}, тип={psi_type}", job_id, operator)
+    else:
+        log_message(f"Создано задание №{job_id}: установка '{machine_name}', "
+                    f"файл '{file_name}', спецификация='{spc_name or 'авто'}', "
+                    f"номера='{numbers_str or 'авто'}', круг='{circle_name or ''}',"
+                    f" контрольные слоты='{control_slots or ''}', "
+                    f"вывод={output_mode}, тип={psi_type}", job_id, operator)
     return job_id
 
 
-def list_jobs(statuses=None, limit=200):
-    """Возвращает задания (DataFrame), при statuses=None — все."""
+def _insert_job_items(conn, job_id, items):
+    """Сохраняет позиции задания в auto_protocol_job_items."""
+    for it in items:
+        spc_str = None
+        if it.get('spc_list'):
+            spc_str = '; '.join(str(s) for s in it['spc_list'] if s)
+        conn.execute(
+            text("INSERT INTO auto_protocol_job_items (Job_ID, Slot_Num, "
+                 "Is_Control, Msk_Name, Spc_List, Numbers_Str, Numbers_Map, "
+                 "Circle_Name, Hide_Load_Cap, Start_Pos, End_Pos) "
+                 "VALUES (:jid, :slot, :ctrl, :msk, :spc, :nums, :nmap, "
+                 ":circle, :cap, :spos, :epos)"),
+            {'jid': int(job_id), 'slot': int(it.get('slot') or 1),
+             'ctrl': 1 if it.get('control') else 0,
+             'msk': it.get('msk') or None,
+             'spc': spc_str,
+             'nums': it.get('numbers') or None,
+             'nmap': it.get('numbers_map') or None,
+             'circle': it.get('circle') or None,
+             'cap': 1 if it.get('hide_cap') else None,
+             'spos': it.get('start_pos') or None,
+             'epos': it.get('end_pos') or None})
+
+
+def list_job_items(job_id):
+    """Позиции задания (DataFrame, отсортированы по Slot_Num)."""
+    init_db()
+    engine = create_engine(str(get_connection_string()))
+    df = pd.read_sql_query(
+        text("SELECT ID, Job_ID, Slot_Num, Is_Control, Msk_Name, Spc_List, "
+             "Numbers_Str, Numbers_Map, Circle_Name, Hide_Load_Cap, "
+             "Start_Pos, End_Pos FROM auto_protocol_job_items "
+             "WHERE Job_ID = :jid ORDER BY Slot_Num, ID"),
+        engine, params={'jid': int(job_id)})
+    engine.dispose()
+    return df
+
+
+def list_items_for_jobs(job_ids):
+    """Позиции нескольких заданий одним запросом (для таблиц UI).
+
+    Возвращает dict {Job_ID: DataFrame позиций}.
+    """
+    ids = [int(j) for j in (job_ids or []) if j is not None]
+    if not ids:
+        return {}
+    init_db()
+    engine = create_engine(str(get_connection_string()))
+    placeholders = ', '.join(f':j{i}' for i in range(len(ids)))
+    params = {f'j{i}': jid for i, jid in enumerate(ids)}
+    df = pd.read_sql_query(
+        text("SELECT ID, Job_ID, Slot_Num, Is_Control, Msk_Name, Spc_List, "
+             "Numbers_Str, Numbers_Map, Circle_Name, Hide_Load_Cap, "
+             "Start_Pos, End_Pos FROM auto_protocol_job_items "
+             f"WHERE Job_ID IN ({placeholders}) ORDER BY Job_ID, Slot_Num, ID"),
+        engine, params=params)
+    engine.dispose()
+    out = {}
+    for jid, group in df.groupby('Job_ID'):
+        out[int(jid)] = group.reset_index(drop=True)
+    return out
+
+
+def list_jobs(statuses=None, limit=200, archived=False):
+    """Возвращает задания (DataFrame), при statuses=None — все.
+
+    :param archived: False — активные и неархивированные (по умолчанию),
+                     True — только задания в архиве.
+    """
     init_db()
     engine = create_engine(str(get_connection_string()))
     sql = ("SELECT ID, Created_At, Operator, Machine_Name, Machine_IP, "
            "File_Name, Spc_Name, Numbers_Str, Output_Mode, Psi_Type, Status, "
-           "File_ID, Measure_ID, Protocol_File, Error_Text, Started_At, "
-           "Finished_At, Circle_Name, Hide_Load_Cap, Start_Pos, End_Pos, "
-           "Control_Slots FROM auto_protocol_jobs")
-    params = {'lim': int(limit)}
+           "File_ID, Measure_ID, Protocol_File, Temp_Print_File, Error_Text, "
+           "Started_At, Finished_At, Circle_Name, Hide_Load_Cap, Start_Pos, "
+           "End_Pos, Control_Slots, Archived, Archived_At, Archived_By "
+           "FROM auto_protocol_jobs")
+    params = {'lim': int(limit), 'arch': 1 if archived else 0}
+    conds = ["COALESCE(`Archived`, 0) = :arch"]
     if statuses:
         placeholders = []
         for i, st in enumerate(statuses):
             placeholders.append(f":st{i}")
             params[f'st{i}'] = st
-        sql += " WHERE Status IN (" + ", ".join(placeholders) + ")"
+        conds.append("Status IN (" + ", ".join(placeholders) + ")")
+    sql += " WHERE " + " AND ".join(conds)
     sql += " ORDER BY ID DESC LIMIT :lim"
     df = pd.read_sql_query(text(sql), engine, params=params)
     engine.dispose()
@@ -509,6 +623,56 @@ def cancel_job(job_id, operator):
         engine.dispose()
     if ok:
         log_message(f"Задание №{job_id} отменено оператором", job_id, operator)
+    return ok
+
+
+# ---------------------------------------------------------------------------
+# Архив выполненных заданий
+# ---------------------------------------------------------------------------
+def archive_job(job_id, operator):
+    """Переносит выполненное задание в архив.
+
+    Архивируют только завершённые задания (done / cancelled), уже
+    архивированные повторно не переносятся. Возвращает True при успехе.
+    """
+    init_db()
+    engine = create_engine(str(get_connection_string()))
+    ok = False
+    try:
+        with engine.begin() as conn:
+            res = conn.execute(
+                text("UPDATE auto_protocol_jobs SET Archived = 1, "
+                     "Archived_At = :ts, Archived_By = :op "
+                     "WHERE ID = :jid AND Status IN ('done', 'cancelled') "
+                     "AND COALESCE(Archived, 0) = 0"),
+                {'ts': datetime.now(), 'op': operator, 'jid': int(job_id)})
+            ok = (res.rowcount == 1)
+    finally:
+        engine.dispose()
+    if ok:
+        log_message(f"Задание №{job_id} перенесено в архив оператором "
+                    f"{operator}", job_id, operator)
+    return ok
+
+
+def restore_job(job_id, operator):
+    """Возвращает задание из архива во вкладку «Выполненные»."""
+    init_db()
+    engine = create_engine(str(get_connection_string()))
+    ok = False
+    try:
+        with engine.begin() as conn:
+            res = conn.execute(
+                text("UPDATE auto_protocol_jobs SET Archived = 0, "
+                     "Archived_At = NULL, Archived_By = NULL "
+                     "WHERE ID = :jid AND COALESCE(Archived, 0) = 1"),
+                {'jid': int(job_id)})
+            ok = (res.rowcount == 1)
+    finally:
+        engine.dispose()
+    if ok:
+        log_message(f"Задание №{job_id} возвращено из архива оператором "
+                    f"{operator}", job_id, operator)
     return ok
 
 

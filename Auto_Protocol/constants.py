@@ -26,6 +26,26 @@ LOG_TABLE_TAG = 'ap_log_table'
 LOG_CONTAINER_TAG = 'ap_log_container'
 LOG_FILTER_TAG = 'ap_log_filter_input'
 
+# --- таблица позиций задания (МСК/партии) в форме нового задания ---
+ITEMS_TABLE_TAG = 'ap_items_table'
+ITEMS_CONTAINER_TAG = 'ap_items_container'
+ADD_ITEM_BUTTON_TAG = 'ap_add_item_button'
+ITEMS_INFO_TEXT_TAG = 'ap_items_info_text'
+
+# --- окно выбора спецификаций позиции задания ---
+SPEC_WINDOW_TAG = 'ap_spec_window'
+SPEC_FILTER_TAG = 'ap_spec_filter_input2'
+SPEC_COMBO_TAG = 'ap_spec_combo_select2'
+SPEC_REFRESH_BUTTON_TAG = 'ap_spec_refresh_button2'
+SPEC_ADD_BUTTON_TAG = 'ap_spec_add_button'
+SPEC_CLEAR_BUTTON_TAG = 'ap_spec_clear_button'
+SPEC_CLOSE_BUTTON_TAG = 'ap_spec_close_button'
+SPEC_INFO_TEXT_TAG = 'ap_spec_info_text'
+
+# --- вкладка «Архив» ---
+ARCHIVE_TABLE_TAG = 'ap_archive_table'
+ARCHIVE_CONTAINER_TAG = 'ap_archive_container'
+
 # --- отдельная форма задания номеров (тип круга / круг / позиции) ---
 NUMBERS_WINDOW_TAG = 'ap_numbers_window'
 NUM_TYPE_COMBO_TAG = 'ap_num_type_select'
@@ -83,10 +103,15 @@ OUTPUT_MODES_UI = {
 # Прочее
 # --------------------------------------------------------------------------
 POLL_INTERVAL_SEC = 30      # период опроса БД на появление файлов, сек
-PROGRAM_TYPE = 'AutoProtocol ver 1.2'   # метка модуля для записей в логе
+PROGRAM_TYPE = 'AutoProtocol ver 1.3'   # метка модуля для записей в логе
 MAX_LOG_ROWS = 500          # сколько строк журнала показывать в UI
 MAX_JOB_ROWS = 200          # сколько заданий показывать в каждой вкладке
 MAX_SPC_ITEMS = 200         # максимум спецификаций в списке фильтра
+MAX_ITEM_SPECS = 20         # максимум спецификаций на одну позицию задания
+MAX_ITEM_SLOTS = 40         # максимум позиций (слотов) в одном задании
+
+# Разделитель списков (спецификации, номера позиций) в БД и интерфейсе
+LIST_SEPARATOR = '; '
 
 # Метка контрольного образца (как в Temperature_Measure: МСК == 'K.O.')
 CONTROL_MSK = 'K.O.'
