@@ -423,5 +423,162 @@ class TestGenerateVirtualNominal(unittest.TestCase):
         self.assertAlmostEqual(row['Fmin'], -10.0)
 
 
+# ----------------------------------------------------------------------------
+# Тесты пересчёта FT/Ft1..Ft4 по PM.cpp: FT = FF при Temp == FTxt
+# ----------------------------------------------------------------------------
+class TestRecomputeFT(unittest.TestCase):
+    """FT/Ft* — отклонение поля ТЧХ (F/FL по типу измерения) от номинала
+    в заданной спецификацией точке температуры (PM.cpp, строки с FTxt)."""
+
+    TEMPS = [
+        {'Temp': -60, 'F': 9_999_960.0, 'FL': 10_003_960.0},
+        {'Temp': 25,  'F': 10_000_000.0, 'FL': 10_004_000.0},
+        {'Temp': 85,  'F': 10_000_020.0, 'FL': 10_004_020.0},
+    ]
+
+    def test_physical_ft_from_fl_deviation(self):
+        # Physical: поле ТЧХ — FL; FT = FL(FTxt) - номинал
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, {'F': 10_000_000.0}, {}, None, 25.0,
+            tch_field='FL', new_nom=10_004_000.0,
+            ft_temps={'FT': 85.0, 'Ft1': -60.0})
+        # FL(85) - nom = 10 004 020 - 10 004 000 = +20
+        self.assertAlmostEqual(out['FT'], 20.0)
+        # FL(-60) - nom = -40
+        self.assertAlmostEqual(out['Ft1'], -40.0)
+
+    def test_physical_ft_at_tnastr_is_zero(self):
+        # точка настройки приравнена номиналу -> FT при FTxt==Tnastr равен 0
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, {'F': 10_000_000.0}, {}, None, 25.0,
+            tch_field='FL', new_nom=10_004_000.0,
+            ft_temps={'FT': 25.0})
+        self.assertAlmostEqual(out['FT'], 0.0)
+
+    def test_series_ft_from_f_deviation(self):
+        # Series: поле ТЧХ — F; FT = F(FTxt) - номинал
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, {'F': 10_000_000.0}, {}, None, 25.0,
+            tch_field='F', new_nom=10_000_000.0,
+            ft_temps={'FT': -60.0})
+        # F(-60) - nom = 9 999 960 - 10 000 000 = -40
+        self.assertAlmostEqual(out['FT'], -40.0)
+
+    def test_ft_not_scaled_by_f_ratio_in_physical(self):
+        # регресс: мусорное базовое FT не переносится масштабом по F,
+        # а заменяется пересчётом по полю ТЧХ (FL в режиме Physical)
+        base_row = {'F': 10_000_000.0, 'FT': 999.0}
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, base_row, {}, 10_000_010.0, 25.0,
+            tch_field='FL', new_nom=10_004_000.0,
+            ft_temps={'FT': 85.0})
+        self.assertAlmostEqual(out['FT'], 20.0)
+
+    def test_ft_fallback_scaling_when_no_point(self):
+        # температуры FTxt нет среди точек -> прежнее поведение:
+        # базовое значение масштабируется коэффициентом F
+        base_row = {'F': 10_000_000.0, 'FT': 5.0}
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, base_row, {}, 10_000_010.0, 25.0,
+            tch_field='F', new_nom=10_000_010.0,
+            ft_temps={'FT': 125.0})
+        self.assertAlmostEqual(
+            out['FT'], 5.0 * (10_000_010.0 / 10_000_000.0))
+
+    def test_no_ft_temps_keeps_old_behavior(self):
+        # ft_temps не передан -> только масштабирование (совместимость)
+        base_row = {'F': 10_000_000.0, 'FT': 7.0, 'Ft1': 3.0}
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, base_row, {}, 10_000_010.0, 25.0,
+            tch_field='F', new_nom=10_000_010.0)
+        self.assertAlmostEqual(
+            out['FT'], 7.0 * (10_000_010.0 / 10_000_000.0))
+        self.assertAlmostEqual(
+            out['Ft1'], 3.0 * (10_000_010.0 / 10_000_000.0))
+
+    def test_ft_temp_match_tolerance(self):
+        # допуск сопоставления температуры — 0.1 C (как для Tnastr)
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, {'F': 10_000_000.0}, {}, None, 25.0,
+            tch_field='F', new_nom=10_000_000.0,
+            ft_temps={'FT': 84.95})
+        self.assertAlmostEqual(out['FT'], 20.0)
+
+
+class TestGenerateVirtualFT(unittest.TestCase):
+    """Сквозная проверка FT в generate_virtual_data (режим Physical)."""
+
+    def _run_physical(self, ft_xt=85.0, ft1_t=None, base_ft=777.0):
+        def _spec(spc):
+            s = _make_spec('Physical')
+            s['FTxt'] = ft_xt
+            if ft1_t is not None:
+                s['Ft1t'] = ft1_t
+            return s
+
+        def _psidata(mid):
+            df = _make_base_psidata(10_004_000.0)
+            df['FT'] = base_ft           # мусорное/старое значение
+            df['Ft1'] = 555.0
+            return df
+
+        saved = {
+            'load_base_psidata': VD.load_base_psidata,
+            'load_base_temp': VD.load_base_temp,
+            'load_spec': VD.load_spec,
+            '_param_table': VD._param_table,
+            '_field_map': VD._field_map,
+        }
+        try:
+            VD.load_base_psidata = _psidata
+            VD.load_base_temp = lambda mid: _make_base_temp(10_004_000.0)
+            VD.load_spec = _spec
+            VD._param_table = lambda: pd.DataFrame([
+                {'ID': 1, 'Use': 'F', 'Parameter_Name': 'F',
+                 'Min': 'Fmin', 'Max': 'Fmax'},
+                {'ID': 2, 'Use': 'R', 'Parameter_Name': 'R',
+                 'Min': 'Rmin', 'Max': 'Rmax'},
+            ])
+            VD._field_map = lambda: {'F': 'F', 'R': 'R'}
+            return VD.generate_virtual_data(
+                7, 'VIRT_FT', settings=NO_VARIANCE_SETTINGS)
+        finally:
+            for k, v in saved.items():
+                setattr(VD, k, v)
+
+    def test_physical_ft_recomputed_from_fl(self):
+        # Physical: FT = отклонение FL(85) от номинала = +20,
+        # а не базовый FT (777) и не масштаб по F
+        res = self._run_physical()
+        self.assertIsNotNone(res)
+        row = res['psidata_rows'][0]
+        self.assertAlmostEqual(row['FT'], 20.0)
+        # Fmax/Fmin — тоже отклонения FL (как в предыдущем фиксе):
+        # FL: -10 (-40C), 0 (25C), +20 (85C)
+        self.assertAlmostEqual(row['Fmax'], 20.0)
+        self.assertAlmostEqual(row['Fmin'], -10.0)
+
+    def test_physical_ft_at_tnastr(self):
+        # FTxt = Tnastr -> точка настройки приравнена номиналу -> FT = 0
+        res = self._run_physical(ft_xt=25.0)
+        row = res['psidata_rows'][0]
+        self.assertAlmostEqual(row['FT'], 0.0)
+
+    def test_physical_ft1_from_own_temperature(self):
+        # Ft1 считается по своей температуре Ft1t, а не по FTxt
+        res = self._run_physical(ft_xt=85.0, ft1_t=-40.0)
+        row = res['psidata_rows'][0]
+        self.assertAlmostEqual(row['FT'], 20.0)
+        # FL(-40) - номинал = 10 003 990 - 10 004 000 = -10
+        self.assertAlmostEqual(row['Ft1'], -10.0)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -830,18 +830,31 @@ def _check_R_derivatives(base_row, range_by_param, ratio, settings):
 # ============================================================================
 def _recompute_derived_from_temps(new_psidata, new_temps, base_row,
                                    range_by_param, new_F, tnastr,
-                                   tch_field='F', new_nom=None):
+                                   tch_field='F', new_nom=None,
+                                   ft_temps=None):
     """
     Пересчёт частотных характеристик из новых температурных точек.
 
     Как в PM.cpp (MeasureSQL): отклонения ТЧХ считаются по полю
-    tch_field ('F' для Series/Saunders(FR), 'FL' для EqReact и прочих)
-    относительно номинальной частоты new_nom; Fmax/Fmin/Fptp/Fptp_2 —
-    максимальное/минимальное отклонение, Fmaxm — отклонение с
-    наибольшим модулем (fabs(FFmax) >= fabs(FFmin) -> FFmax, иначе FFmin).
+    tch_field ('F' для Series/Saunders(FR), 'FL' для EqReact/Physical
+    и прочих) относительно номинальной частоты new_nom; Fmax/Fmin/
+    Fptp/Fptp_2 — максимальное/минимальное отклонение, Fmaxm —
+    отклонение с наибольшим модулем (fabs(FFmax) >= fabs(FFmin)
+    -> FFmax, иначе FFmin).
+
+    FT/Ft1..Ft4 — отклонение поля ТЧХ (F или FL — по типу измерения,
+    PM.cpp: "FT=FF при Temp==FTxt") от номинала в точке температуры
+    из спецификации (FTxt/Ft1t..Ft4t). В режиме Physical это
+    отклонение FL, а не масштабирование базового FT по F.
+    ft_temps — словарь {параметр: температура} из спецификации;
+    если подходящей температурной точки нет — базовое значение
+    масштабируется коэффициентом F (fallback, прежнее поведение).
     """
     if not new_temps:
         return
+
+    # FT/Ft*, пересчитанные из точек по полю ТЧХ (PM.cpp)
+    ft_done = set()
 
     # значения выбранного поля ТЧХ (F или FL); при отсутствии — fallback на F
     fvals = [t.get(tch_field) for t in new_temps]
@@ -882,8 +895,15 @@ def _recompute_derived_from_temps(new_psidata, new_temps, base_row,
         if ref_F is None:
             ref_F = fvals[0]
 
-        # отклонения от номинала (как FF в PM.cpp)
-        devs = [v - ref_F for v in fvals]
+        # отклонения от номинала (как FF в PM.cpp) с привязкой к точкам:
+        # пары (Temp, FF) — нужны для F(T)/F(T1)..F(T4) по FTxt/Ft1t..Ft4t
+        dev_points = []
+        for t in new_temps:
+            v = t.get(tch_field)
+            if v is None:
+                continue
+            dev_points.append((t.get('Temp'), v - ref_F))
+        devs = [d for _, d in dev_points]
         Fmax = max(devs)
         Fmin = min(devs)
         Fptp = Fmax - Fmin
@@ -892,6 +912,20 @@ def _recompute_derived_from_temps(new_psidata, new_temps, base_row,
         new_psidata['Fptp']   = Fptp
         new_psidata['Fptp_2'] = Fptp / 2.0
         new_psidata['Fmaxm'] = Fmax if abs(Fmax) >= abs(Fmin) else Fmin
+
+        # F(T)/F(T1)..F(T4): отклонение поля ТЧХ от номинала в заданной
+        # спецификацией точке температуры (PM.cpp: "if (FTxt == Temp)
+        # FT = FF; if (Ft1t == Temp) Ft1 = FF; ..."). Поле ТЧХ — F для
+        # Series/Saunders(FR), FL для EqReact/Physical и прочих
+        # (TCHType главнее LoadType) — тот же выбор, что и для Fmax/Fmin.
+        for p, ft_t in (ft_temps or {}).items():
+            if ft_t is None:
+                continue
+            for tp, dev in dev_points:
+                if tp is not None and abs(tp - ft_t) < 0.1:
+                    new_psidata[p] = dev
+                    ft_done.add(p)
+                    break
 
     rs = [t['R'] for t in new_temps if t.get('R') is not None]
     if rs:
@@ -938,6 +972,10 @@ def _recompute_derived_from_temps(new_psidata, new_temps, base_row,
         f_ratio = new_F / base_F_val
         for p in ('Mono', 'Slope', 'MonoT', 'FT',
                   'Ft1', 'Ft2', 'Ft3', 'Ft4'):
+            # FT/Ft*, пересчитанные из точек по полю ТЧХ (PM.cpp),
+            # масштабированием не заменяем
+            if p in ft_done:
+                continue
             base_v = _safe_float(base_row.get(p))
             if base_v is not None:
                 new_psidata[p] = base_v * f_ratio
@@ -1006,6 +1044,18 @@ def generate_virtual_data(
     tch_field = _tch_frequency_field(tch_type, load_type)
     print(f"[Virtual {_ts()}] номинальная частота ТЧХ: поле '{tch_field}' "
           f"(LoadType='{load_type}', TCHType='{tch_type}')", flush=True)
+
+    # Температуры F(T)/F(T1)..F(T4) из спецификации (PM.cpp: FTxt,
+    # Ft1t..Ft4t — точка, в которой FT/Ft* = отклонению FF от номинала).
+    # Если температура не задана — точка настройки Tnastr (отклонение 0,
+    # как get_spc_base_temps в Temperature_Measure).
+    ft_temps = {}
+    for _p, _tf in (('FT', 'FTxt'), ('Ft1', 'Ft1t'),
+                    ('Ft2', 'Ft2t'), ('Ft3', 'Ft3t'),
+                    ('Ft4', 'Ft4t')):
+        _tv = _safe_float(spec_row.get(_tf))
+        ft_temps[_p] = _tv if _tv is not None else tnastr
+    print(f"[Virtual {_ts()}] температуры F(T): {ft_temps}", flush=True)
 
     range_by_param = {r['param']: r for r in param_ranges}
 
@@ -1294,7 +1344,8 @@ def generate_virtual_data(
         _recompute_derived_from_temps(
             new_psidata, new_temps_for_item, base_row,
             range_by_param, new_F, tnastr,
-            tch_field=tch_field, new_nom=new_nom)
+            tch_field=tch_field, new_nom=new_nom,
+            ft_temps=ft_temps)
 
         psidata_rows.append(new_psidata)
         temp_rows.extend(new_temps_for_item)
