@@ -385,8 +385,9 @@ class TestGenerateVirtualNominal(unittest.TestCase):
         t25 = [t for t in res['temp_rows'] if abs(t['Temp'] - 25) < 0.1][0]
         self.assertAlmostEqual(t25['F'], 10_000_000.0)
 
-    def test_series_without_fn_in_temp_uses_tnastr_f(self):
-        # в psidatatemp нет Fn — номинал берётся по полю ТЧХ в Tnastr
+    def test_series_without_fn_in_temp_uses_psidata_fn(self):
+        # в psidatatemp нет Fn — номинал берётся из psidata.Fn (stored-номинал
+        # прибора: FT/Fmax/Fmin в приборе считаются относительно него)
         base_temp = _make_base_temp(10_000_000.0)
         base_temp = base_temp.drop(columns=['Fn'])
 
@@ -408,10 +409,11 @@ class TestGenerateVirtualNominal(unittest.TestCase):
              VD._param_table, VD._field_map) = saved
 
         row = res['psidata_rows'][0]
-        # номинал = F@Tnastr (Series), а не Fn из psidata (10 000 005)
-        self.assertAlmostEqual(row['Fn'], 10_000_000.0)
-        self.assertAlmostEqual(row['Fmax'], 20.0)
-        self.assertAlmostEqual(row['Fmin'], -10.0)
+        # номинал = Fn из psidata (10 000 005); отклонения F(T) — от него:
+        # F: -15/-5/+15 -> Fmax=15, Fmin=-15
+        self.assertAlmostEqual(row['Fn'], 10_000_005.0)
+        self.assertAlmostEqual(row['Fmax'], 15.0)
+        self.assertAlmostEqual(row['Fmin'], -15.0)
 
     def test_tch_type_fl_overrides_series_load(self):
         # TCHType='FL' главнее LoadType='Series' -> номинал от FL
@@ -578,6 +580,146 @@ class TestGenerateVirtualFT(unittest.TestCase):
         self.assertAlmostEqual(row['FT'], 20.0)
         # FL(-40) - номинал = 10 003 990 - 10 004 000 = -10
         self.assertAlmostEqual(row['Ft1'], -10.0)
+
+
+# ----------------------------------------------------------------------------
+# Physical: точные значения FT/Fmax/Fmin относительно psidata.Fn,
+# когда в psidatatemp нет Fn (реальный кейс: замер 281672, Physical,
+# FL в ppm, Fn только в psidata; прибор считает FT = FL(FTxt) - Fn).
+# ----------------------------------------------------------------------------
+class TestPhysicalFTFromPsidataFn(unittest.TestCase):
+
+    def _run_physical_ppm(self, fl_values=None):
+        temps = [-50, 25, 70]
+        if fl_values is None:
+            fl_values = [-39.409, 8.749, 27.501]
+        f_values = [-292.884, -248.909, -232.675]
+        base_temp = pd.DataFrame([
+            {'Measure_ID': 7, 'MSK': 'M1', 'N': '1', 'Temp': t,
+             'F': fv, 'FL': flv, 'R': 2.0, 'Rb': 2.0,
+             'C0': 4.183, 'Cq': 17.3341, 'Q': 85.94, 'L': 0.002}
+            for t, fv, flv in zip(temps, f_values, fl_values)
+        ])
+        base_psi = pd.DataFrame([{
+            'Measure_ID': 7, 'MSK': 'M1', 'File_ID': '', 'Spc': 'SPC1',
+            'N': '1', 'F': 14.84, 'R': 2.022, 'Fn': 8.77258,
+            'Fmax': 18.73, 'Fmin': -48.18, 'Fptp': 66.91, 'FT': -48.182,
+            'Status': 'Годен', 'Status2': 'Good', 'Virtual_Data': 0,
+        }])
+        spec = pd.Series({
+            'NameR': 'RK386', 'Name': 'SPC1', 'Tnastr': 25.0,
+            'LoadType': 'Physical', 'TCHType': 'по замеру',
+            'FTxt': -50.0,
+            'F': 'True', 'R': 'True',
+            'Fmin': None, 'Fmax': None, 'Rmin': None, 'Rmax': None,
+        })
+
+        saved = {
+            'load_base_psidata': VD.load_base_psidata,
+            'load_base_temp': VD.load_base_temp,
+            'load_spec': VD.load_spec,
+            '_param_table': VD._param_table,
+            '_field_map': VD._field_map,
+        }
+        try:
+            VD.load_base_psidata = lambda mid: base_psi
+            VD.load_base_temp = lambda mid: base_temp
+            VD.load_spec = lambda spc: spec
+            VD._param_table = lambda: pd.DataFrame([
+                {'ID': 1, 'Use': 'F', 'Parameter_Name': 'F',
+                 'Min': 'Fmin', 'Max': 'Fmax'},
+                {'ID': 2, 'Use': 'R', 'Parameter_Name': 'R',
+                 'Min': 'Rmin', 'Max': 'Rmax'},
+            ])
+            VD._field_map = lambda: {'F': 'F', 'R': 'R'}
+            return VD.generate_virtual_data(
+                7, 'VIRT_PPM', settings=NO_VARIANCE_SETTINGS)
+        finally:
+            for k, v in saved.items():
+                setattr(VD, k, v)
+
+    def test_ft_fmax_fmin_exact_from_psidata_fn(self):
+        # FL в ppm, Fn только в psidata: FT = FL(-50) - Fn = -48.18158
+        res = self._run_physical_ppm()
+        self.assertIsNotNone(res)
+        row = res['psidata_rows'][0]
+        self.assertAlmostEqual(row['Fn'], 8.77258, places=5)
+        self.assertAlmostEqual(row['FT'], -48.18158, places=4)
+        self.assertAlmostEqual(row['Fmax'], 18.72842, places=4)
+        self.assertAlmostEqual(row['Fmin'], -48.18158, places=4)
+        # Ft1 (точка по умолчанию = Tnastr): FL(25) - Fn = -0.02358
+        self.assertAlmostEqual(row['Ft1'], -0.02358, places=4)
+
+    def test_scale_mismatch_falls_back_to_scaling(self):
+        # FL в psidatatemp в другой шкале (абсолютные Гц вместо ppm):
+        # пересчитанные отклонения грубо расходятся с базовыми ->
+        # откат к масштабированию базовых значений (без мусора в протоколе)
+        fl_hz = [28_516_876.6, 28_518_249.5, 28_518_784.2]
+        res = self._run_physical_ppm(fl_values=fl_hz)
+        self.assertIsNotNone(res)
+        row = res['psidata_rows'][0]
+        self.assertAlmostEqual(row['FT'], -48.182, places=3)
+        self.assertAlmostEqual(row['Fmax'], 18.73, places=3)
+        self.assertAlmostEqual(row['Fmin'], -48.18, places=3)
+        self.assertAlmostEqual(row['Fptp'], 66.91, places=3)
+
+
+# ----------------------------------------------------------------------------
+# Двойной критерий выбросов: край монотонной ТЧХ не «лечится»,
+# маркер 100000 и локальный прокол — лечатся.
+# ----------------------------------------------------------------------------
+class TestOutlierDualCriterion(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        path = os.path.join(REPO_ROOT, 'Virtual_Measure',
+                            'temp_outlier_correction.py')
+        spec = importlib.util.spec_from_file_location(
+            'Virtual_Measure.temp_outlier_correction', path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules['Virtual_Measure.temp_outlier_correction'] = mod
+        spec.loader.exec_module(mod)
+        cls.correct = staticmethod(mod.correct_temperature_outliers)
+
+    def test_monotonic_edge_not_corrected(self):
+        # Реальная ТЧХ (позиция A1 замера 281672): холодная точка -50
+        # аномальна глобально, но плавно продолжает кривую локально —
+        # заменять её нельзя (на ней стоит Fmin/FT протокола)
+        temps = [-50, -40, -30, -20, -10, 0, 10, 20, 25,
+                 30, 40, 50, 60, 70]
+        fl = [-39.409, -30.577, -18.413, -9.625, -2.696, 1.804, 5.213,
+              7.728, 8.749, 9.847, 12.282, 15.707, 20.703, 27.501]
+        df = pd.DataFrame({'Temp': temps, 'FL': fl, 'F': 0.0, 'R': 2.0})
+        corrected, corrs = self.correct(
+            df, {'Status': 'Годен'}, [], 25.0)
+        fl_corrs = [c for c in corrs if c['Param'] == 'FL']
+        self.assertEqual(fl_corrs, [])
+        self.assertAlmostEqual(corrected['FL'].iloc[0], -39.409)
+        self.assertAlmostEqual(corrected['FL'].iloc[-1], 27.501)
+
+    def test_marker_and_local_spike_corrected(self):
+        temps = [-50, -40, -30, -20, -10, 0, 10, 20, 25,
+                 30, 40, 50, 60, 70]
+        fl = [-39.409, -30.577, -18.413, -9.625, -2.696, 1.804, 5.213,
+              7.728, 8.749, 9.847, 12.282, 15.707, 20.703, 27.501]
+        # 1) маркер 100000
+        df = pd.DataFrame({'Temp': temps, 'FL': fl, 'F': 0.0, 'R': 2.0})
+        df.loc[3, 'FL'] = 100000.0
+        corrected, corrs = self.correct(
+            df, {'Status': 'Годен'}, [], 25.0)
+        self.assertTrue(any(c['Param'] == 'FL' for c in corrs))
+        self.assertNotEqual(corrected['FL'].iloc[3], 100000.0)
+        self.assertLess(abs(corrected['FL'].iloc[3]), 100.0)
+
+        # 2) одиночный локальный прокол на ровной кривой
+        flat = [5.0, 5.1, 5.0, 5.2, 90.0, 5.1, 5.0, 5.3]
+        df2 = pd.DataFrame({'Temp': list(range(8)), 'FL': flat,
+                            'F': 0.0, 'R': 2.0})
+        corrected2, corrs2 = self.correct(
+            df2, {'Status': 'Годен'}, [], 25.0)
+        self.assertTrue(any(c['Param'] == 'FL' for c in corrs2))
+        self.assertLess(abs(corrected2['FL'].iloc[4]), 10.0)
 
 
 if __name__ == '__main__':

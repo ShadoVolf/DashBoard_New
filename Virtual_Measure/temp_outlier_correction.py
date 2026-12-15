@@ -6,7 +6,10 @@
     (Status ∈ {'годен','pass','1','true'} И параметры в диапазонах param_ranges).
   * Выброс — это:
         - маркерное значение 100000;
-        - либо |x - median| > 3 * 1.4826 * MAD (устойчивый критерий).
+        - либо точка, аномальная ДВОЙНО: |x - median| > 3 * 1.4826 * MAD
+          по всей кривой И |x - median(соседей ±2)| > того же порога
+          (края монотонной ТЧХ — законные экстремумы, они аномальны
+          глобально, но не локально, поэтому не заменяются).
   * Замена — медиана соседних точек (окно ±2), fallback — медиана по колонке.
   * Проверяются только измеримые колонки (F, R, Rb, C0, Cq, L, Q, FL,
     Mono, RC_Rb, F_int, Spur, SpurR). Служебные поля (Status, pos,
@@ -182,7 +185,18 @@ def correct_temperature_outliers(
             is_marker = (fv == OUTLIER_MARKER)
             is_statistical = False
             if threshold is not None and threshold > 0:
-                is_statistical = abs(fv - median_val) > threshold
+                # Двойной критерий: точка считается выбросом, только если
+                # она аномальна И относительно всей кривой (глобальный MAD),
+                # И относительно соседних точек (медиана окна ±2).
+                # Края монотонной ТЧХ (-50/+70) — законные экстремумы:
+                # против соседей они не аномальны, поэтому не заменяются.
+                local_median = _local_median_estimate(series, idx, window=2)
+                global_out = abs(fv - median_val) > threshold
+                if local_median is None:
+                    is_statistical = global_out
+                else:
+                    is_statistical = (global_out
+                                      and abs(fv - local_median) > threshold)
 
             if not (is_marker or is_statistical):
                 continue
