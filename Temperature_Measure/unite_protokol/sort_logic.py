@@ -52,6 +52,38 @@ def load_specifications(resonator_type: str) -> list[str]:
     return df['Name'].tolist()
 
 
+def filter_spec_names(rows: list, search: str) -> list:
+    """Фильтр строк спецификаций по подстроке (Name/NameR).
+
+    Тот же принцип, что и поиск в редакторе спецификаций: регистр
+    не важен, подстрока ищется и в имени, и в русском имени.
+    rows - список dict с ключами 'Name'/'NameR'.
+    """
+    if not search:
+        return list(rows)
+    q = str(search).lower()
+    return [
+        r for r in rows
+        if q in str(r.get('Name') or '').lower()
+        or q in str(r.get('NameR') or '').lower()
+    ]
+
+
+def search_all_specifications(search: str, limit: int = 300) -> list[str]:
+    """Быстрый фильтр по ВСЕМ спецификациям (как в редакторе спецификаций).
+
+    Не ограничена типом резонатора: выходной замер может вестись по
+    спецификации другого типа/номинала, а список по типу её не содержит.
+    Поиск - подстрока в Name/NameR без учета регистра; пустой поиск
+    возвращает первые limit имён из справочника.
+    """
+    df = execute_query("SELECT `Name`, `NameR` FROM specification "
+                       "ORDER BY `Name`")
+    rows = df.to_dict('records') if df is not None else []
+    hits = filter_spec_names(rows, search)
+    return [str(r['Name']) for r in hits[:limit] if r.get('Name')]
+
+
 def load_msk_from_psidata(spc: str) -> list[str]:
     """Список МСК, встречающихся в psidata для спецификации."""
     if not spc:

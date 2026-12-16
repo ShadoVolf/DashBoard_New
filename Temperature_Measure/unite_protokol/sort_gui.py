@@ -11,6 +11,7 @@ from Temperature_Measure import _theme
 
 from Temperature_Measure.unite_protokol.sort_logic import (
     load_resonator_types, load_specifications,
+    search_all_specifications,   # <- NEW: быстрый фильтр спецификаций
     load_msk_from_psidata, load_measure_ids_from_psidata,
     load_main_data, load_secondary_data, merge_psidata,
     load_old_data, merge_old, save_merged_protocol,
@@ -283,14 +284,25 @@ class SortResultWindow:
             #   но оператор может выбрать другую - тогда при "Объединить"
             #   годные/брак пересчитываются по её нормам, и протокол
             #   сохраняется уже с ней.
+            #   Быстрый фильтр (как в редакторе спецификаций): подстрока
+            #   по Name/NameR среди ВСЕХ спецификаций - выходной замер
+            #   может вестись по спец. другого типа, которой нет в
+            #   списке по типу резонатора. Enter или "Найти".
             with dpg.table_row():
                 dpg.add_text("Спецификация (выход)")
                 dpg.add_combo(
                     tag="edtSpcOut", width=-1,
                     callback=self.on_out_spc_change,
                 )
-                dpg.add_text("")
-                dpg.add_text("")
+                dpg.add_input_text(
+                    tag="edtSpcOutFilter", width=-1,
+                    hint="фильтр...", on_enter=True,
+                    callback=lambda s, a: self._on_out_spc_filter(),
+                )
+                dpg.add_button(
+                    label="Найти", width=-1,
+                    callback=lambda s, a: self._on_out_spc_filter(),
+                )
                 dpg.add_button(
                     label="Просмотр", width=-1,
                     callback=lambda s, a: self._on_view_out_spec(),
@@ -680,8 +692,7 @@ class SortResultWindow:
                 dpg.configure_item("edtSpc", items=specs)
                 dpg.configure_item("edtSpc1", items=specs)
                 # v НОВОЕ: список для спецификации выходного замера
-                if dpg.does_item_exist("edtSpcOut"):
-                    dpg.configure_item("edtSpcOut", items=specs)
+                self._set_out_spc_items(specs)
 
             if info.get("spc"):
                 dpg.set_value(self._spc_tag(key), info["spc"])
@@ -738,8 +749,7 @@ class SortResultWindow:
             dpg.configure_item("edtSpc", items=specs)
             dpg.configure_item("edtSpc1", items=specs)
             # v НОВОЕ: тот же список - для спецификации выходного замера
-            if dpg.does_item_exist("edtSpcOut"):
-                dpg.configure_item("edtSpcOut", items=specs)
+            self._set_out_spc_items(specs)
             if specs:
                 dpg.set_value("edtSpc", specs[0])
                 dpg.set_value("edtSpc1", specs[0])
@@ -856,6 +866,61 @@ class SortResultWindow:
         pass
 
     # ------------------------------ спецификация выходного замера
+    def _set_out_spc_items(self, specs):
+        """Список спецификаций выхода от типа резонатора.
+
+        Фильтр сбрасывается: список соответствует типу, а не фильтру.
+        """
+        if dpg.does_item_exist("edtSpcOut"):
+            dpg.configure_item("edtSpcOut", items=list(specs or []))
+        if dpg.does_item_exist("edtSpcOutFilter"):
+            dpg.set_value("edtSpcOutFilter", "")
+
+    def _on_out_spc_filter(self, sender=None, app_data=None):
+        """Быстрый фильтр спецификаций выходного замера.
+
+        Как поиск в редакторе спецификаций: подстрока в Name/NameR по
+        ВСЕМ спецификациям (без привязки к типу резонатора). Единственное
+        совпадение выбирается сразу. Пустой фильтр возвращает список по
+        текущему типу резонатора.
+        """
+        if not dpg.does_item_exist("edtSpcOut"):
+            return
+        flt = ""
+        if dpg.does_item_exist("edtSpcOutFilter"):
+            flt = (dpg.get_value("edtSpcOutFilter") or "").strip()
+
+        try:
+            if flt:
+                specs = search_all_specifications(flt)
+            else:
+                specs = load_specifications(dpg.get_value("edtType"))
+        except Exception as e:
+            print(f"[_on_out_spc_filter] error: {e}")
+            traceback.print_exc()
+            self._show_error(f"Ошибка фильтра спецификаций: {e}")
+            return
+
+        dpg.configure_item("edtSpcOut", items=specs)
+
+        if not specs:
+            dpg.set_value("merge_status_text",
+                          f'По фильтру "{flt}" ничего не найдено')
+            return
+        if len(specs) == 1:
+            # единственное совпадение - выбираем сразу
+            dpg.set_value("edtSpcOut", specs[0])
+            self.on_out_spc_change()
+            if self._merged_df is None:
+                dpg.set_value("merge_status_text", f"Выбрано: {specs[0]}")
+            return
+        if flt:
+            dpg.set_value(
+                "merge_status_text",
+                f'Фильтр "{flt}": найдено {len(specs)} - '
+                f'выберите в списке',
+            )
+
     def _sync_out_spc_default(self, spc: str, force: bool = True):
         """Спецификация выходного замера по умолчанию.
 

@@ -180,3 +180,57 @@ class TestCalcGoodDefect(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestSpecQuickFilter(unittest.TestCase):
+    """Быстрый фильтр спецификаций (как поиск в редакторе спецификаций).
+
+    search_all_specifications ищет по ВСЕМ справочнику specification
+    (Name/NameR, без учета регистра), не ограничивая типом резонатора.
+    БД подменяется стабом execute_query.
+    """
+
+    SPECS = [
+        {'Name': 'ТГК-4,8-10', 'NameR': 'ТГК 4.8 МГц 10 пФ'},
+        {'Name': 'ТГК-8,0-12', 'NameR': 'ТГК 8.0 МГц 12 пФ'},
+        {'Name': 'ФГК-3-5',   'NameR': 'ФГК 3 МГц 5 пФ'},
+    ]
+
+    def setUp(self):
+        import pandas as pd
+        self._pd_backup = sort_logic.pd
+        df = pd.DataFrame(self.SPECS)
+        sort_logic.execute_query = lambda *a, **k: df
+
+    def tearDown(self):
+        # execute_query импортирован в sort_logic по имени - восстанавливаем
+        from Temperature_Measure.unite_protokol.db import execute_query
+        sort_logic.execute_query = execute_query
+
+    def test_filter_by_name_substring(self):
+        from Temperature_Measure.unite_protokol.sort_logic import (
+            search_all_specifications, filter_spec_names,
+        )
+        self.assertEqual(
+            filter_spec_names(self.SPECS, '8,0'),
+            [{'Name': 'ТГК-8,0-12', 'NameR': 'ТГК 8.0 МГц 12 пФ'}],
+        )
+        hits = search_all_specifications('ТГК')
+        self.assertEqual(hits, ['ТГК-4,8-10', 'ТГК-8,0-12'])
+
+    def test_filter_by_namer_and_case(self):
+        from Temperature_Measure.unite_protokol.sort_logic import (
+            search_all_specifications, filter_spec_names,
+        )
+        # по NameR, регистр не важен
+        self.assertEqual(search_all_specifications('фгк'), ['ФГК-3-5'])
+        self.assertEqual(search_all_specifications('мгц 10'),
+                         ['ТГК-4,8-10'])
+        self.assertEqual(filter_spec_names(self.SPECS, ''), self.SPECS)
+
+    def test_no_hits_and_limit(self):
+        from Temperature_Measure.unite_protokol.sort_logic import (
+            search_all_specifications,
+        )
+        self.assertEqual(search_all_specifications('нет-такой'), [])
+        self.assertEqual(len(search_all_specifications('ТГК', limit=1)), 1)
