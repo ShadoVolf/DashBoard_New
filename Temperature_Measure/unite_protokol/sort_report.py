@@ -95,12 +95,16 @@ def create_merged_protocol_pdf(
     operator: str = None,
     output_dir: str = None,
     psi_type: str = 'ОТК',
+    spc_name: str = None,
 ) -> str:
     """Создаёт PDF-протокол совмещения (архивный стиль) и открывает его.
 
     measure_id - Measure_ID сохранённого протокола (обязателен -
                  попадает в заголовок PDF и имя файла <measure_id>.pdf).
     psi_type   - 'ПСИ' / 'ОТК' (влияет только на набор норм).
+    spc_name   - спецификация выходного замера; если задана, нормы,
+                 статусы и годные/брак считаются по ней, а не по Spc
+                 из данных (по умолчанию берётся Spc из merged_df).
     В шапке и заголовке печатается Measure_ID, никаких "Совмещение" -
     PDF полностью совпадает с обычным протоколом ПСИ/ОТК.
     """
@@ -119,21 +123,23 @@ def create_merged_protocol_pdf(
             f"Некорректный Measure_ID: {measure_id!r}"
         )
 
-    spc_name = _resolve_spc(merged_df)
-    if not spc_name:
+    # v Спецификация выходного замера: явное значение имеет приоритет
+    resolved = _resolve_spc(merged_df)
+    spc_final = (str(spc_name).strip() if spc_name else '') or resolved
+    if not spc_final:
         raise ValueError("Не удалось определить спецификацию из данных")
 
-    spc_df = load_specification(spc_name)
+    spc_df = load_specification(spc_final)
     if spc_df.empty:
-        raise ValueError(f"Спецификация '{spc_name}' не найдена")
+        raise ValueError(f"Спецификация '{spc_final}' не найдена")
     spc_row = spc_df.iloc[0]
 
     psi_type = psi_type if psi_type in ('ПСИ', 'ОТК') else 'ОТК'
 
-    spc_map = _load_spc_map_for_print(spc_name, psi_type)
+    spc_map = _load_spc_map_for_print(spc_final, psi_type)
     if spc_map is None or spc_map.empty:
         raise ValueError(
-            f"Нормы ({psi_type}) для '{spc_name}' не найдены"
+            f"Нормы ({psi_type}) для '{spc_final}' не найдены"
         )
 
     data_df = build_archive_print_data(merged_df, spc_map)

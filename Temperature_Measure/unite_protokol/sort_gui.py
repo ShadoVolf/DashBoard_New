@@ -29,6 +29,8 @@ from Temperature_Measure.unite_protokol.sort_logic import (
     load_measure_psi_type,
     reserve_measure_id,          # <- NEW
     save_merged_rows,            # <- NEW
+    apply_output_spec,           # <- NEW: спецификация выходного замера
+    calc_good_defect,            # <- NEW: пересчёт годные/брак
 )
 from Archive_View.Archive_Data import (
     load_measure_ids_by_msk, load_archive_by_measure_id,
@@ -89,8 +91,17 @@ def _load_spc_map_for_ui(spc_name: str, psi_type: str):
         from Archive_View.Archive_Data import load_spc_map_for_archive
         from Archive_View.Archive_Helpers import load_spc_map_otk_for_archive
     except ImportError:
-        print()
-
+        try:
+            from Temperature_Measure.Archive.Archive_Data import (
+                load_spc_map_for_archive,
+            )
+            from Temperature_Measure.Archive.Archive_Helpers import (
+                load_spc_map_otk_for_archive,
+            )
+        except ImportError:
+            print("[_load_spc_map_for_ui] не удалось импортировать "
+                  "загрузчики норм спецификации")
+            return None
 
     if psi_type == 'ОТК':
         spc_map = load_spc_map_otk_for_archive(spc_name)
@@ -116,6 +127,8 @@ class SortResultWindow:
         #self._last_saved_id = None
         self._measure_id = None
         self._suppress_cascade = False
+        self._out_spc_touched = False   # ручной выбор спецификации выхода
+        self._good_defect = None        # результат пересчёта годные/брак
 
         self._init_ui()
         self._load_initial_data()
@@ -265,6 +278,23 @@ class SortResultWindow:
                 dpg.add_text("")
                 dpg.add_text("")
                 dpg.add_text("")
+            # v НОВАЯ СТРОКА: спецификация выходного замера + просмотр норм
+            #   По умолчанию следует за спецификацией основного замера,
+            #   но оператор может выбрать другую - тогда при "Объединить"
+            #   годные/брак пересчитываются по её нормам, и протокол
+            #   сохраняется уже с ней.
+            with dpg.table_row():
+                dpg.add_text("Спецификация (выход)")
+                dpg.add_combo(
+                    tag="edtSpcOut", width=-1,
+                    callback=self.on_out_spc_change,
+                )
+                dpg.add_text("")
+                dpg.add_text("")
+                dpg.add_button(
+                    label="Просмотр", width=-1,
+                    callback=lambda s, a: self._on_view_out_spec(),
+                )
             # v НОВАЯ СТРОКА: тип протокола + кнопка "Спецификация"
             with dpg.table_row():
                 dpg.add_text("Тип протокола")
@@ -289,6 +319,11 @@ class SortResultWindow:
             dpg.add_text("Measure_ID:", color=_theme.MUTED_RGB)
             dpg.add_text("-", tag="merge_protocol_text",
                          color=_theme.MUTED_RGB)
+        # v Пересчитанные годные/брак по спецификации выходного замера
+        with dpg.group(horizontal=True):
+            dpg.add_text("Годные/Брак:", color=_theme.MUTED_RGB)
+            dpg.add_text("-", tag="merge_good_defect_text",
+                         color=_theme.OK_RGB)
         with dpg.group(horizontal=True):
             dpg.add_button(label="Просмотр результата",
                            tag="btnOpenMerged",
@@ -644,9 +679,16 @@ class SortResultWindow:
                 specs = load_specifications(info["rtype"])
                 dpg.configure_item("edtSpc", items=specs)
                 dpg.configure_item("edtSpc1", items=specs)
+                # v НОВОЕ: список для спецификации выходного замера
+                if dpg.does_item_exist("edtSpcOut"):
+                    dpg.configure_item("edtSpcOut", items=specs)
 
             if info.get("spc"):
                 dpg.set_value(self._spc_tag(key), info["spc"])
+                # v НОВОЕ: выходная спецификация по умолчанию =
+                #   спецификация основного замера (новый замер - новый выбор)
+                if key == "main":
+                    self._sync_out_spc_default(info["spc"], force=True)
 
             if info.get("msk"):
                 dpg.set_value(self._msk_combo_tag(key), info["msk"])
@@ -695,9 +737,13 @@ class SortResultWindow:
             specs = load_specifications(res_type)
             dpg.configure_item("edtSpc", items=specs)
             dpg.configure_item("edtSpc1", items=specs)
+            # v НОВОЕ: тот же список - для спецификации выходного замера
+            if dpg.does_item_exist("edtSpcOut"):
+                dpg.configure_item("edtSpcOut", items=specs)
             if specs:
                 dpg.set_value("edtSpc", specs[0])
                 dpg.set_value("edtSpc1", specs[0])
+                self._sync_out_spc_default(specs[0], force=True)
                 self.on_spc_change()
                 self.on_spc1_change()
         except Exception as e:
@@ -709,6 +755,9 @@ class SortResultWindow:
         spc = dpg.get_value("edtSpc")
         if not spc:
             return
+        # v НОВОЕ: выходная спецификация по умолчанию следует за основной,
+        #   если оператор не выбрал её вручную
+        self._sync_out_spc_default(spc, force=False)
         try:
             msks = load_msk_from_psidata(spc)
             dpg.configure_item("edtMsk", items=msks)
@@ -805,6 +854,114 @@ class SortResultWindow:
 
     def on_id1_change(self, sender=None, app_data=None):
         pass
+
+    # ------------------------------ спецификация выходного замера
+    def _sync_out_spc_default(self, spc: str, force: bool = True):
+        """Спецификация выходного замера по умолчанию.
+
+        Следует за спецификацией основного замера. force=True (смена типа
+        резонатора / выбор нового основного замера) сбрасывает ручной
+        выбор оператора; force=False не трогает ручной выбор.
+        """
+        if not dpg.does_item_exist("edtSpcOut"):
+            return
+        if force:
+            self._out_spc_touched = False
+        elif self._out_spc_touched:
+            return
+        if spc:
+            dpg.set_value("edtSpcOut", spc)
+
+    def on_out_spc_change(self, sender=None, app_data=None):
+        """Оператор выбрал спецификацию выходного замера вручную."""
+        self._out_spc_touched = True
+        if self._suppress_cascade:
+            return
+        # Уже есть посчитанный результат - он посчитан по прежней
+        # спецификации, требуем пересчёт кнопкой "Объединить".
+        if self._merged_df is not None:
+            for tag in ("btnSaveToDb", "btnPrintPdf", "btnOpenMerged"):
+                if dpg.does_item_exist(tag):
+                    dpg.configure_item(tag, enabled=False)
+            dpg.set_value(
+                "merge_status_text",
+                "Спецификация выходного замера изменена - "
+                "нажмите 'Объединить' для пересчета",
+            )
+
+    def _get_out_spc(self) -> str:
+        """Выбранная спецификация выходного замера (или '')."""
+        if not dpg.does_item_exist("edtSpcOut"):
+            return ""
+        return (dpg.get_value("edtSpcOut") or "").strip()
+
+    def _on_view_out_spec(self):
+        """Нормы выбранной спецификации выходного замера."""
+        out_spc = self._get_out_spc()
+        if not out_spc:
+            self._show_error(
+                'Сначала выберите спецификацию выходного замера '
+                '(combo "Спецификация (выход)").'
+            )
+            return
+
+        psi_type = 'ОТК'
+        if dpg.does_item_exist("psi_type"):
+            psi_type = dpg.get_value("psi_type") or 'ОТК'
+        if psi_type not in ('ПСИ', 'ОТК'):
+            psi_type = 'ОТК'
+
+        try:
+            spc_map = _load_spc_map_for_ui(out_spc, psi_type)
+        except Exception as e:
+            print(f"[_on_view_out_spec] load error: {e}")
+            traceback.print_exc()
+            self._show_error(f"Ошибка загрузки спецификации:\n{e}")
+            return
+
+        if spc_map is None or spc_map.empty:
+            self._show_error(
+                f'Нормы для "{out_spc}" ({psi_type}) не найдены'
+            )
+            return
+
+        self._show_spc_window(out_spc, spc_map, psi_type)
+
+    def _calc_good_defect(self, df, spc_name, psi_type='ОТК'):
+        """Пересчёт годные/брак по нормам выбранной спецификации."""
+        total = int(len(df)) if df is not None else 0
+        result = {'total': total, 'good': 0, 'defect': 0,
+                  'spc': spc_name or '-'}
+        if df is None or df.empty or not spc_name:
+            return result
+        try:
+            spc_map = _load_spc_map_for_ui(spc_name, psi_type)
+        except Exception as e:
+            print(f"[_calc_good_defect] нормы недоступны: {e}")
+            traceback.print_exc()
+            return result
+        if spc_map is None or spc_map.empty:
+            print(f"[_calc_good_defect] нормы для {spc_name!r} "
+                  f"({psi_type}) не найдены")
+            return result
+        counts = calc_good_defect(df, spc_map)
+        counts['spc'] = spc_name
+        return counts
+
+    def _show_good_defect(self, gd):
+        """Строка 'Годные/Брак' в результатах совмещения."""
+        if not dpg.does_item_exist("merge_good_defect_text"):
+            return
+        if not gd or not gd.get('total'):
+            dpg.set_value("merge_good_defect_text", "-")
+            return
+        dpg.set_value(
+            "merge_good_defect_text",
+            f"Годные: {gd.get('good', 0)} | "
+            f"Брак: {gd.get('defect', 0)} "
+            f"(всего {gd.get('total', 0)}, "
+            f"спец. {gd.get('spc', '-')})",
+        )
 
     # ------------------------------------- автоподбор доп. замера
     def on_auto_secondary_toggle(self, sender=None, app_data=None):
@@ -1082,6 +1239,10 @@ class SortResultWindow:
             self._show_error("Заполните основной замер")
             return
 
+        # v НОВОЕ: спецификация выходного замера
+        #   (по умолчанию - спецификация основного замера)
+        out_spc = self._get_out_spc() or spc_main
+
         # v Собираем источники -> Notes
         source_ids = {'main': id_main}
         if dpg.get_value("chkUse1"):
@@ -1094,6 +1255,10 @@ class SortResultWindow:
                 source_ids['old'] = mid3
         self._source_ids = source_ids
         notes = self._build_notes()
+        # v НОВОЕ: выбранная выходная спецификация - в Notes для прослеживаемости
+        if out_spc and out_spc != spc_main:
+            mark = f"Выходная спец.: {out_spc}"
+            notes = f"{notes}; {mark}" if notes else mark
 
         # v Параметры заголовка фиксируем до запуска потока
         program_type = dpg.get_value("program_type") or None
@@ -1103,6 +1268,7 @@ class SortResultWindow:
         self._merged_df = None
         self._protocol_number = None
         self._measure_id = None
+        self._good_defect = None
 
         dpg.configure_item("btnMerge", enabled=False)
         dpg.configure_item("btnSaveToDb", enabled=False)
@@ -1111,6 +1277,7 @@ class SortResultWindow:
         dpg.set_value("progress", 0.0)
         dpg.set_value("merge_status_text", "Выполняется...")
         dpg.set_value("merge_protocol_text", "-")
+        dpg.set_value("merge_good_defect_text", "-")
         dpg.set_value("merge_result_text", "-")
 
         def task():
@@ -1149,6 +1316,27 @@ class SortResultWindow:
                             dpg.get_value("aging_type")]
                         main_df = merge_old(main_df, old_df, aging)
 
+                # v НОВОЕ: спецификация выходного замера.
+                #   Подменяем Spc во всём результате: протокол сохраняется
+                #   уже с ней, печать и предпросмотр считают статусы и
+                #   годные/брак по её нормам.
+                dpg.set_value("progress", 0.8)
+                if out_spc:
+                    main_df = apply_output_spec(main_df, out_spc)
+
+                # v НОВОЕ: пересчёт годные/брак по нормам выбранной
+                #   спецификации (как при печати - через статусы по Spc)
+                psi_type_calc = 'ОТК'
+                if dpg.does_item_exist("psi_type"):
+                    psi_type_calc = dpg.get_value("psi_type") or 'ОТК'
+                if psi_type_calc not in ('ПСИ', 'ОТК'):
+                    psi_type_calc = 'ОТК'
+                self._good_defect = self._calc_good_defect(
+                    main_df, out_spc or spc_main, psi_type_calc)
+                print(f"[merge] годные/брак по спецификации "
+                      f"{out_spc!r} ({psi_type_calc}): "
+                      f"{self._good_defect}")
+
                 self._merged_df = main_df
                 self._protocol_number = self._generate_protocol_number()
 
@@ -1175,6 +1363,7 @@ class SortResultWindow:
                 dpg.set_value("progress", 0.95)
                 dpg.set_value("merge_status_text",
                               f"Готово: {len(main_df)} строк")
+                self._show_good_defect(self._good_defect)
                 dpg.set_value("merge_protocol_text",
                               f"Measure_ID: {self._measure_id}")
                 dpg.configure_item("btnSaveToDb", enabled=True)
@@ -1411,10 +1600,12 @@ class SortResultWindow:
         if self._merged_df is None or self._merged_df.empty:
             self._show_error("Результат пуст")
             return
+        # v НОВОЕ: предпросмотр - по спецификации выходного замера
+        out_spc = self._get_out_spc()
         open_spec_preview(
             title="Предпросмотр результата слияния",
             df=self._merged_df,
-            spc_name=dpg.get_value("edtSpc") or "",
+            spc_name=out_spc or dpg.get_value("edtSpc") or "",
             tag="merged_preview_window",
             note=(f"Протокол N {self._protocol_number or '-'}. "
                   f"Сохранение - по кнопке 'Сохранить в БД'."),
@@ -1757,6 +1948,9 @@ class SortResultWindow:
                 program_type=dpg.get_value("program_type") or None,
                 operator=dpg.get_value("operator") or None,
                 psi_type=psi_type,
+                # v НОВОЕ: печать по спецификации выходного замера -
+                #   годные/брак и статусы в PDF считаются по её нормам
+                spc_name=self._get_out_spc() or None,
             )
             dpg.set_value("merge_result_text", f"PDF сохранён: {path}")
         except Exception as e:
@@ -1897,9 +2091,11 @@ class SortResultWindow:
         self._protocol_number = None
         self._measure_id = None
         self._source_ids = {}
+        self._good_defect = None
         self._loaded = {"main": None, "secondary": None, "old": None}
         dpg.set_value("merge_status_text", "-")
         dpg.set_value("merge_protocol_text", "-")
+        dpg.set_value("merge_good_defect_text", "-")
         dpg.set_value("merge_result_text", "-")
         dpg.configure_item("btnSaveToDb", enabled=False)
         dpg.configure_item("btnPrintPdf", enabled=False)
