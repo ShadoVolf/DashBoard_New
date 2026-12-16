@@ -514,5 +514,147 @@ class TestModeSwitch(unittest.TestCase):
         self.assertEqual(out_leg, ['A-spec', 'Z-spec'])  # sorted by name
 
 
+class TestNormalizeNomId(unittest.TestCase):
+    """Канонизация ID номенклатуры (TM-003)."""
+
+    def setUp(self):
+        self.f = Analyze_Data._normalize_nom_id
+
+    def test_numeric_variants_to_same_string(self):
+        variants = [7279, np.int64(7279), 7279.0, np.float64(7279.0),
+                    '7279', '7279.0', ' 7279 ']
+        normalized = {self.f(v) for v in variants}
+        self.assertEqual(normalized, {'7279'})
+
+    def test_none_and_nan(self):
+        self.assertIsNone(self.f(None))
+        self.assertIsNone(self.f(float('nan')))
+        self.assertIsNone(self.f(np.float64('nan')))
+
+    def test_non_numeric_kept_as_str(self):
+        self.assertEqual(self.f('abc'), 'abc')
+        self.assertEqual(self.f('A-1'), 'A-1')
+
+    def test_fractional_float(self):
+        self.assertEqual(self.f(7279.5), '7279.5')
+
+
+class TestPsiMapDtype(unittest.TestCase):
+    """
+    TM-003: NomenklaturaID в БД - VARCHAR, `номенклатура` из nomeklatura_rk -
+    число. Строгий pandas isin отбрасывал все связки молча
+    (лог: 'номенклатур=6, спецификаций ПСИ=0: []' -> combo 'Нет').
+    """
+
+    def setUp(self):
+        clear_spec_cache()
+
+    def tearDown(self):
+        clear_spec_cache()
+
+    def _cache_with(self, id_values):
+        cache = get_spec_cache()
+        cache.nomeklatura_rk_psi = pd.DataFrame({
+            'NomenklaturaID': id_values,
+            'SpcID': list(range(1, len(id_values) + 1)),
+            'SpcName': [f'Spc{i:02d}' for i in range(1, len(id_values) + 1)],
+        })
+        cache._loaded.add('nomeklatura_rk_psi')
+
+    def test_int_ids_vs_str_column(self):
+        # Воспроизведение дефекта: числовые ids против VARCHAR-колонки.
+        self._cache_with(['7279', '6256', '5390'])
+        res = get_psi_specification([7279, 6256])
+        self.assertEqual(set(res['SpcName']), {'Spc01', 'Spc02'})
+
+    def test_str_ids_vs_int_column(self):
+        # Зеркальный случай: строковые ids, числовая колонка.
+        self._cache_with([7279, 6256])
+        res = get_psi_specification(['7279', '6256'])
+        self.assertEqual(set(res['SpcName']), {'Spc01', 'Spc02'})
+
+    def test_float_string_values_in_column(self):
+        # '7279.0' в VARCHAR (запись через to_sql из float64).
+        self._cache_with(['7279.0', '6256.0'])
+        res = get_psi_specification([7279, 6256])
+        self.assertEqual(set(res['SpcName']), {'Spc01', 'Spc02'})
+
+    def test_no_match_returns_empty_without_crash(self):
+        # Связок действительно нет: пусто, без исключений (фолбэк-SQL
+        # недоступен в тестовом окружении и глотается).
+        self._cache_with(['111', '222'])
+        res = get_psi_specification([7279])
+        self.assertTrue(res.empty)
+
+    def test_result_keeps_requested_order_single_id(self):
+        # Каждая номенклатура находит свою связку.
+        self._cache_with(['7279', '963'])
+        res = get_psi_specification([963, 7279])
+        by_id = dict(zip(res['NomenklaturaID'].map(
+            Analyze_Data._normalize_nom_id), res['SpcName']))
+        self.assertEqual(by_id, {'963': 'Spc02', '7279': 'Spc01'})
+
+
+class TestFindClosestPsiOrder(unittest.TestCase):
+    """find_closest_specs_fast: порядок SpcName по score при разных типах ID."""
+
+    def setUp(self):
+        clear_spec_cache()
+
+    def tearDown(self):
+        clear_spec_cache()
+
+    def test_psi_found_for_int_ids_and_str_column(self):
+        import Analyze_Data as ad
+        df = _nom_df([
+            ('SMD РК379ММ-П-6ДР-32000К Сн=10пФ', 7279, 32_000_000, 10),
+            ('РК379ММ-П-9ДР-32М-3 Сн=20пФ', 5390, 32_000_000, 20),
+            ('РК379М-9АУ-32М', 560, 32_000_000, 0),   # Cn=0 -> отсев PHYSICAL
+        ])
+        row = pd.Series({
+            'Target_Hz': 31_999_834.164,
+            'CL_Metod': 'PHYSICAL',
+            'FL': 31.999834164,
+        })
+        cache = get_spec_cache()
+        cache.nomeklatura_rk_psi = pd.DataFrame({
+            'NomenklaturaID': ['7279', '5390', '560'],
+            'SpcID': [101, 102, 103],
+            'SpcName': ['Спецификация ПСИ 6ДР', 'Спецификация ПСИ 9ДР',
+                        'Спецификация ПСИ серии'],
+        })
+        cache._loaded.add('nomeklatura_rk_psi')
+        res = ad.find_closest_specs_fast(row, df)
+        # Связки ПСИ найдены для обеих принятых номенклатур, порядок по score
+        # (Series позиционный: [0]=Номинал, [1]=Spec_list, [2]=Specs_ID,
+        #  [3]=SpcID, [4]=SpcName)
+        self.assertEqual(res[4],
+                         ['Спецификация ПСИ 6ДР', 'Спецификация ПСИ 9ДР'])
+        self.assertEqual(res[3], [101, 102])
+        # Отсеянная по Cn номенклатура в связки не попадает
+        self.assertNotIn('Спецификация ПСИ серии', res[4])
+
+    def test_psi_miss_logs_and_returns_empty(self):
+        import Analyze_Data as ad
+        df = _nom_df([('A', 7279, 32_000_000, 10)])
+        row = pd.Series({
+            'Target_Hz': 32_000_000,
+            'CL_Metod': 'SERIES',
+            'FL': 0,
+        })
+        cache = get_spec_cache()
+        cache.nomeklatura_rk_psi = pd.DataFrame({
+            'NomenklaturaID': ['111'],
+            'SpcID': [1],
+            'SpcName': ['Other'],
+        })
+        cache._loaded.add('nomeklatura_rk_psi')
+        res = ad.find_closest_specs_fast(row, df)
+        # Номенклатура принята, но связки нет: SpcName пустой список, без краша
+        self.assertEqual(res[1], ['A'])
+        self.assertEqual(res[2], [7279])
+        self.assertEqual(res[4], [])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
