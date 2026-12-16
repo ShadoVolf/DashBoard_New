@@ -1297,7 +1297,20 @@ def generate_virtual_data(
 
                 if base_F_t is not None:
                     if T is not None and abs(T - tnastr) < 0.1:
-                        new_t['F'] = (new_F if new_F is not None else base_F_t)
+                        # Точка настройки: new_F можно подставить только
+                        # если он в той же шкале, что и кривая psidatatemp
+                        # (Series — частотный домен в Гц). При Physical/
+                        # EqReact psidata.F хранится в другой шкале
+                        # (МГц против ppm-отклонений у точек) — подстановка
+                        # ломала точку T=Tnastr: вместо ~-250 ppm уходило
+                        # ~+15 (F из psidata). Тогда масштабируем её той же
+                        # F_ratio, что и остальные точки кривой.
+                        if (new_F is not None
+                                and _same_frequency_domain(
+                                    new_F, base_F_t)):
+                            new_t['F'] = new_F
+                        else:
+                            new_t['F'] = base_F_t * F_ratio
                     else:
                         new_t['F'] = base_F_t * F_ratio
 

@@ -665,6 +665,211 @@ class TestPhysicalFTFromPsidataFn(unittest.TestCase):
 
 
 # ----------------------------------------------------------------------------
+# Шкала колонки F в psidatatemp: точка T=Tnastr должна лежать на кривой
+# (реальный кейс из psidatatemp.xlsx: у виртуального замера 284700 все
+# точки отмасштабированы x1.008, а при T=25 было +14.96 (psidata.F в МГц)
+# вместо -250.9 ppm — «нормальна только точка измерения параметров»).
+# ----------------------------------------------------------------------------
+class TestTempCurveFScaleAtTnastr(unittest.TestCase):
+    """F в точке настройки пишется из psidata.F только при совпадении
+    шкалы с кривой psidatatemp (Series); при Physical/EqReact шкалы
+    разные (МГц против ppm) — точка масштабируется общей F_ratio."""
+
+    def _run(self, load_type, spec_ftxt=None):
+        # кривая psidatatemp в ppm (замер 281672, позиция A1), F@25=-248.909
+        temps = [-50, 25, 70]
+        f_values = [-292.884, -248.909, -232.675]
+        fl_values = [-39.409, 8.749, 27.501]
+        base_temp = pd.DataFrame([
+            {'Measure_ID': 7, 'MSK': 'M1', 'N': '1', 'Temp': t,
+             'F': fv, 'FL': flv, 'R': 2.0, 'Rb': 2.0,
+             'C0': 4.183, 'Cq': 17.3341, 'Q': 85.94, 'L': 0.002}
+            for t, fv, flv in zip(temps, f_values, fl_values)
+        ])
+        base_psi = pd.DataFrame([{
+            'Measure_ID': 7, 'MSK': 'M1', 'File_ID': '', 'Spc': 'SPC1',
+            'N': '1', 'F': 14.84, 'R': 2.022, 'Fn': 8.77258,
+            'Status': 'Годен', 'Status2': 'Good', 'Virtual_Data': 0,
+        }])
+        spec = pd.Series({
+            'NameR': 'RK386', 'Name': 'SPC1', 'Tnastr': 25.0,
+            'LoadType': load_type, 'TCHType': 'по замеру',
+            'FTxt': spec_ftxt,
+            'F': 'True', 'R': 'True',
+            'Fmin': None, 'Fmax': None, 'Rmin': None, 'Rmax': None,
+        })
+
+        saved = {
+            'load_base_psidata': VD.load_base_psidata,
+            'load_base_temp': VD.load_base_temp,
+            'load_spec': VD.load_spec,
+            '_param_table': VD._param_table,
+            '_field_map': VD._field_map,
+        }
+        try:
+            VD.load_base_psidata = lambda mid: base_psi
+            VD.load_base_temp = lambda mid: base_temp
+            VD.load_spec = lambda spc: spec
+            VD._param_table = lambda: pd.DataFrame([
+                {'ID': 1, 'Use': 'F', 'Parameter_Name': 'F',
+                 'Min': 'Fmin', 'Max': 'Fmax'},
+                {'ID': 2, 'Use': 'R', 'Parameter_Name': 'R',
+                 'Min': 'Rmin', 'Max': 'Rmax'},
+            ])
+            VD._field_map = lambda: {'F': 'F', 'R': 'R'}
+            return VD.generate_virtual_data(
+                7, 'VIRT_FSCALE', settings=NO_VARIANCE_SETTINGS)
+        finally:
+            for k, v in saved.items():
+                setattr(VD, k, v)
+
+    def _t25(self, res):
+        return [t for t in res['temp_rows']
+                if abs(t['Temp'] - 25.0) < 0.1][0]
+
+    def test_physical_f_at_tnastr_on_curve(self):
+        # Physical без вариации: вся кривая F переносится как есть,
+        # точка 25C лежит на кривой (-248.909), а не 14.84 (psidata.F)
+        res = self._run('Physical', spec_ftxt=-50.0)
+        self.assertIsNotNone(res)
+        t25 = self._t25(res)
+        self.assertAlmostEqual(t25['F'], -248.909, places=3)
+        # кривая монотонна и без скачков между соседними точками
+        fs = {t['Temp']: t['F'] for t in res['temp_rows']}
+        self.assertGreater(fs[25.0], fs[-50.0])    # рост с температурой
+        self.assertLess(fs[25.0] - fs[-50.0], 50.0)  # шаг ~44, не ~265
+
+    def test_physical_f_curve_scaled_with_ratio(self):
+        # Physical с вариацией (0.8% как у замера 284700): точка Tnastr
+        # масштабируется той же F_ratio, что и остальные точки кривой,
+        # а не подстановкой psidata.F из другой шкалы
+        import random
+
+        temps = [-50, 25, 70]
+        f_values = [-292.884, -248.909, -232.675]
+        fl_values = [-39.409, 8.749, 27.501]
+        base_temp = pd.DataFrame([
+            {'Measure_ID': 7, 'MSK': 'M1', 'N': '1', 'Temp': t,
+             'F': fv, 'FL': flv, 'R': 2.0, 'Rb': 2.0,
+             'C0': 4.183, 'Cq': 17.3341, 'Q': 85.94, 'L': 0.002}
+            for t, fv, flv in zip(temps, f_values, fl_values)
+        ])
+        base_psi = pd.DataFrame([{
+            'Measure_ID': 7, 'MSK': 'M1', 'File_ID': '', 'Spc': 'SPC1',
+            'N': '1', 'F': 14.84, 'R': 2.022, 'Fn': 8.77258,
+            'Status': 'Годен', 'Status2': 'Good', 'Virtual_Data': 0,
+        }])
+        spec = pd.Series({
+            'NameR': 'RK386', 'Name': 'SPC1', 'Tnastr': 25.0,
+            'LoadType': 'Physical', 'TCHType': 'по замеру',
+            'FTxt': -50.0,
+            'F': 'True', 'R': 'True',
+            'Fmin': None, 'Fmax': None, 'Rmin': None, 'Rmax': None,
+        })
+        settings = {
+            'variance': {
+                'preserve_status': False,
+                'max_delta_percent': 0.8,
+                'max_delta_absolute': 0.0,
+                'use_absolute': False,
+                'max_attempts': 1,
+            },
+            'nn': {'mlp_enabled': False, 'autoenc_enabled': False},
+        }
+
+        saved = {
+            'load_base_psidata': VD.load_base_psidata,
+            'load_base_temp': VD.load_base_temp,
+            'load_spec': VD.load_spec,
+            '_param_table': VD._param_table,
+            '_field_map': VD._field_map,
+        }
+        try:
+            VD.load_base_psidata = lambda mid: base_psi
+            VD.load_base_temp = lambda mid: base_temp
+            VD.load_spec = lambda spc: spec
+            VD._param_table = lambda: pd.DataFrame([
+                {'ID': 1, 'Use': 'F', 'Parameter_Name': 'F',
+                 'Min': 'Fmin', 'Max': 'Fmax'},
+                {'ID': 2, 'Use': 'R', 'Parameter_Name': 'R',
+                 'Min': 'Rmin', 'Max': 'Rmax'},
+            ])
+            VD._field_map = lambda: {'F': 'F', 'R': 'R'}
+            random.seed(42)
+            res = VD.generate_virtual_data(
+                7, 'VIRT_FSCALE_VAR', settings=settings)
+        finally:
+            for k, v in saved.items():
+                setattr(VD, k, v)
+
+        self.assertIsNotNone(res)
+        # F_ratio из точки -50 (где подстановки нет): F(-50)/базовое
+        f_m50 = [t for t in res['temp_rows']
+                 if abs(t['Temp'] + 50.0) < 0.1][0]['F']
+        ratio = f_m50 / -292.884
+        self.assertGreater(ratio, 0.99)
+        self.assertLess(ratio, 1.01)
+        # точка Tnastr масштабирована тем же ratio (в ppm-шкале кривой)
+        t25 = self._t25(res)
+        self.assertAlmostEqual(t25['F'], -248.909 * ratio, places=3)
+        # а не psidata.F * ratio (~+15, чужая шкала)
+        self.assertLess(t25['F'], 0.0)
+
+    def test_series_f_at_tnastr_keeps_substitution(self):
+        # Series: psidata.F и кривая psidatatemp.F в одной шкале (Гц) —
+        # подстановка new_F в точке Tnastr сохраняется
+        temps = [-40, 25, 85]
+        base_temp = pd.DataFrame([
+            {'Measure_ID': 7, 'MSK': 'M1', 'N': '1', 'Temp': t,
+             'F': fv, 'FL': fv + 4_000.0, 'R': 100.0, 'Rb': 100.0,
+             'C0': 3.0, 'Cq': 0.02, 'Q': 1000.0, 'L': 0.01}
+            for t, fv in zip(temps, (9_999_990.0, 10_000_000.0,
+                                     10_000_020.0))
+        ])
+        base_psi = pd.DataFrame([{
+            'Measure_ID': 7, 'MSK': 'M1', 'File_ID': '', 'Spc': 'SPC1',
+            'N': '1', 'F': 10_000_000.0, 'R': 100.0, 'Fn': 10_000_000.0,
+            'Status': 'Годен', 'Status2': 'Good', 'Virtual_Data': 0,
+        }])
+        spec = pd.Series({
+            'NameR': 'RK', 'Name': 'SPC1', 'Tnastr': 25.0,
+            'LoadType': 'Series', 'TCHType': 'по замеру',
+            'FTxt': -40.0,
+            'F': 'True', 'R': 'True',
+            'Fmin': None, 'Fmax': None, 'Rmin': None, 'Rmax': None,
+        })
+        saved = {
+            'load_base_psidata': VD.load_base_psidata,
+            'load_base_temp': VD.load_base_temp,
+            'load_spec': VD.load_spec,
+            '_param_table': VD._param_table,
+            '_field_map': VD._field_map,
+        }
+        try:
+            VD.load_base_psidata = lambda mid: base_psi
+            VD.load_base_temp = lambda mid: base_temp
+            VD.load_spec = lambda spc: spec
+            VD._param_table = lambda: pd.DataFrame([
+                {'ID': 1, 'Use': 'F', 'Parameter_Name': 'F',
+                 'Min': 'Fmin', 'Max': 'Fmax'},
+                {'ID': 2, 'Use': 'R', 'Parameter_Name': 'R',
+                 'Min': 'Rmin', 'Max': 'Rmax'},
+            ])
+            VD._field_map = lambda: {'F': 'F', 'R': 'R'}
+            res = VD.generate_virtual_data(
+                7, 'VIRT_FSCALE_SERIES', settings=NO_VARIANCE_SETTINGS)
+        finally:
+            for k, v in saved.items():
+                setattr(VD, k, v)
+
+        self.assertIsNotNone(res)
+        t25 = [t for t in res['temp_rows']
+               if abs(t['Temp'] - 25.0) < 0.1][0]
+        # одна шкала -> new_F (=10 000 000) подставляется как раньше
+        self.assertAlmostEqual(t25['F'], 10_000_000.0, places=3)
+
+
+# ----------------------------------------------------------------------------
 # Двойной критерий выбросов: край монотонной ТЧХ не «лечится»,
 # маркер 100000 и локальный прокол — лечатся.
 # ----------------------------------------------------------------------------
