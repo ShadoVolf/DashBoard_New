@@ -129,3 +129,69 @@
   + `Temperature_Measure/Analyze_Data.py`;
   + `Temperature_Measure/Load_Data.py`;
   + `tests/test_spec_selection.py`.
+
+---
+
+## TM-003 — автоподбор: ПСИ-спецификации найдены на этапе 1 и молча потеряны при маппинге на БД
+
+* **Статус:** ИСПРАВЛЕНО (ветка `fix/tempmeasure-psi-spec-dtype-map`,
+  база `fix/psidatatemp-f-scale-tnastr`).
+* **Симптомы:** автоподбор спецификаций (режим быстрый, Transat,
+  CL_Metod=PHYSICAL) на этапе 1 «номинал» отбирал 6 номенклатур
+  32000000 Гц (id 7279, 6256, 5390, 6272, 963, 2103; у всех Cn>0),
+  но итог печатал «номенклатур=6, спецификаций ПСИ=0: []», после
+  чего этап 2 (температурный профиль) не запускался вовсе (пустой
+  вход), multi-spec не добавлялся и combo получал «Нет». Связки в
+  `nomeklatura_rk_psi` для этих номенклатур в БД есть — то есть
+  спецификации «убирались» кодом, а не отсутствовали в данных.
+* **Причина:** маппинг номенклатур на ПСИ-спецификации сравнивал ID
+  строгими операциями pandas: `df['NomenklaturaID'].isin(id_set)` в
+  `get_psi_specification_fast` и повторный фильтр
+  `df_spc_id['NomenklaturaID'] == nid` при сборке упорядоченного
+  списка в `find_closest_specs_fast`. В БД `NomenklaturaID` —
+  VARCHAR (весь остальной код проекта сравнивает его как строку:
+  `Statistik/Operations.py` делает `str(номенклатура)` перед
+  запросом, `Load_Data.py` подставляет значение в SQL в кавычках),
+  а `номенклатура` из `nomeklatura_rk` приходит числом (int64).
+  pandas `isin`/`==` приводят типы, в отличие от SQL, где MySQL
+  приводит VARCHAR и число при сравнении — поэтому старый
+  SQL-вариант функции работал, а кэшированный pandas-вариант начал
+  молча отбрасывать все связки. Проверено изолированно:
+  `pd.Series(['7279']).isin([7279])` → [False]; int/float/Decimal —
+  совпадают, object(str) — нет. Отсев нигде не логировался, поэтому
+  и выглядел как «спецификаций ПСИ=0» без причины.
+* **Исправление** (`Temperature_Measure/Analyze_Data.py`):
+  + `_normalize_nom_id()` — каноническая строка ID: числовые
+    варианты (int/np.integer, целые float/np.floating, Decimal,
+    строки '7279', '7279.0', ' 7279 ') → '7279'; NaN/None → None;
+    нечисловые → str().strip();
+  + `SpecRefCache.with_normalized_nom_ids()` — добавление колонки
+    `_NomID_norm` к кэшу `nomeklatura_rk_psi` (и к любому фрейму
+    маппинга, включая результаты SQL-фолбэка и тестовые заглушки);
+  + `get_psi_specification_fast` — фильтр кэша по `_NomID_norm`;
+    если кэш не дал совпадений, а ID запрошены — SQL-фолбэк
+    `_psi_sql_fallback` с параметризованным `WHERE NomenklaturaID
+    IN (...)` (мягкое сравнение MySQL как в старом коде); если и
+    фолбэк пуст — диагностический лог `_log_psi_map_miss`
+    (запрошенные ID, размер кэша, dtype и примеры значений
+    NomenklaturaID) вместо молчаливого нуля;
+  + `find_closest_specs_fast` — сборка упорядоченного SpcName/SpcID
+    тоже по канонической форме (`_NomID_norm == _normalize_nom_id`);
+  + `get_psi_specification_legacy` — та же канонизация после SQL.
+* **Проверка:**
+  + юнит-тесты `tests/test_spec_selection.py` (47 шт., все
+    зелёные): новые классы `TestNormalizeNomId` (канонизация),
+    `TestPsiMapDtype` (int-ids против VARCHAR-колонки, зеркальный
+    случай, '7279.0' в VARCHAR, отсутствие связок без краша,
+    порядок результатов), `TestFindClosestPsiOrder` (сквозной
+    прогон `find_closest_specs_fast`: найденные связки в порядке
+    score, отсев по Cn не попадает в связки, пустой маппинг без
+    исключений); прежние 36 тестов без изменений проходят;
+  + симуляция сценария из лога (6 номенклатур 32 МГц + группа
+    Cn=0.0 + далёкие частоты, psi-кэш VARCHAR): старый isin давал
+    0 строк, новый прогон возвращает 6 ПСИ-спецификаций в порядке
+    score: «спецификаций ПСИ=6».
+* **Изменённые файлы:**
+  + `Temperature_Measure/Analyze_Data.py`;
+  + `tests/test_spec_selection.py`;
+  + `Temperature_Measure/ISSUES.md`.

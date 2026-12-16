@@ -1106,6 +1106,32 @@ def get_engine():
     return _engine
 
 
+def _normalize_nom_id(v):
+    """
+    Каноническая строка ID номенклатуры для сравнения (см. ISSUES.md TM-003).
+
+    pandas isin/== строги к типам: int64(7279) не совпадает со строкой '7279'
+    из VARCHAR-колонки NomenklaturaID, и все связки молча отбрасываются.
+    Все ID приводятся к одной строковой форме:
+      int/np.integer/float(целое)/Decimal/'7279'/'7279.0'/' 7279 ' -> '7279';
+      NaN/None -> None; нечисловые значения -> str().strip().
+    """
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, (int, np.integer)):
+        return str(int(v))
+    try:
+        f = float(v)  # np.floating, float, Decimal, числовые строки
+    except (TypeError, ValueError):
+        s = str(v).strip()
+        return s if s else None
+    if np.isnan(f):
+        return None
+    return str(int(f)) if float(f).is_integer() else repr(float(f))
+
+
 class SpecRefCache:
     """
     Кэш справочников на сессию файла.
@@ -1161,9 +1187,25 @@ class SpecRefCache:
         except Exception:
             # fallback если имена колонок отличаются
             df = pd.read_sql_query("SELECT * FROM `nomeklatura_rk_psi` ORDER BY `SpcName`", engine)
+        df = self.with_normalized_nom_ids(df)
         self.nomeklatura_rk_psi = df
         self._loaded.add('nomeklatura_rk_psi')
         print(f'[SpecRefCache] nomeklatura_rk_psi: {len(df)} строк')
+        return df
+
+    @staticmethod
+    def with_normalized_nom_ids(df: pd.DataFrame) -> pd.DataFrame:
+        """
+        Добавляет колонку _NomID_norm (каноническая строка NomenklaturaID).
+        Нужна, т.к. pandas isin/== строги к типам: числовой `номенклатура`
+        из nomeklatura_rk не совпадает с VARCHAR NomenklaturaID (TM-003).
+        """
+        if 'NomenklaturaID' not in df.columns:
+            return df
+        if '_NomID_norm' in df.columns:
+            return df
+        df = df.copy()
+        df['_NomID_norm'] = df['NomenklaturaID'].map(_normalize_nom_id)
         return df
 
     def ensure_spc_special(self) -> pd.DataFrame:
@@ -1590,12 +1632,18 @@ def find_closest_specs_fast(row, df_nom: pd.DataFrame):
     df_spc_id = get_psi_specification_fast(specs_id)
     if not df_spc_id.empty:
         # Порядок номенклатур (лучший score раньше) -> связанные SpcName без дублей.
+        # Сравнение ID в канонической строковой форме: NomenklaturaID в БД -
+        # VARCHAR, `номенклатура` - число; строгий `==` молча терял связки (TM-003).
         seen = set()
         ordered_names = []
         ordered_ids = []
         if 'NomenklaturaID' in df_spc_id.columns:
+            use_norm = '_NomID_norm' in df_spc_id.columns
             for nid in specs_id:
-                sub = df_spc_id[df_spc_id['NomenklaturaID'] == nid]
+                if use_norm:
+                    sub = df_spc_id[df_spc_id['_NomID_norm'] == _normalize_nom_id(nid)]
+                else:
+                    sub = df_spc_id[df_spc_id['NomenklaturaID'] == nid]
                 for _, sr in sub.iterrows():
                     nm = sr['SpcName']
                     if nm not in seen:
@@ -1909,16 +1957,80 @@ def build_ranked_spc_combo_list(row) -> list:
     return result
 
 
+def _psi_sql_fallback(id_norm):
+    """
+    SQL-фолбэк подбора ПСИ, если фильтр кэша не дал совпадений.
+
+    MySQL приводит VARCHAR и число при сравнении (`WHERE NomenklaturaID = 7279`
+    находит '7279'), pandas isin - нет. Фолбэк эмулирует это старое (мягкое)
+    поведение одним параметризованным запросом. Может вернуть пусто, если
+    связок в БД действительно нет.
+    """
+    empty = pd.DataFrame(columns=['NomenklaturaID', 'SpcID', 'SpcName'])
+    try:
+        engine = get_engine()
+        placeholders = ','.join(['%s'] * len(id_norm))
+        sql = (
+            "SELECT `NomenklaturaID`, `SpcID`, `SpcName` "
+            "FROM `nomeklatura_rk_psi` "
+            f"WHERE `NomenklaturaID` IN ({placeholders}) ORDER BY `SpcName`"
+        )
+        df_sql = pd.read_sql_query(sql, engine, params=tuple(id_norm))
+    except Exception as e:
+        print(f'  [PsiMap] SQL-фолбэк недоступен: {e}')
+        return empty
+    if df_sql.empty:
+        return df_sql
+    df_sql = SpecRefCache.with_normalized_nom_ids(df_sql)
+    print(f'  [PsiMap] кэш не дал совпадений, SQL-фолбэк вернул {len(df_sql)} строк')
+    return df_sql
+
+
+def _log_psi_map_miss(spc_id, df_psi):
+    """Диагностика нулевого результата маппинга ПСИ (иначе отсев остаётся молча)."""
+    try:
+        ids = [x for x in (_normalize_nom_id(x) for x in spc_id) if x is not None][:12]
+        sample = df_psi['NomenklaturaID'].head(3).tolist()
+        print(
+            f'  [PsiMap] ВНИМАНИЕ: для номенклатур {ids} в nomeklatura_rk_psi '
+            f'не найдено ни одной связки; кэш {len(df_psi)} строк, '
+            f'dtype NomenklaturaID={df_psi["NomenklaturaID"].dtype}, '
+            f'примеры значений: {sample}'
+        )
+    except Exception as e:
+        print(f'  [PsiMap] ошибка диагностики: {e}')
+
+
 def get_psi_specification_fast(spc_id):
     """
     Спецификации ПСИ для ID номенклатур - фильтр по кэшу (без повторного SQL).
+
+    Сравнение по канонической форме ID (_normalize_nom_id): в БД
+    NomenklaturaID - VARCHAR, а `номенклатура` из nomeklatura_rk приходит
+    числом; строгий pandas isin отбрасывал все строки молча (TM-003).
+    Если кэш не дал совпадений - SQL-фолбэк (мягкое сравнение MySQL),
+    при нуле - диагностический лог.
     """
+    empty = pd.DataFrame(columns=['SpcID', 'SpcName', 'NomenklaturaID'])
     if not spc_id:
-        return pd.DataFrame(columns=['SpcID', 'SpcName', 'NomenklaturaID'])
+        return empty
     df = get_spec_cache().ensure_nomeklatura_rk_psi()
-    cols = [c for c in ('SpcID', 'SpcName', 'NomenklaturaID') if c in df.columns]
-    id_set = set(spc_id)
-    return df[df['NomenklaturaID'].isin(id_set)][cols].copy()
+    if 'NomenklaturaID' not in df.columns:
+        print(f'  [PsiMap] в nomeklatura_rk_psi нет колонки NomenklaturaID '
+              f'(колонки: {list(df.columns)})')
+        return empty
+    df = SpecRefCache.with_normalized_nom_ids(df)
+    cols = [c for c in ('SpcID', 'SpcName', 'NomenklaturaID', '_NomID_norm')
+            if c in df.columns]
+    id_norm = [x for x in (_normalize_nom_id(x) for x in spc_id) if x is not None]
+    res = df[df['_NomID_norm'].isin(set(id_norm))][cols].copy()
+    if res.empty and id_norm:
+        res = _psi_sql_fallback(id_norm)
+        if not res.empty:
+            res = res[cols]
+    if res.empty:
+        _log_psi_map_miss(spc_id, df)
+    return res
 
 
 def get_nominal_fast(df_data: pd.DataFrame, machine_type: str):
@@ -2011,9 +2123,15 @@ def find_closest_specs_legacy(row, df_nom: pd.DataFrame):
 
 
 def get_psi_specification_legacy(spc_id):
-    """Полный SQL nomeklatura_rk_psi на каждый вызов."""
+    """Полный SQL nomeklatura_rk_psi на каждый вызов.
+
+    Сравнение ID - по канонической строковой форме (_normalize_nom_id):
+    строгий pandas isin не совмещал VARCHAR NomenklaturaID с числовой
+    `номенклатура` и молча отбрасывал все связки (TM-003).
+    """
+    empty = pd.DataFrame(columns=['SpcID', 'SpcName', 'NomenklaturaID'])
     if not spc_id:
-        return pd.DataFrame(columns=['SpcID', 'SpcName', 'NomenklaturaID'])
+        return empty
     engine = get_shared_engine()
     try:
         sql = (
@@ -2025,8 +2143,18 @@ def get_psi_specification_legacy(spc_id):
         df = pd.read_sql_query(
             "SELECT * FROM `nomeklatura_rk_psi` ORDER BY `SpcName`", engine
         )
-    cols = [c for c in ('SpcID', 'SpcName', 'NomenklaturaID') if c in df.columns]
-    return df[df['NomenklaturaID'].isin(spc_id)][cols].copy()
+    if 'NomenklaturaID' not in df.columns:
+        print(f'  [PsiMap] в nomeklatura_rk_psi нет колонки NomenklaturaID '
+              f'(колонки: {list(df.columns)})')
+        return empty
+    df = SpecRefCache.with_normalized_nom_ids(df)
+    cols = [c for c in ('SpcID', 'SpcName', 'NomenklaturaID', '_NomID_norm')
+            if c in df.columns]
+    id_norm = [x for x in (_normalize_nom_id(x) for x in spc_id) if x is not None]
+    res = df[df['_NomID_norm'].isin(set(id_norm))][cols].copy()
+    if res.empty:
+        _log_psi_map_miss(spc_id, df)
+    return res
 
 
 def get_multy_spec_legacy(row):
