@@ -274,6 +274,131 @@ class TestArchivePrepareTemperatures(unittest.TestCase):
 
 
 # ----------------------------------------------------------------------------
+# Нормировка значений к температуре настройки (Fn)
+# ----------------------------------------------------------------------------
+class TestTnastrNormalization(unittest.TestCase):
+    """Распечатка температур: значения нормируются к Fn.
+
+    Как в Temperature_Measure (add_f_25): на температуре настройки
+    должно получаться значение, близкое к 0, остальные точки -
+    относительно температуры настройки.
+    """
+
+    def test_values_normalized_to_tnastr(self):
+        # Кривая FL со сдвигом +5 ppm при 25 C (статическое отклонение
+        # от номинала): до исправления печатались сырые значения,
+        # в точке настройки 5.0 вместо ~0.
+        df = _make_temps([-25.0, 5.0, 65.0])
+        spc = _make_spc_row('Physical')
+        out = AD.prepare_temperatures_for_pdf(df, 25.0, spc)
+        self.assertFalse(out.empty)
+        by_temp = dict(zip(out['Temps'].round(0), out['F_']))
+        # в точке настройки - близкое к 0
+        self.assertAlmostEqual(by_temp[25.0], 0.0, places=6)
+        # остальные точки - относительно температуры настройки
+        self.assertAlmostEqual(by_temp[-40.0], -30.0, places=6)
+        self.assertAlmostEqual(by_temp[85.0], 60.0, places=6)
+        # f_center - опорное значение кривой на температуре настройки
+        self.assertAlmostEqual(float(out['f_center'].iloc[0]), 5.0, places=6)
+
+    def test_series_curve_normalized(self):
+        df = _make_temps([-10.0, 0.0, 20.0])
+        df['F'] = [-5.0, 3.0, 17.0]   # кривая F со сдвигом +3 при 25 C
+        spc = _make_spc_row('Series')
+        out = AD.prepare_temperatures_for_pdf(df, 25.0, spc)
+        by_temp = dict(zip(out['Temps'].round(0), out['F_']))
+        self.assertAlmostEqual(by_temp[25.0], 0.0, places=6)
+        self.assertAlmostEqual(by_temp[-40.0], -8.0, places=6)
+        self.assertAlmostEqual(by_temp[85.0], 14.0, places=6)
+
+    def test_normalized_series_f_column_unchanged(self):
+        # F_ в psidatatemp уже нормирован (Temperature_Measure):
+        # повторная нормировка ничего не меняет (в точке опоры ~0).
+        df = _make_temps([-30.0, 0.0, 60.0]).rename(columns={'F': 'F_'})
+        df['F_'] = [-30.0, 0.0, 60.0]
+        spc = _make_spc_row('Series')
+        out = AD.prepare_temperatures_for_pdf(df, 25.0, spc)
+        by_temp = dict(zip(out['Temps'].round(0), out['F_']))
+        self.assertAlmostEqual(by_temp[25.0], 0.0, places=6)
+        self.assertAlmostEqual(by_temp[-40.0], -30.0, places=6)
+        self.assertAlmostEqual(by_temp[85.0], 60.0, places=6)
+
+    def test_tnastr_point_missing_interpolated(self):
+        # Точки настройки (25 C) в профиле нет: опора берётся из
+        # полинома аппроксимации (как в add_f_25), значения в точке
+        # настройки всё равно ~0.
+        rows = []
+        curves = {'F': [-15.0, 25.0]}
+        for i, temp in enumerate((-40, 85)):
+            rows.append({'Measure_ID': 7, 'MSK': 'M1', 'N': 'TX0001',
+                         'Temp': temp, 'R': 100.0,
+                         'F': curves['F'][i]})
+        df = pd.DataFrame(rows)
+        out = AD.prepare_temperatures_for_pdf(df, 25.0,
+                                              _make_spc_row('Series'))
+        self.assertFalse(out.empty)
+        # линейная интерполяция в 25 C: -15 + (25+40)/(85+40)*40 = 5.8
+        self.assertAlmostEqual(float(out['f_center'].iloc[0]), 5.8, places=6)
+        for _, row in out.iterrows():
+            self.assertAlmostEqual(
+                row['F_'],
+                (curves['F'][0] if row['Temps'] == -40 else curves['F'][1])
+                - 5.8, places=6)
+
+    def test_single_point_zeroed(self):
+        # Одна точка - принимается за опору, значение становится 0
+        # (как в add_f_25: "одна точка: берём её как опорную, F_ = 0").
+        df = _make_temps([0.0, 0.0, 0.0]).iloc[[1]].reset_index(drop=True)
+        df['Temps'] = 25.0
+        out = AD.prepare_temperatures_for_pdf(df, 25.0,
+                                              _make_spc_row('Series'))
+        self.assertFalse(out.empty)
+        self.assertAlmostEqual(float(out['F_'].iloc[0]), 0.0, places=6)
+
+    def test_same_positions_different_measures_not_mixed(self):
+        # Распечатка по нескольким замерам: одинаковые позиции разных
+        # замеров нормируются независимо (Measure_ID в ключе группы).
+        rows = []
+        for mid, offset in ((1, 0.0), (2, 10.0)):
+            for i, temp in enumerate((-40, 25, 85)):
+                rows.append({'Measure_ID': mid, 'MSK': 'M1',
+                             'N': 'TX0001', 'Temp': temp, 'R': 100.0,
+                             'F': [-10.0 + offset, 0.0 + offset,
+                                   20.0 + offset][i]})
+        df = pd.DataFrame(rows)
+        out = AD.prepare_temperatures_for_pdf(df, 25.0,
+                                              _make_spc_row('Series'))
+        self.assertFalse(out.empty)
+        for mid, grp in out.groupby('Measure_ID'):
+            at_nastr = grp.loc[grp['Temps'].round(0) == 25.0, 'F_']
+            self.assertAlmostEqual(float(at_nastr.iloc[0]), 0.0, places=6,
+                                   msg=f'Measure_ID={mid}')
+            self.assertAlmostEqual(
+                float(grp.loc[grp['Temps'].round(0) == -40.0, 'F_'].iloc[0]),
+                -10.0, places=6, msg=f'Measure_ID={mid}')
+
+    def test_polynom_degree_from_spec(self):
+        # Степень полинома берётся из поля polinom спецификации:
+        # парабола (polinom=2) на 3 точках проходит через них точно,
+        # и опора на 25 C ровно 0; МНК-прямая (polinom=1) даёт другую
+        # опору - значение LSQ-линии в точке 25 C.
+        df = _make_temps([-30.0, 0.0, 60.0])
+        spc = _make_spc_row('Physical')
+
+        spc['polinom'] = 2
+        out2 = AD.prepare_temperatures_for_pdf(df, 25.0, spc)
+        self.assertAlmostEqual(float(out2['f_center'].iloc[0]), 0.0,
+                               places=6)
+
+        # МНК-прямая по точкам (-40,-30), (25,0), (85,60):
+        # b = 16800/23450, f(25) = 5250/469 ~= 11.194
+        spc['polinom'] = 1
+        out1 = AD.prepare_temperatures_for_pdf(df, 25.0, spc)
+        self.assertAlmostEqual(float(out1['f_center'].iloc[0]),
+                               5250.0 / 469.0, places=6)
+
+
+# ----------------------------------------------------------------------------
 # TempOutlier_Correction.metrics
 # ----------------------------------------------------------------------------
 class TestTocCurveMetrics(unittest.TestCase):

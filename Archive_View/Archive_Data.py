@@ -1608,6 +1608,49 @@ def load_archive_temperatures(measure_id=None, msk=None) -> pd.DataFrame:
         return pd.DataFrame()
 
 
+def _tnastr_reference(values, temps, t_ref: float, degree: int = 3) -> float:
+    """
+    Опорное значение частотной кривой на температуре настройки (Fn).
+
+    Алгоритм повторяет add_f_25 (Temperature_Measure/Make_Measure.py):
+      - нет валидных точек -> NaN;
+      - одна точка или одна уникальная температура -> её значение
+        (одноточечный замер принимается за опору, F_ = 0);
+      - полином степени min(degree, точек-1, уникальных температур-1)
+        в точке t_ref (степень - поле polinom спецификации);
+      - полином не удался -> значение в точке с Temps == t_ref;
+      - иначе значение ближайшей к t_ref точки.
+    """
+    import numpy as np
+
+    pts = pd.DataFrame({
+        't': pd.to_numeric(temps, errors='coerce'),
+        'f': pd.to_numeric(values, errors='coerce'),
+    }).dropna()
+    if pts.empty:
+        return float('nan')
+    if len(pts) == 1 or pts['t'].nunique() == 1:
+        return float(pts['f'].iloc[0])
+
+    n_eff = min(int(degree), len(pts) - 1, pts['t'].nunique() - 1)
+    if n_eff < 1:
+        n_eff = 1
+    try:
+        coeffs = np.polyfit(pts['t'].to_numpy(dtype=float),
+                            pts['f'].to_numpy(dtype=float), n_eff)
+        ref = float(np.polyval(coeffs, t_ref))
+        if np.isfinite(ref):
+            return ref
+    except (ValueError, TypeError, np.linalg.LinAlgError):
+        pass
+
+    exact = pts[np.isclose(pts['t'], t_ref)]
+    if not exact.empty:
+        return float(exact['f'].iloc[0])
+    idx = (pts['t'] - t_ref).abs().idxmin()
+    return float(pts.loc[idx, 'f'])
+
+
 def prepare_temperatures_for_pdf(df_temp: pd.DataFrame,
                                  t_ref: float,
                                  spc_row=None) -> pd.DataFrame:
@@ -1621,7 +1664,13 @@ def prepare_temperatures_for_pdf(df_temp: pd.DataFrame,
         (группировка в create_measurements_table пойдёт по номерам);
       - колонка частоты ТЧХ выбирается по типу измерения спецификации:
         PHYSICAL (физическая нагрузочная ёмкость) -> FL, остальные -> F.
-        Эталон - Temperature_Measure (add_f_25 + MEASURE_DATA.LoadType_Dict).
+        Эталон - Temperature_Measure (add_f_25 + MEASURE_DATA.LoadType_Dict);
+      - значения нормируются к температуре настройки (Fn): по каждому
+        резонатору вычисляется опорное значение f_center на Tnastr
+        (полином аппроксимации - как в add_f_25), печатается
+        F_ = F(T) - f_center. На температуре настройки получается
+        значение, близкое к 0, остальные точки - относительно
+        температуры настройки (как в распечатке Temperature_Measure).
     """
     if df_temp is None or df_temp.empty:
         return pd.DataFrame()
@@ -1699,15 +1748,47 @@ def prepare_temperatures_for_pdf(df_temp: pd.DataFrame,
     except (TypeError, ValueError):
         t_ref = 25.0
 
-    for pos in result['Positions'].dropna().unique():
-        mask = result['Positions'] == pos
-        sub = result[mask].copy()
-        if sub.empty:
-            continue
-        sub['_dt'] = (sub['Temps'] - t_ref).abs()
-        idx = sub['_dt'].idxmin()
-        if pd.notna(idx):
-            result.loc[mask, 'f_center'] = sub.loc[idx, 'F_']
+    # Степень полинома аппроксимации - поле polinom спецификации
+    # (get_spc_base_temps -> add_f_25(N=polinom) в Temperature_Measure),
+    # по умолчанию 3 - как в add_f_25.
+    poly_degree = 3
+    if spc_row is not None:
+        try:
+            _pn = spc_row.get('polinom', None)
+        except (AttributeError, TypeError):
+            _pn = None
+        if _pn is not None and str(_pn).strip() != '':
+            try:
+                _pn_f = float(str(_pn).replace(',', '.'))
+                if np.isfinite(_pn_f) and _pn_f >= 1:
+                    poly_degree = int(_pn_f)
+            except (ValueError, TypeError):
+                pass
+
+    # Опорное значение (Fn) считается по каждому резонатору: Positions
+    # внутри замера. Measure_ID в ключе группировки не даёт смешать
+    # одинаковые позиции разных замеров при распечатке по списку
+    # Measure_ID.
+    if 'Measure_ID' in result.columns:
+        result['_tref_grp'] = (result['Measure_ID'].astype(str) + '|'
+                               + result['Positions'].astype(str))
+    else:
+        result['_tref_grp'] = result['Positions'].astype(str)
+
+    for _grp_key, grp in result.groupby('_tref_grp', sort=False):
+        ref = _tnastr_reference(grp['F_'], grp['Temps'], t_ref, poly_degree)
+        if pd.notna(ref):
+            result.loc[grp.index, 'f_center'] = ref
+    result.drop(columns=['_tref_grp'], inplace=True)
+
+    # Нормировка к температуре настройки - как F_ в Temperature_Measure:
+    # F_ = F(T) - f_center. На температуре настройки получается значение,
+    # близкое к 0, остальные точки - относительно температуры настройки.
+    # Если опору вычислить не удалось (нет валидных точек), значения
+    # остаются как есть.
+    _has_ref = result['f_center'].notna() & result['F_'].notna()
+    result.loc[_has_ref, 'F_'] = (result.loc[_has_ref, 'F_']
+                                  - result.loc[_has_ref, 'f_center'])
 
     if 'f_interp' not in result.columns:
         result['f_interp'] = result['F_']
