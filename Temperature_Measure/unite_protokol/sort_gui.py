@@ -279,15 +279,28 @@ class SortResultWindow:
                 dpg.add_text("")
                 dpg.add_text("")
                 dpg.add_text("")
+            # v НОВАЯ СТРОКА: каскад "тип -> спецификация" для выходного
+            #   замера - как каскадный поиск в Архиве (archive_view):
+            #   список спецификаций = specification WHERE NameR = тип.
+            #   По умолчанию тип выхода = тип основного замера, но его
+            #   можно сменить: у эталонных замеров по их типу грузятся
+            #   только эталонные спецификации, а общие - по типу.
+            with dpg.table_row():
+                dpg.add_text("Тип (выход)")
+                dpg.add_combo(
+                    tag="edtTypeOut", width=-1,
+                    callback=self.on_out_type_change,
+                )
+                dpg.add_text("")
+                dpg.add_text("")
+                dpg.add_text("")
             # v НОВАЯ СТРОКА: спецификация выходного замера + просмотр норм
             #   По умолчанию следует за спецификацией основного замера,
             #   но оператор может выбрать другую - тогда при "Объединить"
             #   годные/брак пересчитываются по её нормам, и протокол
             #   сохраняется уже с ней.
             #   Быстрый фильтр (как в редакторе спецификаций): подстрока
-            #   по Name/NameR среди ВСЕХ спецификаций - выходной замер
-            #   может вестись по спец. другого типа, которой нет в
-            #   списке по типу резонатора. Enter или "Найти".
+            #   по Name/NameR среди ВСЕХ спецификаций. Enter или "Найти".
             with dpg.table_row():
                 dpg.add_text("Спецификация (выход)")
                 dpg.add_combo(
@@ -691,7 +704,11 @@ class SortResultWindow:
                 specs = load_specifications(info["rtype"])
                 dpg.configure_item("edtSpc", items=specs)
                 dpg.configure_item("edtSpc1", items=specs)
-                # v НОВОЕ: список для спецификации выходного замера
+                # v НОВОЕ: каскад выхода следует за типом основного замера
+                #   (у эталонных замеров в списке будут эталонные
+                #   спецификации - оператор может сменить тип вручную)
+                if dpg.does_item_exist("edtTypeOut"):
+                    dpg.set_value("edtTypeOut", info["rtype"])
                 self._set_out_spc_items(specs)
 
             if info.get("spc"):
@@ -731,6 +748,9 @@ class SortResultWindow:
         try:
             types = load_resonator_types()
             dpg.configure_item("edtType", items=types)
+            # v НОВОЕ: тот же справочник типов - для каскада выхода
+            if dpg.does_item_exist("edtTypeOut"):
+                dpg.configure_item("edtTypeOut", items=types)
             if types:
                 dpg.set_value("edtType", types[0])
                 self.on_type_change()
@@ -748,7 +768,10 @@ class SortResultWindow:
             specs = load_specifications(res_type)
             dpg.configure_item("edtSpc", items=specs)
             dpg.configure_item("edtSpc1", items=specs)
-            # v НОВОЕ: тот же список - для спецификации выходного замера
+            # v НОВОЕ: тот же список - для спецификации выходного замера,
+            #   тип выхода следует за основным (каскад как в Архиве)
+            if dpg.does_item_exist("edtTypeOut"):
+                dpg.set_value("edtTypeOut", res_type)
             self._set_out_spc_items(specs)
             if specs:
                 dpg.set_value("edtSpc", specs[0])
@@ -876,13 +899,44 @@ class SortResultWindow:
         if dpg.does_item_exist("edtSpcOutFilter"):
             dpg.set_value("edtSpcOutFilter", "")
 
+    def on_out_type_change(self, sender=None, app_data=None):
+        """Каскад "тип -> спецификация" для выходного замера.
+
+        Как каскадный поиск в Архиве (archive_view.on_type_changed):
+        список спецификаций = specification WHERE NameR = тип. Выбор
+        типа выхода - явное действие оператора, поэтому ручной выбор
+        фиксируется (не перетирается сменой основной спецификации).
+        """
+        if self._suppress_cascade:
+            return
+        if dpg.does_item_exist("edtTypeOut"):
+            self._out_spc_touched = True
+        rtype = dpg.get_value("edtTypeOut") if dpg.does_item_exist(
+            "edtTypeOut") else ""
+        try:
+            specs = load_specifications(rtype)
+        except Exception as e:
+            self._show_error(f"Ошибка загрузки спецификаций: {e}")
+            return
+        self._set_out_spc_items(specs)
+        if specs:
+            dpg.set_value("edtSpcOut", specs[0])
+            self.on_out_spc_change()
+            if self._merged_df is None:
+                dpg.set_value("merge_status_text",
+                              f"Спецификации типа {rtype}: {len(specs)}")
+        else:
+            dpg.set_value("edtSpcOut", "")
+            dpg.set_value("merge_status_text",
+                          f'Для типа "{rtype}" спецификаций нет')
+
     def _on_out_spc_filter(self, sender=None, app_data=None):
         """Быстрый фильтр спецификаций выходного замера.
 
         Как поиск в редакторе спецификаций: подстрока в Name/NameR по
         ВСЕМ спецификациям (без привязки к типу резонатора). Единственное
         совпадение выбирается сразу. Пустой фильтр возвращает список по
-        текущему типу резонатора.
+        текущему типу выхода (каскад, как в Архиве).
         """
         if not dpg.does_item_exist("edtSpcOut"):
             return
@@ -894,7 +948,12 @@ class SortResultWindow:
             if flt:
                 specs = search_all_specifications(flt)
             else:
-                specs = load_specifications(dpg.get_value("edtType"))
+                # каскад: тип выхода, при отсутствии - основной тип
+                rtype = ""
+                if dpg.does_item_exist("edtTypeOut"):
+                    rtype = dpg.get_value("edtTypeOut") or ""
+                specs = load_specifications(
+                    rtype or dpg.get_value("edtType"))
         except Exception as e:
             print(f"[_on_out_spc_filter] error: {e}")
             traceback.print_exc()
