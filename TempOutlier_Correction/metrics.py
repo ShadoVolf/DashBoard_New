@@ -14,6 +14,11 @@ Mono, Slope, Tmax, Tmin, Turnover.
   - Mono = максимальное отклонение кривой от аппроксимации;
   - Tmax / Tmin = температуры первого и второго экстремума
     (как extr_1 / extr_2 в Make_Measure).
+
+Колонка частоты кривой (f_col) выбирается по LoadType спецификации:
+  PHYSICAL (физическая нагрузочная ёмкость) -> FL, остальные -> F
+  (Utils.LoadType_Utils.pick_frequency_column, как add_f_25 в
+  Temperature_Measure).
 """
 
 from __future__ import annotations
@@ -24,6 +29,22 @@ import numpy as np
 import pandas as pd
 
 from .constants import OUTLIER_MARKER
+
+
+def resolve_curve_f_col(temps_df: Optional[pd.DataFrame],
+                        spec: Optional[Dict[str, Any]]) -> str:
+    """Колонка частоты кривой ТЧХ (F/FL) по LoadType спецификации.
+
+    PHYSICAL -> FL (с фолбэком на F, если FL пуста/отсутствует);
+    остальные -> F. Возвращает имя колонки или 'F' по умолчанию.
+    """
+    from Utils.LoadType_Utils import pick_frequency_column
+
+    load_type = (spec or {}).get("load_type")
+    col, note = pick_frequency_column(temps_df, load_type)
+    if note:
+        print(f"[TOC] f_col: {note}", flush=True)
+    return col or "F"
 
 
 def _clean_series(temps: np.ndarray, values: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
@@ -467,9 +488,12 @@ def build_summary_table(
             if nn:
                 psi_by_n[nn] = prow
 
+    # PHYSICAL -> FL, остальные -> F (как add_f_25 в Temperature_Measure)
+    f_col = resolve_curve_f_col(temps_df, spec)
+
     for n in numbers:
         tsub = _temps_for_number(temps_df, n, measure_id)
-        m = compute_curve_metrics(tsub, spec=spec)
+        m = compute_curve_metrics(tsub, f_col=f_col, spec=spec)
         prow = psi_by_n.get(n)
         status = prow.get("Status") if prow is not None else None
         row = {"N": n, "Measure_ID": measure_id, "Status": status}
@@ -489,10 +513,13 @@ def apply_metrics_to_psidata(
     if out.empty:
         return out
 
+    # PHYSICAL -> FL, остальные -> F (как add_f_25 в Temperature_Measure)
+    f_col = resolve_curve_f_col(temps_df, spec)
+
     for idx, prow in out.iterrows():
         n = str(prow.get("N") or "").strip().upper()
         tsub = _temps_for_number(temps_df, n, measure_id)
-        m = compute_curve_metrics(tsub, spec=spec)
+        m = compute_curve_metrics(tsub, f_col=f_col, spec=spec)
         for metric in _WRITE_ALIAS:
             _write_metric(out, idx, metric, m.get(metric))
 

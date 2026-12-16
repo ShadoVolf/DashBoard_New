@@ -1614,16 +1614,21 @@ def prepare_temperatures_for_pdf(df_temp: pd.DataFrame,
     """
     Готовит данные для Report.generate_pdf.
 
-    В таблице температур (см. graph/logic.py) есть только N, Temp, F, FL, R, ...
+    В таблице температур (psidatatemp) есть N, Temp, F, FL, R, ...
     без Position/Positions. Поэтому:
       - универсально ищем колонки по вариантам имён;
       - если Positions нет, но есть N/Numbers - используем его
-        (группировка в create_measurements_table пойдёт по номерам).
+        (группировка в create_measurements_table пойдёт по номерам);
+      - колонка частоты ТЧХ выбирается по типу измерения спецификации:
+        PHYSICAL (физическая нагрузочная ёмкость) -> FL, остальные -> F.
+        Эталон - Temperature_Measure (add_f_25 + MEASURE_DATA.LoadType_Dict).
     """
     if df_temp is None or df_temp.empty:
         return pd.DataFrame()
 
     import numpy as np
+
+    from Utils.LoadType_Utils import pick_frequency_column
 
     print(f"[Archive] temperatures columns: {df_temp.columns.tolist()}")
 
@@ -1638,8 +1643,28 @@ def prepare_temperatures_for_pdf(df_temp: pd.DataFrame,
     pos_c = _find_col(['Positions', 'Position', 'position', 'pos'])
     num_c = _find_col(['Numbers', 'N', 'n', 'Number'])
     temp_c = _find_col(['Temps', 'Temp', 'temp', 'TEMP', 'Temperature'])
-    f_c = _find_col(['F_', 'F', 'f', 'Fs', 'FS'])
     r_c = _find_col(['R', 'r', 'Res', 'Resistance'])
+
+    # Колонка частоты ТЧХ: F или FL - по LoadType спецификации
+    # (PHYSICAL -> FL, остальные -> F). Раньше всегда бралась F, из-за чего
+    # для резонаторов с физической нагрузочной ёмкостью распечатка
+    # температур выводила не ту кривую.
+    load_type = ''
+    if spc_row is not None:
+        try:
+            load_type = spc_row.get('LoadType', '')
+        except (AttributeError, TypeError):
+            load_type = ''
+    f_c, freq_note = pick_frequency_column(
+        result, load_type,
+        f_candidates=['F_', 'F', 'f', 'Fs', 'FS'],
+        fl_candidates=['FL', 'Fl', 'fl'],
+    )
+    if freq_note:
+        print(f"[Archive] {freq_note}")
+    if f_c is None:
+        print(f"[Archive] Нет частотной колонки F/FL в температурных "
+              f"данных: {result.columns.tolist()}")
 
     rename = {}
     if pos_c and pos_c != 'Positions':
