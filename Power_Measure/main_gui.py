@@ -18,6 +18,7 @@ import os
 
 from Temperature_Measure import _layout
 from theme_settings import ui_theme
+from Utils import screen_geometry
 from .measurement_engine import MeasurementEngine
 from . import db_helper as db
 from . import relay_switch_m as rsm
@@ -2599,12 +2600,17 @@ def main():
     log.info("Основной монитор: %dx%d",
              primary_monitor.width, primary_monitor.height)
 
+    # Вьюпорт в пределах рабочей области (монитор минус панель задач):
+    # иначе Windows при максимизации разворачивает окно ПОВЕРХ панели
+    # задач и нижняя часть интерфейса пропадает из вида.
+    vp_x, vp_y, vp_w, vp_h = screen_geometry.safe_viewport_geometry(
+        primary_monitor)
     dpg.create_viewport(
         title='RT - Montage Control',
-        width=primary_monitor.width,
-        height=primary_monitor.height,
-        x_pos=primary_monitor.x,
-        y_pos=primary_monitor.y,
+        width=vp_w,
+        height=vp_h,
+        x_pos=vp_x,
+        y_pos=vp_y,
     )
 
     app = App()

@@ -16,6 +16,7 @@ from Authorization.Login import is_barCode_exist
 from Authorization.Login import add_login_window
 from Main_Menu import create_main_menu
 import window_settings
+from Utils import screen_geometry
 
 dpg.create_context()
 
@@ -103,7 +104,17 @@ if update_info:
 
 '''*****************************************************************************************************************'''
 
-dpg.create_viewport(title='MORION RESONATORS', width=monitors[0].width, height=monitors[0].height, x_pos=0, y_pos=0)
+# Вьюпорт создаётся в пределах рабочей области экрана (монитор минус
+# панель задач): окно размером с весь монитор Windows считает
+# «перекрывающим экран» и при максимизации разворачивает его ПОВЕРХ
+# панели задач - нижняя часть интерфейса пропадала из вида.
+viewport_x, viewport_y, viewport_width, viewport_height = \
+    screen_geometry.safe_viewport_geometry(monitors[0])
+dpg.create_viewport(title='MORION RESONATORS',
+                    width=viewport_width,
+                    height=viewport_height,
+                    x_pos=viewport_x,
+                    y_pos=viewport_y)
 # Получение размеров экрана
 screen_width = dpg.get_viewport_width()
 screen_height = dpg.get_viewport_height()
@@ -135,7 +146,14 @@ window_settings.apply_all()
 dpg.setup_dearpygui()
 dpg.show_viewport()
 def _on_viewport_resize(sender=None, app_data=None):
-    # Импорт внутри функции — модуль опционален
+    # Страховка: клиентская область вьюпорта не должна выходить за
+    # рабочую область экрана (панель задач Windows), иначе интерфейс
+    # скрывается под панелью задач.
+    try:
+        screen_geometry.clamp_viewport_to_work_area(monitors[0])
+    except Exception:
+        pass
+    # Импорт внутри функции - модуль опционален
     try:
         from ResonatorGraph.ui import _apply_layout
         _apply_layout()
