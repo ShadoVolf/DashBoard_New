@@ -162,9 +162,11 @@ def _select_base_nominal(base_row, temp_group, tch_field, tnastr):
       1. Fn из таблицы psidatatemp в точке настройки Tnastr
          (актуальная центральная частота ТЧХ — «можно брать её»);
       2. Fn из psidatatemp по любой точке изделия (Fn у точек один);
-      3. значение поля ТЧХ (F для Series, FL для EqReact и прочих)
+      3. Fn из базовой строки psidata — тот же stored-номинал прибора:
+         отклонения FT/Fmax/Fmin в приборе считаются относительно него
+         (проверено на реальных замерах: FT = FL(FTxt) − Fn точно);
+      4. значение поля ТЧХ (F для Series, FL для EqReact и прочих)
          в точке настройки Tnastr — как в PM.cpp;
-      4. Fn из базовой строки psidata;
       5. значение поля ТЧХ из базовой строки psidata.
 
     Возвращает float или None, если ничего не найдено.
@@ -193,16 +195,17 @@ def _select_base_nominal(base_row, temp_group, tch_field, tnastr):
         if v is not None:
             return v
 
-    # 3: поле ТЧХ в точке настройки (как в PM.cpp)
+    # 3: Fn из psidata (stored-номинал прибора — относительно него
+    # прибор считает FT/Fmax/Fmin, поэтому он точнее FL/F@Tnastr)
+    v = _safe_float(base_row.get('Fn'))
+    if v is not None:
+        return v
+
+    # 4: поле ТЧХ в точке настройки (как в PM.cpp)
     for r in tnastr_rows:
         v = _safe_float(r.get(tch_field))
         if v is not None:
             return v
-
-    # 4: Fn из psidata
-    v = _safe_float(base_row.get('Fn'))
-    if v is not None:
-        return v
 
     # 5: поле ТЧХ из psidata
     return _safe_float(base_row.get(tch_field))
@@ -825,30 +828,109 @@ def _check_R_derivatives(base_row, range_by_param, ratio, settings):
     return 1.0
 
 
+def _ft_spec_range(range_by_param, param_key):
+    """
+    Диапазон спецификации для производного FT/Ft1..Ft4.
+
+    Ищется по имени параметра ('FT'/'Ft1'..) и по psidata-полю:
+    параметр спецификации 'Ft' ("Точность настройки") в
+    psidata_map_table может указывать на поле 'Ft1'/'FT'/'Ft'.
+    """
+    pr = range_by_param.get(param_key)
+    if pr is not None:
+        return pr
+    for _pr in range_by_param.values():
+        if _pr.get('field') == param_key:
+            return _pr
+    return None
+
+
+def _ft_value_preserve_status(p, dev, base_row, range_by_param,
+                              f_ratio, preserve):
+    """
+    Значение FT/Ft1..Ft4 для виртуальной строки.
+
+    dev — пересчёт по кривой от номинала (PM.cpp). Опорная точка
+    пересчёта — номинал Fn, тогда как прибор/Make_Measure в ряде
+    случаев хранит FT/Ft* относительно центра кривой (f_center —
+    поле ТЧХ в точке настройки), а точка кривой может быть искажена
+    (коррекция выбросов, интерполяция). Из-за расхождения опорных
+    точек пересчитанное значение уходит за норму у заведомо годных
+    изделий (кейс РК507-98,415М-220: норма Ft [-13, -7], пересчёт
+    давал -0.18 при базовых -7...-13).
+
+    Правило санкции статуса: если базовое значение в норме, а
+    пересчитанное — вне нормы, пересчёт не принимается и берётся
+    базовое значение с коэффициентом F (как в _check_F_derivatives
+    для остальных производных). Если база вне нормы (мусор/старое
+    значение) или нормы нет — принимается пересчёт (прежнее
+    поведение, см. тесты test_ft_not_scaled_by_f_ratio_in_physical).
+
+    Возвращает (value, spec_range); value=None -> принять dev.
+    """
+    if not preserve:
+        return None, None
+    pr = _ft_spec_range(range_by_param, p)
+    if pr is None:
+        return None, None
+    base_v = _safe_float(base_row.get(p))
+    if base_v is None:
+        return None, None
+    if _in_spec(base_v, pr['min'], pr['max']) is not True:
+        return None, None
+    if _in_spec(dev, pr['min'], pr['max']) is not False:
+        return None, None
+    # база в норме, пересчёт выводит из нормы — откат к базе
+    if f_ratio is not None:
+        return base_v * f_ratio, pr
+    return base_v, pr
+
+
 # ============================================================================
 # Пересчёт производных из температурных точек
 # ============================================================================
 def _recompute_derived_from_temps(new_psidata, new_temps, base_row,
                                    range_by_param, new_F, tnastr,
-                                   tch_field='F', new_nom=None):
+                                   tch_field='F', new_nom=None,
+                                   ft_temps=None, settings=None):
     """
     Пересчёт частотных характеристик из новых температурных точек.
 
     Как в PM.cpp (MeasureSQL): отклонения ТЧХ считаются по полю
-    tch_field ('F' для Series/Saunders(FR), 'FL' для EqReact и прочих)
-    относительно номинальной частоты new_nom; Fmax/Fmin/Fptp/Fptp_2 —
-    максимальное/минимальное отклонение, Fmaxm — отклонение с
-    наибольшим модулем (fabs(FFmax) >= fabs(FFmin) -> FFmax, иначе FFmin).
+    tch_field ('F' для Series/Saunders(FR), 'FL' для EqReact/Physical
+    и прочих) относительно номинальной частоты new_nom; Fmax/Fmin/
+    Fptp/Fptp_2 — максимальное/минимальное отклонение, Fmaxm —
+    отклонение с наибольшим модулем (fabs(FFmax) >= fabs(FFmin)
+    -> FFmax, иначе FFmin).
+
+    FT/Ft1..Ft4 — отклонение поля ТЧХ (F или FL — по типу измерения,
+    PM.cpp: "FT=FF при Temp==FTxt") от номинала в точке температуры
+    из спецификации (FTxt/Ft1t..Ft4t). В режиме Physical это
+    отклонение FL, а не масштабирование базового FT по F.
+    ft_temps — словарь {параметр: температура} из спецификации;
+    если подходящей температурной точки нет — базовое значение
+    масштабируется коэффициентом F (fallback, прежнее поведение).
+
+    Для FT/Ft1..Ft4 действует санкция статуса (см.
+    _ft_value_preserve_status): если базовое значение годного
+    изделия в норме, а пересчитанное от номинала — вне нормы
+    (расхождение опорных точек: номинал против центра кривой),
+    пересчёт не принимается — берётся базовое значение с
+    коэффициентом F. Отключается вместе с preserve_status.
     """
     if not new_temps:
         return
 
+    # FT/Ft*, пересчитанные из точек по полю ТЧХ (PM.cpp)
+    ft_done = set()
+
     # значения выбранного поля ТЧХ (F или FL); при отсутствии — fallback на F
-    fvals = [t.get(tch_field) for t in new_temps]
+    fvals = [_safe_float(t.get(tch_field)) for t in new_temps]
     fvals = [v for v in fvals if v is not None]
     if not fvals and tch_field != 'F':
         tch_field = 'F'
-        fvals = [t.get('F') for t in new_temps if t.get('F') is not None]
+        fvals = [_safe_float(t.get('F')) for t in new_temps]
+        fvals = [v for v in fvals if v is not None]
     if fvals:
         # номинал (центральная частота ТЧХ) нового замера:
         #   1) new_nom, если он в той же шкале, что и частоты точек;
@@ -858,10 +940,10 @@ def _recompute_derived_from_temps(new_psidata, new_temps, base_row,
         tnastr_v = None
         for t in new_temps:
             if (t.get('Temp') is not None
-                    and abs(t['Temp'] - tnastr) < 0.1
-                    and t.get(tch_field) is not None):
-                tnastr_v = t[tch_field]
-                break
+                    and abs(t['Temp'] - tnastr) < 0.1):
+                tnastr_v = _safe_float(t.get(tch_field))
+                if tnastr_v is not None:
+                    break
 
         ref_F = None
         probe = tnastr_v if tnastr_v is not None else fvals[0]
@@ -882,8 +964,18 @@ def _recompute_derived_from_temps(new_psidata, new_temps, base_row,
         if ref_F is None:
             ref_F = fvals[0]
 
-        # отклонения от номинала (как FF в PM.cpp)
-        devs = [v - ref_F for v in fvals]
+        # отклонения от номинала (как FF в PM.cpp) с привязкой к точкам:
+        # пары (Temp, FF) — нужны для F(T)/F(T1)..F(T4) по FTxt/Ft1t..Ft4t
+        dev_points = []
+        for t in new_temps:
+            v = _safe_float(t.get(tch_field))
+            if v is None:
+                continue
+            tp = t.get('Temp')
+            if tp is None or ref_F is None:
+                continue
+            dev_points.append((tp, v - ref_F))
+        devs = [d for _, d in dev_points]
         Fmax = max(devs)
         Fmin = min(devs)
         Fptp = Fmax - Fmin
@@ -892,6 +984,81 @@ def _recompute_derived_from_temps(new_psidata, new_temps, base_row,
         new_psidata['Fptp']   = Fptp
         new_psidata['Fptp_2'] = Fptp / 2.0
         new_psidata['Fmaxm'] = Fmax if abs(Fmax) >= abs(Fmin) else Fmin
+
+        # F(T)/F(T1)..F(T4): отклонение поля ТЧХ от номинала в заданной
+        # спецификацией точке температуры (PM.cpp: "if (FTxt == Temp)
+        # FT = FF; if (Ft1t == Temp) Ft1 = FF; ..."). Поле ТЧХ — F для
+        # Series/Saunders(FR), FL для EqReact/Physical и прочих
+        # (TCHType главнее LoadType) — тот же выбор, что и для Fmax/Fmin.
+        #
+        # Санкция статуса (Ft): пересчёт ведётся от номинала Fn, а база
+        # может хранить FT/Ft* относительно центра кривой (точность
+        # настройки до единиц ppm), плюс точка кривой может быть
+        # искажена коррекцией выбросов. Если пересчёт выводит годное
+        # изделие за норму спецификации — берётся базовое значение с
+        # коэффициентом F (тот же приём, что в _check_F_derivatives).
+        ft_f_ratio = None
+        _base_F_val = _safe_float(base_row.get('F'))
+        if (_base_F_val is not None and abs(_base_F_val) > 1e-12
+                and new_F is not None):
+            ft_f_ratio = new_F / _base_F_val
+
+        preserve_ft = True
+        if settings is not None:
+            preserve_ft = bool(settings.get('variance', {})
+                               .get('preserve_status', True))
+
+        for p, ft_t in (ft_temps or {}).items():
+            if ft_t is None:
+                continue
+            for tp, dev in dev_points:
+                if tp is not None and abs(tp - ft_t) < 0.1:
+                    v, pr_ft = _ft_value_preserve_status(
+                        p, dev, base_row, range_by_param,
+                        ft_f_ratio, preserve_ft)
+                    if v is None:
+                        new_psidata[p] = dev
+                    else:
+                        new_psidata[p] = v
+                        print(f"[Virtual {_ts()}] {p}: пересчёт по кривой "
+                              f"({dev:.3f}) вне нормы "
+                              f"[{pr_ft['min']}, {pr_ft['max']}] при годной "
+                              f"базе — оставлено {v:.3f}", flush=True)
+                    ft_done.add(p)
+                    break
+
+        # ---- Санкция шкалы ----
+        # Виртуальный замер строится из тех же температурных точек, что и
+        # базовый, поэтому пересчитанные отклонения должны быть близки к
+        # базовым Fmax/Fmin/Fptp. Грубое расхождение (другой порядок
+        # величин) означает, что шкала поля ТЧХ в psidatatemp не совпадает
+        # со шкалой номинала (например, Гц против ppm) — в протокол
+        # уходит мусор. Откатываемся к масштабированию базовых значений.
+        def _far(new_v, base_v):
+            if new_v is None or base_v is None:
+                return False
+            return abs(new_v - base_v) > max(15.0, abs(base_v) * 0.3)
+
+        base_fmax = _safe_float(base_row.get('Fmax'))
+        base_fmin = _safe_float(base_row.get('Fmin'))
+        base_fptp = _safe_float(base_row.get('Fptp'))
+        new_span = Fmax - Fmin
+        span_bad = (base_fptp is not None and abs(base_fptp) > 1e-9
+                    and not (0.5 <= new_span / abs(base_fptp) <= 2.0))
+        if (span_bad or _far(Fmax, base_fmax) or _far(Fmin, base_fmin)):
+            fb_ratio = 1.0
+            base_F_v = _safe_float(base_row.get('F'))
+            if new_F is not None and base_F_v:
+                fb_ratio = new_F / base_F_v
+            print(f"[Virtual {_ts()}] пересчитанные отклонения не сходятся "
+                  f"с базовыми (шкала поля '{tch_field}' против номинала?) — "
+                  f"откат к масштабированию базовых значений", flush=True)
+            for p in ('Fmax', 'Fmin', 'Fptp', 'Fptp_2', 'Fmaxm',
+                      'FT', 'Ft1', 'Ft2', 'Ft3', 'Ft4'):
+                base_v = _safe_float(base_row.get(p))
+                if base_v is not None:
+                    new_psidata[p] = base_v * fb_ratio
+                ft_done.add(p)
 
     rs = [t['R'] for t in new_temps if t.get('R') is not None]
     if rs:
@@ -938,6 +1105,10 @@ def _recompute_derived_from_temps(new_psidata, new_temps, base_row,
         f_ratio = new_F / base_F_val
         for p in ('Mono', 'Slope', 'MonoT', 'FT',
                   'Ft1', 'Ft2', 'Ft3', 'Ft4'):
+            # FT/Ft*, пересчитанные из точек по полю ТЧХ (PM.cpp),
+            # масштабированием не заменяем
+            if p in ft_done:
+                continue
             base_v = _safe_float(base_row.get(p))
             if base_v is not None:
                 new_psidata[p] = base_v * f_ratio
@@ -1006,6 +1177,18 @@ def generate_virtual_data(
     tch_field = _tch_frequency_field(tch_type, load_type)
     print(f"[Virtual {_ts()}] номинальная частота ТЧХ: поле '{tch_field}' "
           f"(LoadType='{load_type}', TCHType='{tch_type}')", flush=True)
+
+    # Температуры F(T)/F(T1)..F(T4) из спецификации (PM.cpp: FTxt,
+    # Ft1t..Ft4t — точка, в которой FT/Ft* = отклонению FF от номинала).
+    # Если температура не задана — точка настройки Tnastr (отклонение 0,
+    # как get_spc_base_temps в Temperature_Measure).
+    ft_temps = {}
+    for _p, _tf in (('FT', 'FTxt'), ('Ft1', 'Ft1t'),
+                    ('Ft2', 'Ft2t'), ('Ft3', 'Ft3t'),
+                    ('Ft4', 'Ft4t')):
+        _tv = _safe_float(spec_row.get(_tf))
+        ft_temps[_p] = _tv if _tv is not None else tnastr
+    print(f"[Virtual {_ts()}] температуры F(T): {ft_temps}", flush=True)
 
     range_by_param = {r['param']: r for r in param_ranges}
 
@@ -1207,7 +1390,20 @@ def generate_virtual_data(
 
                 if base_F_t is not None:
                     if T is not None and abs(T - tnastr) < 0.1:
-                        new_t['F'] = (new_F if new_F is not None else base_F_t)
+                        # Точка настройки: new_F можно подставить только
+                        # если он в той же шкале, что и кривая psidatatemp
+                        # (Series — частотный домен в Гц). При Physical/
+                        # EqReact psidata.F хранится в другой шкале
+                        # (МГц против ppm-отклонений у точек) — подстановка
+                        # ломала точку T=Tnastr: вместо ~-250 ppm уходило
+                        # ~+15 (F из psidata). Тогда масштабируем её той же
+                        # F_ratio, что и остальные точки кривой.
+                        if (new_F is not None
+                                and _same_frequency_domain(
+                                    new_F, base_F_t)):
+                            new_t['F'] = new_F
+                        else:
+                            new_t['F'] = base_F_t * F_ratio
                     else:
                         new_t['F'] = base_F_t * F_ratio
 
@@ -1222,15 +1418,10 @@ def generate_virtual_data(
                 if base_Rb is not None:
                     new_t['Rb'] = base_Rb * R_ratio
 
-                # Точка настройки ТЧХ приравнивается к номиналу (PM.cpp:
-                # при Temp == Tnastr частота = Fn) — но только если номинал
-                # в той же шкале, что и частоты точек (Fn может быть в ppm).
-                if (T is not None and abs(T - tnastr) < 0.1
-                        and new_nom is not None):
-                    tch_v = _safe_float(new_t.get(tch_field))
-                    if tch_v is not None and _same_frequency_domain(
-                            new_nom, tch_v):
-                        new_t[tch_field] = new_nom
+                # НОМИНАЛ НЕ ПРИПИСЫВАЕТСЯ точке настройки: прибор хранит
+                # сырые измеренные точки (FL@Tnastr может отличаться от Fn
+                # на сотые ppm — именно так в реальных замерах, где
+                # Ft1..Ft4 = FL(Tnastr) - Fn = -0.02, а не 0)
 
                 # Fn в psidatatemp = номинал нового замера (PM.cpp:
                 # "Update psidatatemp set Fn=..." для всех точек изделия)
@@ -1294,7 +1485,8 @@ def generate_virtual_data(
         _recompute_derived_from_temps(
             new_psidata, new_temps_for_item, base_row,
             range_by_param, new_F, tnastr,
-            tch_field=tch_field, new_nom=new_nom)
+            tch_field=tch_field, new_nom=new_nom,
+            ft_temps=ft_temps, settings=settings)
 
         psidata_rows.append(new_psidata)
         temp_rows.extend(new_temps_for_item)

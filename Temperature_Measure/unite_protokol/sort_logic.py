@@ -14,6 +14,19 @@ from .db import (
     get_engine,
 )
 
+# Построчные статусы по нормам спецификации - та же функция, что
+# считает статусы при печати протокола. Импорт мягкий: модуль остаётся
+# рабочим и без Archive_View (тогда calc_good_defect вернёт нули).
+try:
+    from Archive_View.Archive_Data import build_archive_status_df
+except ImportError:
+    try:
+        from Temperature_Measure.Archive.Archive_Data import (
+            build_archive_status_df,
+        )
+    except ImportError:
+        build_archive_status_df = None
+
 
 # ============================================================================
 #                     1. Загрузка справочных данных
@@ -37,6 +50,38 @@ def load_specifications(resonator_type: str) -> list[str]:
     )
     df = execute_query(query)
     return df['Name'].tolist()
+
+
+def filter_spec_names(rows: list, search: str) -> list:
+    """Фильтр строк спецификаций по подстроке (Name/NameR).
+
+    Тот же принцип, что и поиск в редакторе спецификаций: регистр
+    не важен, подстрока ищется и в имени, и в русском имени.
+    rows - список dict с ключами 'Name'/'NameR'.
+    """
+    if not search:
+        return list(rows)
+    q = str(search).lower()
+    return [
+        r for r in rows
+        if q in str(r.get('Name') or '').lower()
+        or q in str(r.get('NameR') or '').lower()
+    ]
+
+
+def search_all_specifications(search: str, limit: int = 300) -> list[str]:
+    """Быстрый фильтр по ВСЕМ спецификациям (как в редакторе спецификаций).
+
+    Не ограничена типом резонатора: выходной замер может вестись по
+    спецификации другого типа/номинала, а список по типу её не содержит.
+    Поиск - подстрока в Name/NameR без учета регистра; пустой поиск
+    возвращает первые limit имён из справочника.
+    """
+    df = execute_query("SELECT `Name`, `NameR` FROM specification "
+                       "ORDER BY `Name`")
+    rows = df.to_dict('records') if df is not None else []
+    hits = filter_spec_names(rows, search)
+    return [str(r['Name']) for r in hits[:limit] if r.get('Name')]
 
 
 def load_msk_from_psidata(spc: str) -> list[str]:
@@ -2018,3 +2063,81 @@ def load_measure_psi_type(measure_id) -> str:
         # Если колонки psi_type нет - это не ошибка, тихо откатываемся
         print(f"[load_measure_psi_type] fallback -> ОТК: {e}")
     return 'ОТК'
+
+
+# ============================================================================
+#        Спецификация выходного замера: подмена Spc и пересчёт годные/брак
+# ============================================================================
+
+def apply_output_spec(df: pd.DataFrame, spc_name: str) -> pd.DataFrame:
+    """Подменяет спецификацию результата совмещения (выходной замер).
+
+    Совмещённый протокол сохраняется в psidata со спецификацией
+    выходного замера: колонка Spc во всех строках получает spc_name.
+    Статусы/годные-брак при печати и предпросмотре определяются по Spc,
+    поэтому замена колонки автоматически пересчитывает их по нормам
+    выбранной спецификации.
+
+    Если колонки Spc нет - она создаётся. df не изменяется на месте,
+    возвращается копия.
+    """
+    if df is None or df.empty or not spc_name:
+        return df
+    df = df.copy()
+    df['Spc'] = str(spc_name)
+    print(f"[apply_output_spec] спецификация выходного замера: "
+          f"{str(spc_name)!r} (строк: {len(df)})")
+    return df
+
+
+def calc_good_defect(df: pd.DataFrame, spc_map: pd.DataFrame) -> dict:
+    """Годные/брак по нормам spc_map (без обращения к БД).
+
+    Считает общий статус каждого изделия (строки merged_df) по всем
+    параметрам спецификации - через build_archive_status_df, т.е. ровно
+    той же логикой, что и печать протокола (включая Rsp/SPFR и
+    информационные ТГК-параметры).
+
+    Возвращает {'total': n, 'good': n, 'defect': n}:
+      * total  - всего строк в df;
+      * good   - строк со статусом 'Good';
+      * defect - строк со статусом 'Bad'.
+    При недоступности модуля статусов или пустых данных возвращает нули
+    (не падает - расчёт не должен блокировать совмещение).
+    """
+    result = {'total': 0, 'good': 0, 'defect': 0}
+    if df is None or df.empty:
+        return result
+    result['total'] = int(len(df))
+    if spc_map is None or spc_map.empty:
+        return result
+
+    status_fn = build_archive_status_df
+    if status_fn is None:
+        # мягкий импорт не сработал при загрузке модуля - пробуем сейчас
+        try:
+            from Archive_View.Archive_Data import (
+                build_archive_status_df as _fn,
+            )
+            status_fn = _fn
+        except ImportError:
+            try:
+                from Temperature_Measure.Archive.Archive_Data import (
+                    build_archive_status_df as _fn2,
+                )
+                status_fn = _fn2
+            except ImportError as e:
+                print(f"[calc_good_defect] нет модуля статусов: {e}")
+                return result
+
+    try:
+        status_df = status_fn(df, spc_map)
+        if (status_df is None or status_df.empty
+                or 'Status2' not in status_df.columns):
+            return result
+        result['good'] = int(status_df['Status2'].eq('Good').sum())
+        result['defect'] = int(status_df['Status2'].eq('Bad').sum())
+    except Exception as e:
+        print(f"[calc_good_defect] ошибка расчёта: {e}")
+
+    return result

@@ -61,6 +61,31 @@ def convert_units(series, prefix):
     return series
 
 
+def parse_tch2200_file_name(file_name):
+    """Разбирает имя файла ТЧХ2200 формата 'msk_name_RunId.db'.
+
+    msk_name может содержать '_', RunId - всегда последний токен.
+    Разбор тот же, что в get_file_inf_TCH2200 (Analyze_Data).
+    Возвращает (msk_name, RunId:int) или (None, None), если имя не
+    соответствует формату.
+    """
+    try:
+        base = str(file_name).replace('.db', '')
+        parts = base.split('_')
+        if len(parts) < 2:
+            return None, None
+        try:
+            run_id = int(str(parts[-1]).strip())
+        except ValueError:
+            return None, None
+        msk_name = '_'.join(parts[:-1]).strip()
+        if not msk_name:
+            return None, None
+        return msk_name, run_id
+    except Exception:
+        return None, None
+
+
 def get_file_data():
     engine = get_shared_engine()
     file_data = MEASURE_DATA.get_data()
@@ -97,8 +122,29 @@ def get_file_data():
     try:
         main_table = config['main_table']
         order_column = config['order']
-        sql = f"SELECT * FROM `{main_table}` WHERE File_ID='{file_data['File_ID']}' ORDER BY `{order_column}`"
-        df_data = pd.read_sql(sql, engine)
+
+        if machine_type == 'ТЧХ2200':
+            # Sync-сервис ТЧХ2200 записывает измерения БЕЗ File_ID (ключи -
+            # msk_name/batch_id/RunId/serial), поэтому отбор по File_ID давал
+            # 0 строк ("нет данных для профиля") либо чужой набор с одной
+            # температурой настройки ("РЕЖИМ ОДНОЙ ТОЧКИ"). Читаем по
+            # msk_name+RunId из имени файла - тот же ключ, что и в
+            # get_file_inf_TCH2200, поэтому обработка видит ровно те строки,
+            # что и анализ файла (полный температурный профиль).
+            msk_name, run_id = parse_tch2200_file_name(file_data.get('FileName', ''))
+            if msk_name is not None:
+                sql = (f"SELECT * FROM `{main_table}` WHERE `msk_name`=%s AND `RunId`=%s "
+                       f"ORDER BY `{order_column}`")
+                df_data = pd.read_sql(sql, engine, params=(msk_name, run_id))
+            else:
+                # имя файла не соответствует формату msk_RunId.db -
+                # отбор по File_ID (старые данные)
+                sql = (f"SELECT * FROM `{main_table}` WHERE File_ID='{file_data['File_ID']}' "
+                       f"ORDER BY `{order_column}`")
+                df_data = pd.read_sql(sql, engine)
+        else:
+            sql = f"SELECT * FROM `{main_table}` WHERE File_ID='{file_data['File_ID']}' ORDER BY `{order_column}`"
+            df_data = pd.read_sql(sql, engine)
 
         if machine_type == 'Saunders':
             setup_table = config['setup_table']

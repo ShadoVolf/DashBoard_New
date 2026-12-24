@@ -11,11 +11,11 @@
     "last_param": ""
   },
   "last_used": {
-    "rtype": "РК411ЭБ",
-    "spc": "РК411ЭБ-6ДУ-108,2Мгц",
-    "msk": "826-45",
-    "measure_id": "259985",
-    "only_good": false,
+    "rtype": "Etalon",
+    "spc": "Etalon",
+    "msk": "26-6509",
+    "measure_id": "284396",
+    "only_good": true,
     "machine_type": "KH7700",
     "machine_sn": "0271"
   },

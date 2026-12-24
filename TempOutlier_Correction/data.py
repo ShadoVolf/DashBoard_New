@@ -53,6 +53,9 @@ def _temps() -> str:
 
 
 # Parametry specifikacii dlya metrik TCH (Tnakl/Tnastr/polinom/TCH_Temp_A/B)
+# load_type - syroe LoadType iz specification: dlya PHYSICAL (fizicheskaya
+# nagruzochnaya emkost') metricheskie krivye Fmax/Fmin/... schitayutsya po
+# kolonke FL, a ne F (kak v Temperature_Measure add_f_25).
 _SPEC_PARAM_COLUMNS = {
     "t_nakl": ("Tnakl", "t_nakl"),
     "t_nastr": ("Tnastr", "t_nastr"),
@@ -64,7 +67,8 @@ _SPEC_PARAMS_CACHE: Dict[str, Dict[str, Any]] = {}
 
 def get_spec_params(spc: Optional[str]) -> Dict[str, Any]:
     """Parametry specifikacii dlya metrik TCH (kak get_spc_base_temps v Make_Measure)."""
-    empty = {"t_nakl": None, "t_nastr": None, "degree": 3, "ta": None, "tb": None}
+    empty = {"t_nakl": None, "t_nastr": None, "degree": 3, "ta": None, "tb": None,
+             "load_type": None}
     if not spc:
         return dict(empty)
     spc = str(spc).strip()
@@ -103,6 +107,10 @@ def get_spec_params(spc: Optional[str]) -> Dict[str, Any]:
                         except (TypeError, ValueError):
                             pass
                     break
+            if "LoadType" in row.columns:
+                lt = r.get("LoadType")
+                if lt is not None and not (isinstance(lt, float) and pd.isna(lt)):
+                    out["load_type"] = str(lt).strip()
     except Exception as e:
         print(f"[TOC] get_spec_params: {e}", flush=True)
 
@@ -110,7 +118,8 @@ def get_spec_params(spc: Optional[str]) -> Dict[str, Any]:
     return dict(out)
 def get_spec_params_1(spc: Optional[str]) -> Dict[str, Any]:
     """Parametry specifikacii dlya metrik TCH (kak get_spc_base_temps v Make_Measure)."""
-    empty = {"t_nakl": None, "t_nastr": None, "degree": 3, "ta": None, "tb": None}
+    empty = {"t_nakl": None, "t_nastr": None, "degree": 3, "ta": None, "tb": None,
+             "load_type": None}
     if not spc:
         return dict(empty)
     spc = str(spc).strip()
@@ -147,6 +156,10 @@ def get_spec_params_1(spc: Optional[str]) -> Dict[str, Any]:
                         except (TypeError, ValueError):
                             pass
                     break
+            if "LoadType" in row.columns:
+                lt = r.get("LoadType")
+                if lt is not None and not (isinstance(lt, float) and pd.isna(lt)):
+                    out["load_type"] = str(lt).strip()
     except Exception as e:
         print(f"[TOC] get_spec_params: {e}", flush=True)
     _SPEC_PARAMS_CACHE[spc] = out
