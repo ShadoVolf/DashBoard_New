@@ -598,6 +598,12 @@ def _build_left_panel():
         dpg.add_checkbox(label="Только годные",
                          tag='vonly_good_check',
                          default_value=False)
+        with dpg.tooltip('vonly_good_check'):
+            dpg.add_text(
+                "В генерацию попадают только годные резонаторы.\n"
+                "Разбраковка — по актуальной спецификации\n"
+                "(как в модуле Архив), psidata.Status2\n"
+                "из БД не используется.")
 
     # ------------------------------------------------------------------
     # 2. Выбор номеров
@@ -768,6 +774,11 @@ def _bootstrap():
 
         try:
             lu = vset.load_settings().get('last_used', {})
+            # «Только годные» — восстанавливаем последнее состояние
+            if (dpg.does_item_exist('vonly_good_check')
+                    and 'only_good' in lu):
+                dpg.set_value('vonly_good_check',
+                              bool(lu.get('only_good')))
             mtype = lu.get('machine_type', '')
             msn   = lu.get('machine_sn', '')
             cur_types = dpg.get_item_configuration(

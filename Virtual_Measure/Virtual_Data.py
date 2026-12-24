@@ -6,6 +6,10 @@
     * для каждого изделия загружаются значения psidata и psidatatemp;
     * определяется спецификация и диапазоны [Min, Max] активных
       параметров (spc_map_table + specification);
+    * галочка «Только годные»: разбраковка по актуальной
+      спецификации как в модуле Archive_View (_filter_good_only_by_spec,
+      load_spc_map_for_archive + build_archive_status_df);
+      psidata.Status2 из БД не используется;
     * для каждого параметра генерируется новое значение с малым
       отклонением. Если preserve_status=True, новое значение
       подбирается так, чтобы попадание в [Min, Max] совпало с
@@ -1203,8 +1207,17 @@ def generate_virtual_data(
             return None
 
     if only_good:
-        spec_ok_mask = _compute_spec_status_df(base_df, param_ranges)
-        base_df = base_df[spec_ok_mask].reset_index(drop=True)
+        # Разбраковка по спецификации (как в Archive_View):
+        # Status2 из БД не используется, статус вычисляется заново
+        # по актуальным нормам (load_spc_map_for_archive +
+        # build_archive_status_df).
+        n_before = len(base_df)
+        base_df = _filter_good_only_by_spec(
+            base_df, fallback_spc=spc_name,
+            fallback_ranges=param_ranges)
+        print(f"[Virtual {_ts()}] only_good (разбраковка по "
+              f"спецификации): {n_before} -> {len(base_df)} изделий",
+              flush=True)
         if base_df.empty:
             print("[Virtual] no Good items in base (по спецификации)")
             return None
@@ -2032,6 +2045,80 @@ def _compute_per_field_status_df(df: pd.DataFrame, param_ranges: list) -> dict:
 
 
 # ============================================================================
+# Фильтр «Только годные» — разбраковка по спецификации (как в Archive_View)
+# ============================================================================
+def _filter_good_only_by_spec(df: pd.DataFrame,
+                              fallback_spc: str = '',
+                              fallback_ranges: list = None) -> pd.DataFrame:
+    """
+    Оставить только «Годен» по актуальной спецификации — та же логика,
+    что в модуле Archive_View (Archive_Helpers._filter_good_only).
+
+    psidata.Status2 НЕ используется — статус вычисляется заново:
+      * строки группируются по Spc;
+      * для каждой группы загружается карта норм
+        (Archive_Data.load_spc_map_for_archive);
+      * статусы считаются Archive_Data.build_archive_status_df
+        (переименование полей psidata в параметры, логика Rsp/SPFR,
+        информационные параметры ТГК);
+      * остаются только строки со Status == True (годен по всем
+        параметрам спецификации).
+
+    Если Archive_View недоступен — используется локальная разбраковка
+    по диапазонам fallback_ranges (build_param_ranges), чтобы фильтр
+    не молча пропускал брак.
+    """
+    if df is None or df.empty:
+        return df
+
+    try:
+        from Archive_View.Archive_Data import build_archive_status_df
+    except Exception as e:
+        print(f"[Virtual {_ts()}] only_good: Archive_View недоступен "
+              f"({e}) — фильтр по локальным диапазонам спецификации")
+        if fallback_ranges:
+            mask = _compute_spec_status_df(df, fallback_ranges)
+            return df[mask.values].reset_index(drop=True)
+        print(f"[Virtual {_ts()}] only_good: нет диапазонов — "
+              f"фильтр пропущен")
+        return df
+
+    spc_col = 'Spc' if 'Spc' in df.columns else None
+
+    if spc_col is None:
+        spc_name = fallback_spc or ''
+        if not spc_name:
+            print(f"[Virtual {_ts()}] only_good: нет Spc — фильтр пропущен")
+            return df
+        spc_map = load_spc_map_for_archive(spc_name)
+        if spc_map is None or spc_map.empty:
+            print(f"[Virtual {_ts()}] only_good: нет норм для "
+                  f"Spc={spc_name!r} — фильтр пропущен")
+            return df
+        status_df = build_archive_status_df(df, spc_map)
+        return df[status_df['Status'].values].reset_index(drop=True)
+
+    parts = []
+    for spc_name, group in df.groupby(spc_col, dropna=False):
+        sn = spc_name if spc_name else fallback_spc
+        spc_map = (load_spc_map_for_archive(sn) if sn
+                   else pd.DataFrame())
+        if spc_map is None or spc_map.empty:
+            print(f"[Virtual {_ts()}] only_good: нет норм для "
+                  f"Spc={sn!r}, группа отброшена ({len(group)} строк)")
+            continue
+        status_df = build_archive_status_df(group, spc_map)
+        good_mask = status_df['Status'].values
+        if not good_mask.any():
+            continue
+        parts.append(group[good_mask].reset_index(drop=True))
+
+    if not parts:
+        return df.iloc[0:0].copy()
+    return pd.concat(parts, ignore_index=True)
+
+
+# ============================================================================
 # Дополнительные утилиты (импортируются UI/Archive_View)
 # ============================================================================
 def load_spc_map_otk_for_archive(spc_name: str) -> pd.DataFrame:
@@ -2107,11 +2194,44 @@ def search_msks_partial(partial: str) -> pd.DataFrame:
 
 def search_measure_ids_by_numbers(numbers: list[str],
                                   only_good: bool = False) -> list[int]:
+    """
+    Поиск Measure_ID по номерам резонаторов.
+
+    Поиск выполняется БЕЗ фильтра по psidata.Status2. При
+    only_good=True найденные замеры фильтруются разбраковкой
+    по актуальной спецификации (как в модуле Archive_View:
+    _search_worker -> load_archive_by_numbers -> _filter_good_only):
+    загружаются строки с искомыми номерами, статус каждой строки
+    вычисляется заново (build_archive_status_df), и остаются только
+    замеры, у которых есть годные по спецификации строки.
+    """
     if not numbers:
         return []
     try:
-        from Archive_View.Archive_Data import find_measure_ids_by_numbers
-        return find_measure_ids_by_numbers(numbers, only_good=only_good)
+        from Archive_View.Archive_Data import (
+            find_measure_ids_by_numbers, load_archive_by_numbers)
+
+        # 1) Поиск замеров по номерам — без фильтра по статусу БД
+        mids = find_measure_ids_by_numbers(numbers, only_good=False)
+        if not mids or not only_good:
+            return mids
+
+        # 2) only_good: разбраковка по спецификации (как в Archive_View).
+        #    Берём строки с искомыми номерами ('Только номер'), считаем
+        #    статусы по нормам спецификации и оставляем замеры, в которых
+        #    остались годные строки.
+        df = load_archive_by_numbers(
+            numbers, mode='Только номер',
+            only_good=False, found_mids=mids)
+        if df is None or df.empty:
+            return []
+
+        df_good = _filter_good_only_by_spec(df)
+        if df_good is None or df_good.empty:
+            return []
+
+        good_mids = {int(x) for x in df_good['Measure_ID'].dropna().unique()}
+        return sorted(good_mids)
     except Exception as e:
         print(f"[Virtual] search_measure_ids_by_numbers error: {e}")
         return []

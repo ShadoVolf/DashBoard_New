@@ -320,3 +320,67 @@ NULL-строки каждого запуска дозаполняются ид�
   + `Virtual_Measure/Virtual_Data.py`;
   + `tests/test_virtual_nominal.py`;
   + `Temperature_Measure/ISSUES.md`.
+
+---
+
+## TM-006 — фильтр «Только годные» в виртуальном замере работает по статусу БД, а не по спецификации
+
+* **Статус:** ИСПРАВЛЕНО (ветка `fix/virtual-measure-ft-status-preserve`,
+  DashBoard_New).
+* **Симптомы:** в модуле Virtual_Measure галочка «Только годные»
+  пропускала в создание виртуального замера брак: попадание
+  определялось по сохранённому в БД статусу `psidata.Status2`,
+  а не по актуальной спецификации. Статус в БД мог быть устаревшим
+  или посчитанным по старым нормам, поэтому в генерацию попадали
+  бракованные резонаторы (и наоборот — годные по текущим нормам
+  отбрасывались). Поиск замеров по номерам с включённой галочкой
+  отфильтровывал Measure_ID условием `Status2 = 'Good'` на стороне
+  SQL — без всякой разбраковки.
+* **Причина:** два места использовали статус вместо разбраковки:
+  + `generate_virtual_data` считал маску годности локальной
+    `_compute_spec_status_df` по диапазонам `build_param_ranges`
+    (своё чтение spc_map_table + specification) — без
+    `rename_fields_to_parameters`, без `resolve_param_column`,
+    без правил Rsp/SPFR и ТГК, из-за чего результат расходился
+    с разбраковкой модуля Архив;
+  + `search_measure_ids_by_numbers` делегировал в
+    `Archive_Data.find_measure_ids_by_numbers(only_good=True)`,
+    который фильтрует `Status2 = 'Good'` прямо в SQL.
+* **Исправление** (`Virtual_Measure/Virtual_Data.py`):
+  + новый фильтр `_filter_good_only_by_spec` — полная копия логики
+    Архива (`Archive_Helpers._filter_good_only`): строки группируются
+    по Spc, для каждой группы загружается карта норм
+    `load_spc_map_for_archive`, статусы считаются заново
+    `build_archive_status_df` (переименование полей psidata в
+    параметры, правила Rsp/SPFR, информационные ТГК); остаются только
+    строки со Status == True. `psidata.Status2` не используется;
+  + `generate_virtual_data` при only_good=True фильтрует базовые
+    строки этим фильтром (группа без норм отбрасывается — как в
+    Архиве); при недоступности Archive_View — fallback на локальные
+    диапазоны, чтобы брак не пропускался молча;
+  + `search_measure_ids_by_numbers`: поиск замеров по номерам — без
+    статусного SQL-фильтра; при only_good=True загружаются строки
+    искомых номеров ('Только номер'), разбраковка по спецификации,
+    остаются замеры с годными строками (та же схема, что в
+    Archive_Search: find → load → _filter_good_only);
+  + Virtual_Window: тултип галочки («разбраковка по актуальной
+    спецификации, Status2 из БД не используется»), состояние галочки
+    восстанавливается из last_used при старте модуля.
+* **Проверка:**
+  + юнит-тесты `tests/test_virtual_only_good.py` (12 шт.): фильтр
+    оставляет только строки со Status из build_archive_status_df,
+    Status2 из данных игнорируется («Bad» годен по спеке остаётся,
+    «Good» брак по спеке отбрасывается), группировка по Spc с
+    отбрасыванием групп без норм, все-брак → пусто, фильтр без Spc и
+    без норм пропускается, fallback на локальные диапазоны; поиск
+    без only_good проходит насквозь (only_good=False в SQL-поиске),
+    с only_good остаются только замеры с годными по спеке строками;
+  + подмена функций Archive_Data берётся из sys.modules в setUp
+    (test_tgk_columns перезагружает модуль в каждом тесте);
+  + полный набор `tests/` (без test_result_table/test_protocol_parser,
+    нужен dearpygui): 248 зелёных.
+* **Изменённые файлы:**
+  + `Virtual_Measure/Virtual_Data.py`;
+  + `Virtual_Measure/Virtual_Window.py`;
+  + `tests/test_virtual_only_good.py`;
+  + `Temperature_Measure/ISSUES.md`.
