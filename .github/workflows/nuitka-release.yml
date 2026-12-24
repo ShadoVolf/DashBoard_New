@@ -1,0 +1,147 @@
+name: Nuitka Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: GitHub release tag
+        required: true
+        default: v2.0.9-windows
+      prerelease:
+        description: Create as prerelease
+        required: true
+        type: boolean
+        default: false
+  push:
+    branches:
+      - Main_current_work
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install nuitka ordered-set zstandard
+
+      - name: Build one-file EXE
+        shell: pwsh
+        run: |
+          python -m nuitka `
+            --standalone `
+            --onefile `
+            --lto=yes `
+            --windows-console-mode=disable `
+            --windows-icon-from-ico=morion_40.ico `
+            --remove-output `
+            --output-dir=dist `
+            --output-filename=MORION.exe `
+            --include-package=Archive_View `
+            --include-package=Assistant `
+            --include-package=Authorization `
+            --include-package=Auto_Protocol `
+            --include-package=Documentation `
+            --include-package=FrequencyMeasure `
+            --include-package=Knowledge `
+            --include-package=PhaseNoise_View `
+            --include-package=Power_Measure `
+            --include-package=Protocol_Manager `
+            --include-package=Pribory `
+            --include-package=PSI_Specification `
+            --include-package=ResonatorGraph `
+            --include-package=Resonator_Pairs `
+            --include-package=RT `
+            --include-package=Spektr_F_leaninig `
+            --include-package=Spektr_Komplekt `
+            --include-package=SpecEditor `
+            --include-package=Statistik `
+            --include-package=Temperature_Measure `
+            --include-package=TempOutlier_Correction `
+            --include-package=Virtual_Measure `
+            --include-package=dearpygui `
+            --include-package=matplotlib.backends `
+            --include-package=mysql `
+            --include-package=PIL `
+            --include-package=pymysql `
+            --include-package=pyvisa_py `
+            --include-package=serial `
+            --include-package=scipy `
+            --include-package=sklearn `
+            --include-package=sqlalchemy.dialects.mysql `
+            --include-package=reportlab `
+            --nofollow-import-to=torch `
+            --nofollow-import-to=tensorflow `
+            --nofollow-import-to=torchaudio `
+            --nofollow-import-to=torchvision `
+            --nofollow-import-to=Virtual_Measure.train_models `
+            --enable-plugin=pylint-warnings `
+            --include-package-data=fonts `
+            --include-package-data=Pictures `
+            --include-package-data=resources `
+            --include-data-file=app_settings.json=app_settings.json `
+            --include-data-file=Configuration.con=Configuration.con `
+            --include-data-file=FrequencyMeasure/config.json=FrequencyMeasure/config.json `
+            --include-data-file=Virtual_Measure/virtual_settings.json=Virtual_Measure/virtual_settings.json `
+            --include-data-file=morion_40.ico=morion_40.ico `
+            --include-data-file=Morion_logo.png=Morion_logo.png `
+            --include-data-file=Паспорт_эталон.pdf=Паспорт_эталон.pdf `
+            main.py
+
+      - name: Verify single executable
+        shell: pwsh
+        run: |
+          $exe = Get-Item dist\MORION.exe
+          if ($exe.Length -lt 10MB) { throw "EXE is unexpectedly small: $($exe.Length) bytes" }
+          Get-FileHash dist\MORION.exe -Algorithm SHA256 | Format-List
+
+      - name: Package release checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash dist\MORION.exe -Algorithm SHA256).Hash
+          Set-Content -Encoding ascii dist\SHA256SUMS.txt "$hash  MORION.exe"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MORION-Windows
+          path: |
+            dist/MORION.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Resolve release tag
+        id: tag
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            "value=${{ inputs.tag }}" >> $env:GITHUB_OUTPUT
+          } else {
+            "value=v2.0.9-windows-${{ github.sha }}" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.value }}
+          name: MORION ${{ steps.tag.outputs.value }}
+          prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
+          generate_release_notes: true
+          files: |
+            dist/MORION.exe
+            dist/SHA256SUMS.txt
