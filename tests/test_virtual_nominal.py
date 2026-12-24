@@ -927,5 +927,203 @@ class TestOutlierDualCriterion(unittest.TestCase):
         self.assertLess(abs(corrected2['FL'].iloc[4]), 10.0)
 
 
+# ----------------------------------------------------------------------------
+# Санкция статуса для FT/Ft1..Ft4: пересчёт от номинала не должен
+# выводить годное изделие за норму спецификации (кейс РК507-98,415М-220,
+# параметр 'Ft' = "Точность настройки" с нормой [-13, -7]).
+# ----------------------------------------------------------------------------
+PRESERVE_SETTINGS = {
+    'variance': {
+        'preserve_status': True,
+        'max_delta_percent': 0,
+        'max_delta_absolute': 0,
+        'use_absolute': False,
+        'max_attempts': 8,
+    },
+    'nn': {'mlp_enabled': False, 'autoenc_enabled': False},
+}
+
+
+class TestFTStatusPreserve(unittest.TestCase):
+    """Если базовое значение FT/Ft* в норме, а пересчитанное от номинала
+    (Fn) — вне нормы (опорные точки базы и пересчёта расходятся),
+    пересчёт не принимается: берётся базовое значение с коэффициентом F."""
+
+    TEMPS = [
+        {'Temp': -40, 'F': 9_999_990.0, 'FL': 10_003_960.0},
+        {'Temp': 25,  'F': 10_000_000.0, 'FL': 10_004_000.0},
+        {'Temp': 87,  'F': 10_000_018.0, 'FL': 10_004_018.0},
+    ]
+    # Параметр 'Ft' спецификации указывает на psidata-поле 'Ft1'
+    # (psidata_map_table), норма — [-13, -7]
+    FT_RANGE = {'Ft': {'param': 'Ft', 'field': 'Ft1',
+                       'min': -13.0, 'max': -7.0,
+                       'has_min': True, 'has_max': True}}
+
+    def test_recomputed_out_of_spec_falls_back_to_base(self):
+        # пересчёт FL(87) - Fn = +18 вне нормы, база -9.4 в норме
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, {'F': 10_000_000.0, 'Ft1': -9.4},
+            self.FT_RANGE, None, 25.0,
+            tch_field='FL', new_nom=10_004_000.0,
+            ft_temps={'Ft1': 87.0})
+        self.assertAlmostEqual(out['Ft1'], -9.4)
+
+    def test_recomputed_out_of_spec_scaled_by_f_ratio(self):
+        # new_F отличается от базового -> откат к базе * F_ratio
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, {'F': 10_000_000.0, 'Ft1': -9.4},
+            self.FT_RANGE, 10_000_080.0, 25.0,
+            tch_field='FL', new_nom=10_004_000.0,
+            ft_temps={'Ft1': 87.0})
+        self.assertAlmostEqual(
+            out['Ft1'], -9.4 * (10_000_080.0 / 10_000_000.0), places=6)
+        self.assertTrue(-13.0 <= out['Ft1'] <= -7.0)
+
+    def test_recomputed_in_spec_wins(self):
+        # пересчёт в норме -> принимается пересчёт (PM.cpp)
+        temps = list(self.TEMPS)
+        temps[2] = {'Temp': 87, 'F': 10_000_018.0, 'FL': 10_003_990.9}
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, temps, {'F': 10_000_000.0, 'Ft1': -9.4},
+            self.FT_RANGE, None, 25.0,
+            tch_field='FL', new_nom=10_004_000.0,
+            ft_temps={'Ft1': 87.0})
+        self.assertAlmostEqual(out['Ft1'], -9.1)
+
+    def test_base_out_of_spec_keeps_recompute(self):
+        # мусорное/старое базовое значение (вне нормы) -> пересчёт принят
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, {'F': 10_000_000.0, 'Ft1': 999.0},
+            self.FT_RANGE, None, 25.0,
+            tch_field='FL', new_nom=10_004_000.0,
+            ft_temps={'Ft1': 87.0})
+        self.assertAlmostEqual(out['Ft1'], 18.0)
+
+    def test_no_spec_range_keeps_recompute(self):
+        # параметр Ft не проверяется спецификацией — санкции нет
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, {'F': 10_000_000.0, 'Ft1': -9.4},
+            {}, None, 25.0,
+            tch_field='FL', new_nom=10_004_000.0,
+            ft_temps={'Ft1': 87.0})
+        self.assertAlmostEqual(out['Ft1'], 18.0)
+
+    def test_preserve_off_keeps_recompute(self):
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, {'F': 10_000_000.0, 'Ft1': -9.4},
+            self.FT_RANGE, None, 25.0,
+            tch_field='FL', new_nom=10_004_000.0,
+            ft_temps={'Ft1': 87.0},
+            settings={'variance': {'preserve_status': False}})
+        self.assertAlmostEqual(out['Ft1'], 18.0)
+
+    def test_base_value_missing_keeps_recompute(self):
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, {'F': 10_000_000.0},
+            self.FT_RANGE, None, 25.0,
+            tch_field='FL', new_nom=10_004_000.0,
+            ft_temps={'Ft1': 87.0})
+        self.assertAlmostEqual(out['Ft1'], 18.0)
+
+    def test_range_found_by_param_name(self):
+        # параметр в range_by_param задан своим именем 'Ft1'
+        rng = {'Ft1': {'param': 'Ft1', 'field': 'Ft1',
+                       'min': -13.0, 'max': -7.0,
+                       'has_min': True, 'has_max': True}}
+        out = {}
+        VD._recompute_derived_from_temps(
+            out, self.TEMPS, {'F': 10_000_000.0, 'Ft1': -9.4},
+            rng, None, 25.0,
+            tch_field='FL', new_nom=10_004_000.0,
+            ft_temps={'Ft1': 87.0})
+        self.assertAlmostEqual(out['Ft1'], -9.4)
+
+
+class TestGenerateVirtualFTPreserve(unittest.TestCase):
+    """Сквозной кейс: параметр 'Ft' (норма [-13, -7], поле Ft1), кривая
+    FL, пересчёт от номинала даёт значение вне нормы — годное изделие
+    должно остаться годным (сохранение статуса)."""
+
+    def _run(self, settings):
+        temps = [-40, 25, 87]
+        base_temp = pd.DataFrame([
+            {'Measure_ID': 7, 'MSK': 'M1', 'N': '1', 'Temp': t,
+             'F': fv, 'FL': flv, 'Fn': 10_004_000.0,
+             'R': 100.0, 'Rb': 100.0, 'C0': 3.0, 'Cq': 0.02,
+             'Q': 1000.0, 'L': 0.01}
+            for t, fv, flv in zip(
+                temps,
+                (9_999_990.0, 10_000_000.0, 10_000_018.0),
+                (10_003_960.0, 10_004_000.0, 10_004_018.0))
+        ])
+        base_psi = pd.DataFrame([{
+            'Measure_ID': 7, 'MSK': 'M1', 'File_ID': '', 'Spc': 'SPC1',
+            'N': '1', 'F': 10_000_000.0, 'R': 100.0,
+            'Fn': 10_004_000.0, 'Ft1': -9.4,
+            'Status': 'Годен', 'Status2': 'Good', 'Virtual_Data': 0,
+        }])
+        spec = pd.Series({
+            'NameR': 'RK507', 'Name': 'SPC1', 'Tnastr': 25.0,
+            'LoadType': 'EqReact', 'TCHType': 'по замеру',
+            'Ft1t': 87.0,
+            'F': 'True', 'R': 'True', 'Ft': 'True',
+            'Fmin': -13.0, 'Fmax': -7.0,
+            'Rmin': None, 'Rmax': None,
+        })
+
+        saved = {
+            'load_base_psidata': VD.load_base_psidata,
+            'load_base_temp': VD.load_base_temp,
+            'load_spec': VD.load_spec,
+            '_param_table': VD._param_table,
+            '_field_map': VD._field_map,
+        }
+        try:
+            VD.load_base_psidata = lambda mid: base_psi
+            VD.load_base_temp = lambda mid: base_temp
+            VD.load_spec = lambda spc: spec
+            VD._param_table = lambda: pd.DataFrame([
+                {'ID': 1, 'Use': 'F', 'Parameter_Name': 'F',
+                 'Min': None, 'Max': None},
+                {'ID': 2, 'Use': 'R', 'Parameter_Name': 'R',
+                 'Min': 'Rmin', 'Max': 'Rmax'},
+                {'ID': 3, 'Use': 'Ft', 'Parameter_Name': 'Ft',
+                 'Min': 'Fmin', 'Max': 'Fmax'},
+            ])
+            VD._field_map = lambda: {'F': 'F', 'R': 'R', 'Ft': 'Ft1'}
+            return VD.generate_virtual_data(
+                7, 'VIRT_FT_PRESERVE', settings=settings)
+        finally:
+            for k, v in saved.items():
+                setattr(VD, k, v)
+
+    def test_good_item_stays_good_by_ft(self):
+        res = self._run(PRESERVE_SETTINGS)
+        self.assertIsNotNone(res)
+        row = res['psidata_rows'][0]
+        # пересчёт FL(87)-Fn = +18 (вне нормы) не принят: база -9.4
+        self.assertAlmostEqual(row['Ft1'], -9.4, places=6)
+        # изделие осталось годным по параметру Ft и в целом
+        self.assertTrue(res['spec_per_row'][0]['Ft1'])
+        self.assertEqual(row['Status2'], 'Good')
+
+    def test_recompute_without_preserve_old_behavior(self):
+        res = self._run(NO_VARIANCE_SETTINGS)
+        self.assertIsNotNone(res)
+        row = res['psidata_rows'][0]
+        # прежнее поведение (preserve_status=False): пересчёт
+        # перекрывает базу -> изделие уходит в брак по Ft
+        self.assertAlmostEqual(row['Ft1'], 18.0, places=6)
+        self.assertEqual(row['Status2'], 'Bad')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -828,13 +828,71 @@ def _check_R_derivatives(base_row, range_by_param, ratio, settings):
     return 1.0
 
 
+def _ft_spec_range(range_by_param, param_key):
+    """
+    Диапазон спецификации для производного FT/Ft1..Ft4.
+
+    Ищется по имени параметра ('FT'/'Ft1'..) и по psidata-полю:
+    параметр спецификации 'Ft' ("Точность настройки") в
+    psidata_map_table может указывать на поле 'Ft1'/'FT'/'Ft'.
+    """
+    pr = range_by_param.get(param_key)
+    if pr is not None:
+        return pr
+    for _pr in range_by_param.values():
+        if _pr.get('field') == param_key:
+            return _pr
+    return None
+
+
+def _ft_value_preserve_status(p, dev, base_row, range_by_param,
+                              f_ratio, preserve):
+    """
+    Значение FT/Ft1..Ft4 для виртуальной строки.
+
+    dev — пересчёт по кривой от номинала (PM.cpp). Опорная точка
+    пересчёта — номинал Fn, тогда как прибор/Make_Measure в ряде
+    случаев хранит FT/Ft* относительно центра кривой (f_center —
+    поле ТЧХ в точке настройки), а точка кривой может быть искажена
+    (коррекция выбросов, интерполяция). Из-за расхождения опорных
+    точек пересчитанное значение уходит за норму у заведомо годных
+    изделий (кейс РК507-98,415М-220: норма Ft [-13, -7], пересчёт
+    давал -0.18 при базовых -7...-13).
+
+    Правило санкции статуса: если базовое значение в норме, а
+    пересчитанное — вне нормы, пересчёт не принимается и берётся
+    базовое значение с коэффициентом F (как в _check_F_derivatives
+    для остальных производных). Если база вне нормы (мусор/старое
+    значение) или нормы нет — принимается пересчёт (прежнее
+    поведение, см. тесты test_ft_not_scaled_by_f_ratio_in_physical).
+
+    Возвращает (value, spec_range); value=None -> принять dev.
+    """
+    if not preserve:
+        return None, None
+    pr = _ft_spec_range(range_by_param, p)
+    if pr is None:
+        return None, None
+    base_v = _safe_float(base_row.get(p))
+    if base_v is None:
+        return None, None
+    if _in_spec(base_v, pr['min'], pr['max']) is not True:
+        return None, None
+    if _in_spec(dev, pr['min'], pr['max']) is not False:
+        return None, None
+    # база в норме, пересчёт выводит из нормы — откат к базе
+    if f_ratio is not None:
+        return base_v * f_ratio, pr
+    return base_v, pr
+
+
 # ============================================================================
 # Пересчёт производных из температурных точек
 # ============================================================================
 def _recompute_derived_from_temps(new_psidata, new_temps, base_row,
                                    range_by_param, new_F, tnastr,
                                    tch_field='F', new_nom=None,
-                                   ft_temps=None):
+                                   ft_temps=None, settings=None):
     """
     Пересчёт частотных характеристик из новых температурных точек.
 
@@ -852,6 +910,13 @@ def _recompute_derived_from_temps(new_psidata, new_temps, base_row,
     ft_temps — словарь {параметр: температура} из спецификации;
     если подходящей температурной точки нет — базовое значение
     масштабируется коэффициентом F (fallback, прежнее поведение).
+
+    Для FT/Ft1..Ft4 действует санкция статуса (см.
+    _ft_value_preserve_status): если базовое значение годного
+    изделия в норме, а пересчитанное от номинала — вне нормы
+    (расхождение опорных точек: номинал против центра кривой),
+    пересчёт не принимается — берётся базовое значение с
+    коэффициентом F. Отключается вместе с preserve_status.
     """
     if not new_temps:
         return
@@ -925,12 +990,40 @@ def _recompute_derived_from_temps(new_psidata, new_temps, base_row,
         # FT = FF; if (Ft1t == Temp) Ft1 = FF; ..."). Поле ТЧХ — F для
         # Series/Saunders(FR), FL для EqReact/Physical и прочих
         # (TCHType главнее LoadType) — тот же выбор, что и для Fmax/Fmin.
+        #
+        # Санкция статуса (Ft): пересчёт ведётся от номинала Fn, а база
+        # может хранить FT/Ft* относительно центра кривой (точность
+        # настройки до единиц ppm), плюс точка кривой может быть
+        # искажена коррекцией выбросов. Если пересчёт выводит годное
+        # изделие за норму спецификации — берётся базовое значение с
+        # коэффициентом F (тот же приём, что в _check_F_derivatives).
+        ft_f_ratio = None
+        _base_F_val = _safe_float(base_row.get('F'))
+        if (_base_F_val is not None and abs(_base_F_val) > 1e-12
+                and new_F is not None):
+            ft_f_ratio = new_F / _base_F_val
+
+        preserve_ft = True
+        if settings is not None:
+            preserve_ft = bool(settings.get('variance', {})
+                               .get('preserve_status', True))
+
         for p, ft_t in (ft_temps or {}).items():
             if ft_t is None:
                 continue
             for tp, dev in dev_points:
                 if tp is not None and abs(tp - ft_t) < 0.1:
-                    new_psidata[p] = dev
+                    v, pr_ft = _ft_value_preserve_status(
+                        p, dev, base_row, range_by_param,
+                        ft_f_ratio, preserve_ft)
+                    if v is None:
+                        new_psidata[p] = dev
+                    else:
+                        new_psidata[p] = v
+                        print(f"[Virtual {_ts()}] {p}: пересчёт по кривой "
+                              f"({dev:.3f}) вне нормы "
+                              f"[{pr_ft['min']}, {pr_ft['max']}] при годной "
+                              f"базе — оставлено {v:.3f}", flush=True)
                     ft_done.add(p)
                     break
 
@@ -1393,7 +1486,7 @@ def generate_virtual_data(
             new_psidata, new_temps_for_item, base_row,
             range_by_param, new_F, tnastr,
             tch_field=tch_field, new_nom=new_nom,
-            ft_temps=ft_temps)
+            ft_temps=ft_temps, settings=settings)
 
         psidata_rows.append(new_psidata)
         temp_rows.extend(new_temps_for_item)
