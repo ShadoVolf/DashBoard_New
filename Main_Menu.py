@@ -39,6 +39,12 @@ except ImportError as _e:
     print(f"[Auto_Protocol] module not available: {_e}")
     create_auto_protocol_window = None
 
+try:
+    from Spur_Import import create_spur_import_window
+except ImportError as _e:
+    print(f"[Spur_Import] module not available: {_e}")
+    create_spur_import_window = None
+
 
 
 def _open_settings(sender=None, app_data=None, user_data=None):
@@ -130,6 +136,12 @@ def create_main_menu(dpg):
                     label="Автообработка протоколов (ожидание файлов)",
                     callback=show_auto_protocol,
                     tag='AutoProtocol_Menu'
+                )
+            if create_spur_import_window is not None:
+                dpg.add_menu_item(
+                    label="Измерения нежелательных резонансов (Импорт)",
+                    callback=show_spur_import,
+                    tag='SpurImport_Menu'
                 )
             if create_virtual_measure_window is not None:
                 dpg.add_menu_item(
@@ -356,6 +368,19 @@ def show_virtual_measure(sender=None, data=None):
         create_virtual_measure_window()
     except Exception as e:
         print(f"[Virtual_Measure] error: {e}")
+        import traceback
+        traceback.print_exc()
+
+
+def show_spur_import(sender=None, data=None):
+    """Открыть окно импорта нежелательных резонансов (QCC)."""
+    if create_spur_import_window is None:
+        print("[Spur_Import] module not loaded")
+        return
+    try:
+        create_spur_import_window()
+    except Exception as e:
+        print(f"[Spur_Import] error: {e}")
         import traceback
         traceback.print_exc()
 
