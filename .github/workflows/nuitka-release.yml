@@ -50,6 +50,7 @@ jobs:
             --windows-console-mode=disable `
             --windows-icon-from-ico=morion_40.ico `
             --remove-output `
+            --assume-yes-for-downloads `
             --output-dir=dist `
             --output-filename=MORION.exe `
             --include-package=Archive_View `
@@ -77,6 +78,8 @@ jobs:
             --include-package=dearpygui `
             --include-package=matplotlib.backends `
             --include-package=mysql `
+            --include-package=numpy `
+            --include-package=pandas `
             --include-package=PIL `
             --include-package=pymysql `
             --include-package=pyvisa_py `
@@ -85,12 +88,14 @@ jobs:
             --include-package=sklearn `
             --include-package=sqlalchemy.dialects.mysql `
             --include-package=reportlab `
+            --include-package=win32com `
             --nofollow-import-to=torch `
             --nofollow-import-to=tensorflow `
             --nofollow-import-to=torchaudio `
             --nofollow-import-to=torchvision `
             --nofollow-import-to=Virtual_Measure.train_models `
             --enable-plugin=pylint-warnings `
+            --enable-plugin=no-qt `
             --include-package-data=fonts `
             --include-package-data=Pictures `
             --include-package-data=resources `
