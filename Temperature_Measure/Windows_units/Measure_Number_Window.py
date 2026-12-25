@@ -76,6 +76,20 @@ def create_set_numbers_windows(sender, dpg):
                                callback=add_numbers_by_msk_marker)
             dpg.add_button(label='OK', width=46,
                            callback=add_numbers_by_msk_marker, user_data=dpg)
+        _theme.section("Измерительный круг")
+        _theme.hint("Номер круга-носителя (необязательно): целые числа "
+                    "через запятую, например 12, 15. Привязывается "
+                    "к замеру при его сохранении в БД.")
+        with dpg.group(parent="numbers_select_window", horizontal=True):
+            dpg.add_input_text(hint='Номер круга (Wheel_ID)', width=220,
+                               tag='wheel_id_text',
+                               default_value=', '.join(
+                                   str(w) for w in
+                                   MEASURE_DATA.get_wheel_ids(setupnum)),
+                               on_enter=True, user_data=dpg,
+                               callback=save_wheel_ids_callback)
+            dpg.add_button(label='OK', width=46, user_data=dpg,
+                           callback=save_wheel_ids_callback)
         dpg.add_spacer(height=4)
         with dpg.group(parent="numbers_select_window", horizontal=True):
             dpg.add_button(label='Сохранить', user_data=dpg, width=140,
@@ -298,6 +312,16 @@ def add_numbers_by_msk_marker(sender, data, dpg):
     rebuild_table(dpg)
 
 
+def save_wheel_ids_callback(sender, data, dpg):
+    """Сохранение номеров измерительных кругов слота (необязательно).
+
+    Разбор ввода - Utils.measure_wheels.parse_wheel_ids: целые числа
+    через запятую/пробел; пустой ввод снимает привязку кругов.
+    """
+    text = str(dpg.get_value('wheel_id_text') or '')
+    MEASURE_DATA.set_wheel_ids(MEASURE_DATA.active_slot_number, text)
+
+
 def save_numbers_callback(sender, data, dpg):
     slot = MEASURE_DATA.active_slot_number
     msk_str = MEASURE_DATA.get_msk(slot)
@@ -315,6 +339,8 @@ def save_numbers_callback(sender, data, dpg):
 def clear_numbers_callback(sender, data, dpg):
     MEASURE_DATA.delete_number_slot(MEASURE_DATA.active_slot_number)
     MEASURE_DATA.current_focus = None
+    if dpg.does_item_exist('wheel_id_text'):
+        dpg.set_value('wheel_id_text', '')
     rebuild_table(dpg)
 
 

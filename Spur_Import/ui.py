@@ -18,6 +18,7 @@ import dearpygui.dearpygui as dpg
 
 from theme_settings import ui_theme as _theme
 from Temperature_Measure import _layout
+from Utils.measure_wheels import parse_wheel_ids, save_measure_wheels
 
 from . import db_writer, qcc_reader
 
@@ -35,6 +36,7 @@ T_SPEC = 'spur_import_spec'
 T_MODE = 'spur_import_mode'
 T_MEASURE = 'spur_import_measure'
 T_MEASURE_REFRESH = 'spur_import_measure_refresh'
+T_WHEELS = 'spur_import_wheels'
 T_TEMP = 'spur_import_temp'
 T_WRITE_BTN = 'spur_import_write_btn'
 T_PROGRESS = 'spur_import_progress'
@@ -322,6 +324,11 @@ def _on_write_click(sender=None, app_data=None):
     operator = _current_operator()
     date_report, time_report = _now_date_time()
 
+    # номера измерительных кругов (необязательно): целые числа
+    # через запятую/пробел; пусто - круги не привязываются
+    wheels = parse_wheel_ids(
+        dpg.get_value(T_WHEELS) if dpg.does_item_exist(T_WHEELS) else '')
+
     _set_enabled(T_WRITE_BTN, False)
     _progress(0.05)
 
@@ -389,6 +396,16 @@ def _on_write_click(sender=None, app_data=None):
 
             _log(f'ГОТОВО: замер {measure_id}, резонаторов {len(serials)}, '
                  f'температура точки {temp:g} C')
+
+        # привязка измерительных кругов к замеру (если оператор внёс номера);
+        # новые Wheel_ID автоматически попадают в справочник wheels
+        if wheels:
+            try:
+                n_wheels = save_measure_wheels(measure_id, wheels)
+                _log(f'measure_wheels: привязано кругов к замеру '
+                     f'{measure_id} - {n_wheels} ({", ".join(map(str, wheels))})')
+            except Exception as e:
+                _log(f'ОШИБКА привязки измерительных кругов: {e}')
 
         _progress(1.0)
     except Exception as e:
@@ -489,6 +506,17 @@ def create_spur_import_window():
             dpg.add_button(label='Обновить список', width=150, height=30,
                            callback=_refresh_measures,
                            tag=T_MEASURE_REFRESH, enabled=False)
+
+        with dpg.group():
+            _theme.text('Измерительный круг (необязательно)', role='muted')
+            dpg.add_input_text(
+                tag=T_WHEELS, width=320, decimal=False,
+                hint='Номер круга (Wheel_ID); несколько - через запятую, '
+                     'например 12, 15')
+
+        _theme.hint('Номер круга-носителя связывает замер с таблицей '
+                    'measure_wheels; новые номера автоматически попадают '
+                    'в справочник wheels. Пусто - не привязывать.', wrap=900)
 
         dpg.add_spacer(height=6)
         dpg.add_button(label='Записать в БД', width=180, height=34,

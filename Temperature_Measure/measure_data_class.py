@@ -78,6 +78,13 @@ class MEASURE_DATA:
     measure_id_otk = {}
 
     '''
+    Номера измерительных кругов (Wheel_ID), внесённые оператором
+    в окне «Выбор номеров»: слот -> список целых чисел.
+    Поле необязательное: пусто - круги к замеру не привязываются.
+    '''
+    wheel_ids = {}
+
+    '''
     Содержит словарь с отметкой сохраненных слотов
     '''
     measure_save = {}
@@ -199,6 +206,51 @@ class MEASURE_DATA:
             MEASURE_DATA.measure_id_otk[str(slot)] = value
 
     @staticmethod
+    def set_wheel_ids(slot, wheel_ids):
+        """Номера измерительных кругов слота (ввод оператора, необязательно).
+
+        wheel_ids - строка или список; разбирается в список целых чисел
+        (Utils.measure_wheels.parse_wheel_ids). Пустой ввод очищает
+        привязку кругов для слота.
+        """
+        from Utils.measure_wheels import parse_wheel_ids
+        ids = parse_wheel_ids(wheel_ids)
+        if ids:
+            MEASURE_DATA.wheel_ids[str(slot)] = ids
+        else:
+            MEASURE_DATA.wheel_ids.pop(str(slot), None)
+        print('Измерительные круги слота', slot, ':', ids or 'нет')
+
+    @staticmethod
+    def get_wheel_ids(slot):
+        return MEASURE_DATA.wheel_ids.get(str(slot), [])
+
+    @staticmethod
+    def _attach_wheels_to_measure(slot, measure_id):
+        """Привязка кругов слота к замеру при его регистрации.
+
+        Выполняется в фоне ошибок: неудача записи кругов не мешает
+        основной регистрации замера (measure_id уже получен).
+        insert_msk_value при ошибке возвращает строку, а ID может
+        прийти числом нестандартного типа (numpy, Decimal) - все
+        такие варианты разбирает Utils.measure_wheels.
+        """
+        if measure_id is None or isinstance(measure_id, str):
+            return
+        wheels = MEASURE_DATA.get_wheel_ids(slot)
+        if not wheels:
+            return
+        try:
+            from Utils.measure_wheels import save_measure_wheels
+            count = save_measure_wheels(measure_id, wheels)
+            if count:
+                print('Замер', measure_id, ': привязано измерительных '
+                      'кругов -', count)
+        except Exception as e:
+            print('Привязка измерительных кругов к замеру', measure_id,
+                  'не выполнена:', e)
+
+    @staticmethod
     def get_measure_id(slot, type_):
         if type_ == 'ПСИ':
             print('ПСИ')
@@ -217,6 +269,8 @@ class MEASURE_DATA:
                                       operator, type_)
                 # Сохраняем данные в память
                 MEASURE_DATA.set_measure_id(slot, type_, id)
+                # привязываем измерительные круги (если оператор внёс номера)
+                MEASURE_DATA._attach_wheels_to_measure(slot, id)
                 print('Измерение зарегистрированно', id)
                 return id
         elif type_ == 'ОТК':
@@ -236,6 +290,8 @@ class MEASURE_DATA:
                                       operator, type_)
                 # Сохраняем данные в память
                 MEASURE_DATA.set_measure_id(slot, type_, id)
+                # привязываем измерительные круги (если оператор внёс номера)
+                MEASURE_DATA._attach_wheels_to_measure(slot, id)
                 print('Измерение зарегистрированно', id)
                 return id
 
@@ -460,6 +516,7 @@ class MEASURE_DATA:
         slot_key = str(slot)
         if slot_key in MEASURE_DATA.numbers_select_dict:
             del MEASURE_DATA.numbers_select_dict[slot_key]
+        MEASURE_DATA.wheel_ids.pop(slot_key, None)
 
     @staticmethod
     def set_numbers_list(setupnum: str, df2: pd.DataFrame):
@@ -500,6 +557,7 @@ class MEASURE_DATA:
         MEASURE_DATA.etalon = {}
         MEASURE_DATA.etalon_type = {}
         MEASURE_DATA.measure_id = {}
+        MEASURE_DATA.wheel_ids = {}
         MEASURE_DATA.measure_save = {}
         MEASURE_DATA.measure_print = {}
         MEASURE_DATA.slot_count = 0
