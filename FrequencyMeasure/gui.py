@@ -17,6 +17,7 @@ WINDOW_TAG = "freq_measure_main_win"
 CYCLE_COLORS = {
     'MAX_TO_NORMAL':     (255, 80, 80),
     'MINUS60_TO_NORMAL': (80, 150, 255),
+    'ACCURACY_25':       (80, 220, 120),
 }
 
 _controller = None
@@ -119,6 +120,9 @@ class ResonatorGUI:
         self.window_tag = window_tag
         self._plot_series_tags = []
         self._log_lines = []
+        # состояние диалога МСК/спецификации
+        self._dlg_spec = None          # specs.SpecInfo выбранной спецификации
+        self._dlg_spec_manual = False  # оператор выбрал спецификацию вручную
 
         self._wire_controller_hooks()
         self.build_gui()
@@ -159,10 +163,14 @@ class ResonatorGUI:
     def _update_mcu_labels(self, mcu, nominal_khz):
         dpg.set_value('lbl_mcu', mcu)
         dpg.set_value('lbl_nominal', f'{nominal_khz:.6f} кГц')
-        if dpg.does_item_exist('inp_nominal_khz'):
-            dpg.set_value('inp_nominal_khz', f'{nominal_khz:g}')
+        spec = getattr(self.c, 'spec_info', None)
+        dpg.set_value('lbl_spec',
+                      spec.name if spec is not None else '-')
 
     def _on_measurement_finished(self, m):
+        acc = m.get('accuracy_25_ppm')
+        acc_line = (f"Точность настройки (25°C): {acc:+.3f} ppm\n"
+                    if acc is not None else '')
         info = (
             f"Резонатор {m['resonator']}  |  цикл {m['cycle']}\n"
             f"Номинал: {m['nominal_khz']:.6f} кГц\n"
@@ -171,14 +179,20 @@ class ResonatorGUI:
             f"Мин:  {m['min']:.3f} Гц ({m['min_ppm']:+.3f} ppm)\n"
             f"Монотонность: {m['mono_ppm']:.3f} ppm\n"
             f"Макс. выброс: {m['max_outlier_ppm']:.3f} ppm\n"
+            f"{acc_line}"
             f"Причина остановки: {m['reason']}"
         )
         dpg.set_value('lbl_done_info', info)
         dpg.configure_item('dlg_done', show=True)
 
     def show_mcu_dialog(self):
+        self._dlg_reset()
+        types = self.c.load_spec_types()
+        dpg.configure_item('cb_spec_type', items=types)
+        self.c.log(f'Типов резонаторов со спецификациями: {len(types)}')
         dpg.configure_item('dlg_mcu', show=True)
         dpg.focus_item('inp_mcu')
+        _schedule_queue_loop()
 
     def show_resonator_dialog(self):
         if dpg.does_item_exist('dlg_done') and dpg.is_item_shown('dlg_done'):
@@ -227,8 +241,12 @@ class ResonatorGUI:
                 dpg.add_text('-', tag='lbl_mcu')
                 dpg.add_text('| Номинал:')
                 dpg.add_text('-', tag='lbl_nominal')
+                dpg.add_text('| Спецификация:')
+                dpg.add_text('-', tag='lbl_spec')
                 dpg.add_button(label='Новая МСК', callback=self.on_new_mcu)
                 ui_theme.bind_primary(dpg.last_item())
+                dpg.add_button(label='Сменить спецификацию',
+                               callback=self.on_change_spec)
                 dpg.add_spacer(width=20)
                 dpg.add_text('Устройство:')
                 dpg.add_text('-', tag='status_device')
@@ -275,15 +293,19 @@ class ResonatorGUI:
                         dpg.add_table_column(label='Резонатор',
                                              init_width_or_weight=140)
                         dpg.add_table_column(label='Макс, ppm',
-                                             init_width_or_weight=100)
+                                             init_width_or_weight=95)
                         dpg.add_table_column(label='Мин, ppm',
-                                             init_width_or_weight=100)
+                                             init_width_or_weight=95)
                         dpg.add_table_column(label='Монот., ppm',
-                                             init_width_or_weight=100)
+                                             init_width_or_weight=95)
                         dpg.add_table_column(label='Выброс, ppm',
-                                             init_width_or_weight=100)
+                                             init_width_or_weight=95)
+                        dpg.add_table_column(label='25°C, ppm',
+                                             init_width_or_weight=95)
                         dpg.add_table_column(label='Статус',
-                                             init_width_or_weight=90)
+                                             init_width_or_weight=80)
+                        dpg.add_table_column(label='', width_fixed=True,
+                                             init_width_or_weight=32)
 
                 with dpg.group():
                     with dpg.group(horizontal=True):
@@ -321,17 +343,34 @@ class ResonatorGUI:
                                multiline=True, default_value='')
 
         # ---- диалоги ----
+        # Окно: МСК + спецификация (каскад тип -> спецификация -> МСК)
         with dpg.window(tag='dlg_mcu', modal=True, show=False,
-                        no_title_bar=True, width=460, height=230,
-                        pos=(480, 280)):
-            dpg.add_text('Введите номер МСК:')
-            dpg.add_input_text(tag='inp_mcu', width=-1, on_enter=True,
-                               callback=lambda *_: self.on_mcu_ok())
-            dpg.add_spacer(height=6)
-            dpg.add_text('Номинал частоты МСК, кГц:')
-            dpg.add_input_text(tag='inp_nominal_khz', width=-1,
-                               default_value='10000', on_enter=True,
-                               callback=lambda *_: self.on_mcu_ok())
+                        no_title_bar=True, width=560, height=560,
+                        pos=(430, 130)):
+            ui_theme.text('Тип резонатора:', role='header')
+            dpg.add_combo(tag='cb_spec_type', width=-1,
+                          callback=self.on_spec_type_changed)
+            ui_theme.text('Спецификация:', role='header')
+            dpg.add_combo(tag='cb_spec_name', width=-1,
+                          callback=self.on_spec_name_changed)
+            dpg.add_spacer(height=4)
+            dpg.add_text('Номинал (из спецификации): -',
+                         tag='lbl_dlg_nominal')
+            dpg.add_text('', tag='lbl_dlg_norms', wrap=530)
+            dpg.add_separator()
+            ui_theme.text('Номер МСК (например 24-2501):', role='header')
+            with dpg.group(horizontal=True):
+                dpg.add_input_text(tag='inp_mcu', width=250, on_enter=True,
+                                   callback=lambda *_: self.on_mcu_enter())
+                dpg.add_button(label='Найти по части номера',
+                               callback=self.on_msk_search, width=170)
+            dpg.add_combo(tag='cb_msk_search', width=-1, show=False,
+                          callback=self.on_msk_search_selected)
+            dpg.add_spacer(height=4)
+            ui_theme.text('Штрих-код МСК (ID):', role='header')
+            dpg.add_input_text(tag='inp_mcu_barcode', width=250,
+                               decimal=True, on_enter=True,
+                               callback=lambda *_: self.on_barcode_entered())
             dpg.add_spacer(height=10)
             with dpg.group(horizontal=True):
                 dpg.add_button(label='OK', callback=self.on_mcu_ok,
@@ -341,7 +380,7 @@ class ResonatorGUI:
                                width=100)
 
         with dpg.window(tag='dlg_res', modal=True, show=False,
-                        no_title_bar=True, width=460, height=240,
+                        no_title_bar=True, width=460, height=260,
                         pos=(480, 280)):
             dpg.add_text('Обнаружен новый резонатор!')
             dpg.add_text('Введите номер резонатора:')
@@ -355,7 +394,8 @@ class ResonatorGUI:
             dpg.add_text('Тип цикла:')
             dpg.add_radio_button(tag='inp_cycle',
                                  items=['MAX_TO_NORMAL',
-                                        'MINUS60_TO_NORMAL'],
+                                        'MINUS60_TO_NORMAL',
+                                        'ACCURACY_25'],
                                  default_value='MAX_TO_NORMAL')
             dpg.add_spacer(height=8)
             with dpg.group(horizontal=True):
@@ -364,6 +404,23 @@ class ResonatorGUI:
                 ui_theme.bind_primary(dpg.last_item())
                 dpg.add_button(label='Пропустить',
                                callback=self.on_res_skip, width=100)
+
+        # Окно: подтверждение удаления резонатора
+        with dpg.window(tag='dlg_confirm_del', modal=True, show=False,
+                        no_title_bar=True, width=440, height=200,
+                        pos=(490, 300)):
+            dpg.add_text('Удаление резонатора')
+            dpg.add_spacer(height=6)
+            dpg.add_text('', tag='lbl_confirm_del', wrap=400)
+            dpg.add_spacer(height=12)
+            with dpg.group(horizontal=True):
+                dpg.add_button(label='Удалить',
+                               callback=self.on_delete_confirmed,
+                               width=110)
+                ui_theme.bind_primary(dpg.last_item())
+                dpg.add_button(label='Отмена',
+                               callback=self.on_delete_cancelled,
+                               width=110)
 
         with dpg.window(tag='dlg_done', modal=True, show=False,
                         no_title_bar=True, width=560, height=280,
@@ -375,7 +432,7 @@ class ResonatorGUI:
             ui_theme.bind_primary(dpg.last_item())
 
         with dpg.window(tag='dlg_settings', modal=True, show=False,
-                        no_title_bar=True, width=560, height=620,
+                        no_title_bar=True, width=560, height=500,
                         pos=(440, 140)):
             ui_theme.section('Настройки (config.json)')
             ui_theme.text('Измерение', role='header')
@@ -417,23 +474,10 @@ class ResonatorGUI:
                                     step=0.01, format='%.3f')
 
             dpg.add_separator()
-            ui_theme.text('Допусковый контроль (Статус)', role='header')
-            with dpg.group(horizontal=True):
-                dpg.add_text('Макс. отклонение, ppm:')
-                dpg.add_input_float(tag='set_max_ppm', width=120,
-                                    step=1.0, format='%.3f')
-            with dpg.group(horizontal=True):
-                dpg.add_text('Мин. отклонение, ppm:')
-                dpg.add_input_float(tag='set_min_ppm', width=120,
-                                    step=1.0, format='%.3f')
-            with dpg.group(horizontal=True):
-                dpg.add_text('Макс. монотонность, ppm:')
-                dpg.add_input_float(tag='set_max_mono', width=120,
-                                    step=1.0, format='%.3f')
-            with dpg.group(horizontal=True):
-                dpg.add_text('Порог выброса, ppm:')
-                dpg.add_input_float(tag='set_outlier_threshold', width=120,
-                                    step=1.0, format='%.3f')
+            ui_theme.text('Разбраковка', role='header')
+            dpg.add_text('Разбраковка выполняется по нормам выбранной '
+                         'спецификации (ppm);', wrap=520)
+            dpg.add_text('нормы из настроек убраны.', wrap=520)
 
             dpg.add_spacer(height=12)
             with dpg.group(horizontal=True):
@@ -445,37 +489,244 @@ class ResonatorGUI:
                                    'dlg_settings', show=False),
                                width=120)
 
-        for wtag in (self.window_tag, 'dlg_mcu', 'dlg_res', 'dlg_done', 'dlg_settings'):
+        for wtag in (self.window_tag, 'dlg_mcu', 'dlg_res', 'dlg_done',
+                     'dlg_settings', 'dlg_confirm_del'):
             ui_theme.bind(wtag)
 
     # =========================================================== dialogs
     def on_new_mcu(self, s=None, a=None):
         self.c.current_mcu = None
         self.c.current_mcu_nominal_khz = None
+        self.c.spec_info = None
         self.c.ask_mcu()
         _schedule_queue_loop()
+
+    # ---------- диалог МСК + спецификация (каскад) ----------
+    def _dlg_reset(self):
+        self._dlg_spec = None            # выбранная спецификация
+        self._dlg_spec_manual = False    # оператор выбрал вручную
+        dpg.set_value('cb_spec_type', '')
+        dpg.configure_item('cb_spec_type', items=[])
+        dpg.set_value('cb_spec_name', '')
+        dpg.configure_item('cb_spec_name', items=[])
+        dpg.set_value('lbl_dlg_nominal',
+                      'Номинал (из спецификации): -')
+        dpg.set_value('lbl_dlg_norms', '')
+        dpg.set_value('inp_mcu_barcode', '')
+        dpg.configure_item('cb_msk_search', items=[], show=False)
+
+    def on_spec_type_changed(self, s=None, a=None):
+        """Каскад: тип резонатора → список спецификаций."""
+        rtype = dpg.get_value('cb_spec_type')
+        dpg.set_value('cb_spec_name', '')
+        dpg.configure_item('cb_spec_name', items=[])
+        dpg.set_value('lbl_dlg_nominal',
+                      'Номинал (из спецификации): -')
+        dpg.set_value('lbl_dlg_norms', '')
+        self._dlg_spec = None
+        self._dlg_spec_manual = False
+        if not rtype:
+            return
+        names = self.c.load_spec_names(rtype)
+        dpg.configure_item('cb_spec_name', items=names)
+        self.c.log(f'Спецификаций типа «{rtype}»: {len(names)}')
+
+    def on_spec_name_changed(self, s=None, a=None):
+        """Выбрана спецификация → номинал и нормы."""
+        name = dpg.get_value('cb_spec_name')
+        self._dlg_spec = None
+        self._dlg_spec_manual = False
+        if not name:
+            dpg.set_value('lbl_dlg_nominal',
+                          'Номинал (из спецификации): -')
+            dpg.set_value('lbl_dlg_norms', '')
+            return
+        spec = self.c.load_spec_info(name)
+        if spec is None:
+            self.c.log(f'Спецификация {name} не загружена')
+            return
+        self._dlg_spec = spec
+        self._dlg_spec_manual = True
+        if spec.nominal_khz:
+            dpg.set_value('lbl_dlg_nominal',
+                          f'Номинал (из спецификации): '
+                          f'{spec.nominal_khz:.6f} кГц')
+        else:
+            dpg.set_value('lbl_dlg_nominal',
+                          'Номинал (из спецификации): нет!')
+        dpg.set_value('lbl_dlg_norms',
+                      f'Нормы, ppm: {self.c.norms_str(spec)}')
+
+    def on_mcu_enter(self, s=None, a=None):
+        """Enter в поле МСК — автоподбор спецификации по номеру."""
+        self._auto_suggest_spec()
+
+    def on_msk_search(self, s=None, a=None):
+        """Поиск МСК по части номера (msk_rk.мскРеал LIKE)."""
+        partial = str(dpg.get_value('inp_mcu')).strip()
+        if len(partial) < 2:
+            self.c.log('Поиск МСК: введите не менее 2 символов')
+            return
+        found = self.c.search_msk(partial)
+        if not found:
+            self.c.log(f'МСК по «{partial}» не найдены')
+            dpg.configure_item('cb_msk_search', items=[], show=False)
+            return
+        names = [r['name'] for r in found]
+        dpg.configure_item('cb_msk_search', items=names, show=True)
+        dpg.set_value('cb_msk_search', names[0])
+        self.c.log(f'По «{partial}» найдено МСК: {len(names)} '
+                   f'(выберите в списке под полем)')
+
+    def on_msk_search_selected(self, s=None, a=None):
+        """МСК выбрана из результатов поиска → автоподбор
+        спецификации."""
+        name = str(dpg.get_value('cb_msk_search') or '').strip()
+        if name:
+            dpg.set_value('inp_mcu', name)
+            self._auto_suggest_spec()
+
+    def on_barcode_entered(self, s=None, a=None):
+        """Ввод МСК по штрих-коду (ID): МСК + автоподбор
+        спецификации."""
+        code = str(dpg.get_value('inp_mcu_barcode')).strip()
+        if not code:
+            return
+        res = self.c.resolve_barcode(code)
+        if res is None:
+            return
+        dpg.set_value('inp_mcu', res['msk'])
+        self.c.log(f'Штрих-код {code} → МСК {res["msk"]}')
+        if res['spec_names']:
+            self._apply_auto_spec(res['spec_names'][0])
+        else:
+            self.c.log(f'Для МСК {res["msk"]} спецификации не подобраны '
+                       f'— выберите тип и спецификацию вручную')
+            self._auto_suggest_spec()
+
+    def _auto_suggest_spec(self):
+        """Автоподбор спецификации по номеру МСК (если оператор
+        не выбрал спецификацию вручную)."""
+        if getattr(self, '_dlg_spec_manual', False) and self._dlg_spec:
+            return
+        msk = str(dpg.get_value('inp_mcu')).strip()
+        if not msk:
+            return
+        names = self.c.suggest_specs_for_msk(msk)
+        if names:
+            self._apply_auto_spec(names[0], candidates=names)
+        else:
+            self.c.log(f'Спецификация для МСК {msk} автоматически '
+                       f'не подобрана — выберите тип и спецификацию')
+
+    def _apply_auto_spec(self, spec_name, candidates=None):
+        """Выбрать спецификацию автоматически (оператор может
+        изменить)."""
+        spec = self.c.load_spec_info(spec_name)
+        if spec is None:
+            self.c.log(f'Спецификация {spec_name} не загружена')
+            return
+        if spec.type:
+            dpg.set_value('cb_spec_type', spec.type)
+            names = self.c.load_spec_names(spec.type)
+            dpg.configure_item('cb_spec_name', items=names)
+        dpg.set_value('cb_spec_name', spec.name)
+        self._dlg_spec = spec
+        self._dlg_spec_manual = False
+        if spec.nominal_khz:
+            dpg.set_value('lbl_dlg_nominal',
+                          f'Номинал (из спецификации): '
+                          f'{spec.nominal_khz:.6f} кГц')
+        else:
+            dpg.set_value('lbl_dlg_nominal',
+                          'Номинал (из спецификации): нет!')
+        dpg.set_value('lbl_dlg_norms',
+                      f'Нормы, ppm: {self.c.norms_str(spec)}')
+        extra = (f' (кандидаты: {", ".join(candidates)})'
+                 if candidates and len(candidates) > 1 else '')
+        self.c.log(f'Спецификация подобрана автоматически: {spec.name}'
+                   f'{extra} — можно изменить вручную')
 
     def on_mcu_ok(self, s=None, a=None):
         if not dpg.is_item_shown('dlg_mcu'):
             return
         val = str(dpg.get_value('inp_mcu')).strip()
-        nominal_raw = str(dpg.get_value('inp_nominal_khz')).strip()\
-            .replace(',', '.')
-        try:
-            nominal_khz = float(nominal_raw)
-        except ValueError:
-            self.c.log(f'Некорректный номинал: {nominal_raw!r}')
+        if not val:
+            self.c.log('Введите номер МСК')
             return
-        if not val or nominal_khz <= 0:
-            self.c.log(f'Некорректный ввод: МСК="{val}", '
-                       f'номинал={nominal_khz}')
+        # Если спецификация не выбрана вручную — автоподбор по МСК
+        self._auto_suggest_spec()
+        spec = getattr(self, '_dlg_spec', None)
+        if spec is None or not spec.nominal_khz:
+            self.c.log('Не выбрана спецификация с номиналом '
+                       '(номинал берётся из спецификации)')
             return
         dpg.configure_item('dlg_mcu', show=False)
-        self.c.set_mcu(val, nominal_khz)
+        if val == self.c.current_mcu and self.c.current_mcu is not None:
+            # МСК та же — считаем сменой спецификации (в т.ч. во
+            # время замера), таблица измерений сохраняется
+            self.c.set_spec(spec)
+        else:
+            self.c.set_mcu(val, spec.nominal_khz, spec_info=spec)
         _schedule_queue_loop()
 
     def on_mcu_cancel(self, s=None, a=None):
         dpg.configure_item('dlg_mcu', show=False)
+        _schedule_queue_loop()
+
+    def on_change_spec(self, s=None, a=None):
+        """Смена спецификации текущей МСК (в т.ч. во время замера)."""
+        if self.c.current_mcu is None:
+            self.c.log('Сначала задайте МСК')
+            return
+        self._dlg_reset()
+        types = self.c.load_spec_types()
+        dpg.configure_item('cb_spec_type', items=types)
+        cur = self.c.spec_info
+        if cur is not None:
+            if cur.type:
+                dpg.set_value('cb_spec_type', cur.type)
+            names = self.c.load_spec_names(cur.type)
+            dpg.configure_item('cb_spec_name', items=names)
+            if cur.name in names:
+                dpg.set_value('cb_spec_name', cur.name)
+            self._dlg_spec = cur
+            self._dlg_spec_manual = False
+            if cur.nominal_khz:
+                dpg.set_value('lbl_dlg_nominal',
+                              f'Номинал (из спецификации): '
+                              f'{cur.nominal_khz:.6f} кГц')
+            dpg.set_value('lbl_dlg_norms',
+                          f'Нормы, ppm: {self.c.norms_str(cur)}')
+        dpg.set_value('inp_mcu', self.c.current_mcu)
+        dpg.configure_item('dlg_mcu', show=True)
+        dpg.focus_item('cb_spec_type')
+        _schedule_queue_loop()
+
+    # ---------- удаление резонатора ----------
+    def on_resonator_delete_clicked(self, sender, app_data, resonator):
+        if self.c.state == self.c.ST_MEASURING \
+                and resonator == self.c.current_resonator:
+            self.c.log('Идёт измерение — удаление текущего резонатора '
+                       'заблокировано')
+            return
+        self._pending_delete = resonator
+        dpg.set_value('lbl_confirm_del',
+                      f"Удалить резонатор {resonator} и все его "
+                      f"измерения?\n(записи также удаляются из БД)")
+        dpg.configure_item('dlg_confirm_del', show=True)
+
+    def on_delete_confirmed(self, s=None, a=None):
+        dpg.configure_item('dlg_confirm_del', show=False)
+        resonator = getattr(self, '_pending_delete', None)
+        self._pending_delete = None
+        if resonator:
+            self.c.delete_resonator(resonator, delete_from_db=True)
+        _schedule_queue_loop()
+
+    def on_delete_cancelled(self, s=None, a=None):
+        self._pending_delete = None
+        dpg.configure_item('dlg_confirm_del', show=False)
         _schedule_queue_loop()
 
     def on_res_ok(self, s=None, a=None):
@@ -517,14 +768,6 @@ class ResonatorGUI:
         dpg.set_value('set_poll_interval',
                       self.c.dev_cfg.get('poll_interval', 0.05))
 
-        ac = self.c.accept_cfg
-        dpg.set_value('set_max_ppm', ac.get('max_ppm', 100.0))
-        dpg.set_value('set_min_ppm', ac.get('min_ppm', -100.0))
-        dpg.set_value('set_max_mono',
-                      ac.get('max_monotonicity_ppm', 50.0))
-        dpg.set_value('set_outlier_threshold',
-                      ac.get('outlier_threshold_ppm', 20.0))
-
         dpg.configure_item('dlg_settings', show=True)
 
     def on_save_settings(self, s=None, a=None):
@@ -547,18 +790,14 @@ class ResonatorGUI:
                 dpg.get_value('set_gate_time'))
             cfg['device']['poll_interval'] = float(
                 dpg.get_value('set_poll_interval'))
-            cfg['acceptance'] = {
-                'max_ppm': float(dpg.get_value('set_max_ppm')),
-                'min_ppm': float(dpg.get_value('set_min_ppm')),
-                'max_monotonicity_ppm': float(dpg.get_value('set_max_mono')),
-                'outlier_threshold_ppm': float(
-                    dpg.get_value('set_outlier_threshold')),
-            }
+            # Нормы разбраковки НЕ сохраняются: они берутся из
+            # спецификации (dlg_mcu → specs.py)
+            cfg.pop('acceptance', None)
             save_config(cfg)
 
             self.c.meas_cfg = cfg['measurement']
             self.c.dev_cfg = cfg['device']
-            self.c.accept_cfg = cfg['acceptance']
+            self.c.accept_cfg = cfg.get('acceptance') or {}
 
             dpg.set_value('inp_epsilon', self.c.meas_cfg['epsilon'])
             self.update_summary_table()
@@ -718,7 +957,14 @@ class ResonatorGUI:
             dpg.add_text(f"{r['monotonicity_ppm']:.3f}", parent=row_id)
             mo = r.get('max_outlier_ppm', 0.0) or 0.0
             dpg.add_text(f"{mo:.3f}" if mo > 0 else "-", parent=row_id)
+            acc = r.get('accuracy_25_ppm')
+            dpg.add_text(f"{acc:+.3f}" if acc is not None else '-',
+                         parent=row_id)
             dpg.add_text(r['status'], parent=row_id)
+            dpg.add_button(label='✕', width=28, height=24,
+                           user_data=r['resonator'],
+                           callback=self.on_resonator_delete_clicked,
+                           parent=row_id)
 
             if r['status'] == 'Брак':
                 dpg.bind_item_theme(row_id, 'theme_bad_row')

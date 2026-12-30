@@ -54,12 +54,8 @@ _DB_DEFAULT = _db_from_options() or {
 }
 
 
-DEFAULT_ACCEPTANCE = {
-    'max_ppm': 100.0,
-    'min_ppm': -100.0,
-    'max_monotonicity_ppm': 50.0,
-    'outlier_threshold_ppm': 20.0,
-}
+# Секция 'acceptance' (нормы разбраковки) убрана из настроек:
+# нормы берутся из СПЕЦИФИКАЦИИ (см. specs.py).
 
 DEFAULT_CONFIG = {
     'device': {
@@ -77,7 +73,6 @@ DEFAULT_CONFIG = {
         'min_frequency': 1000.0,
         'signal_stable_time': 0.5,
     },
-    'acceptance': dict(DEFAULT_ACCEPTANCE),
     'database': dict(_DB_DEFAULT),
     'pdf': {
         'output_dir': DEFAULT_PDF_OUTPUT_DIR,

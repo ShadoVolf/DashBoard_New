@@ -12,6 +12,7 @@ from .models import (get_engine, init_db,
 from .pdf_report import export_summary_pdf, export_graphs_pdf
 from .config import _resolve_path
 from .calculations import to_ppm, calc_monotonicity_ppm, calc_outliers
+from . import specs
 
 
 class MeasurementController:
@@ -28,11 +29,25 @@ class MeasurementController:
     ST_MEASURING = 'MEASURING'
     ST_DONE = 'DONE'
 
+    # Цикл «точность настройки при 25°C»: измерение в нормальных
+    # условиях, результат — отклонение от НОМИНАЛА (ppm), а не от
+    # последней точки. В сводную таблицу и протокол попадает колонкой
+    # «25°C, ppm».
+    CYCLE_ACCURACY_25 = 'ACCURACY_25'
+
+    # Циклы ТГК (термокомпенсированный кварц): от них берутся
+    # макс/мин частота в интервале температур и монотонность.
+    TGK_CYCLES = ('MAX_TO_NORMAL', 'MINUS60_TO_NORMAL')
+
     def __init__(self, cfg):
         self.cfg = cfg
         self.meas_cfg = cfg['measurement']
         self.dev_cfg = cfg['device']
-        self.accept_cfg = cfg['acceptance']
+        # Нормы разбраковки берутся из СПЕЦИФИКАЦИИ (см. specs.py),
+        # из настроек они убраны. accept_cfg оставлен только как
+        # резервное значение порога выбросов, пока спецификация
+        # не выбрана.
+        self.accept_cfg = cfg.get('acceptance') or {}
 
         self.state = self.ST_ASK_MCU
         self.current_mcu = None
@@ -40,6 +55,9 @@ class MeasurementController:
         self.current_resonator = None
         self.current_cycle = None
         self.selected_resonator = None
+
+        # Спецификация выбранной МСК (specs.SpecInfo или None)
+        self.spec_info = None
 
         self.cur_t = []
         self.cur_f = []
@@ -130,9 +148,10 @@ class MeasurementController:
     def ask_mcu(self):
         self.on_ask_mcu_dialog()
 
-    def set_mcu(self, mcu, nominal_khz):
+    def set_mcu(self, mcu, nominal_khz, spec_info=None):
         self.current_mcu = mcu
         self.current_mcu_nominal_khz = nominal_khz
+        self.spec_info = spec_info
         self.on_mcu_labels(mcu, nominal_khz)
 
         self.measurements.clear()
@@ -145,6 +164,126 @@ class MeasurementController:
         self.set_state(self.ST_WAIT_SIGNAL)
         self.log(f'МСК: {mcu}, номинал {nominal_khz:.6f} кГц '
                  f'({nominal_khz*1e3:.3f} Гц)')
+        if spec_info is not None:
+            self.log(f'Спецификация: {spec_info.name} '
+                     f'(тип {spec_info.type}); '
+                     f'нормы, ppm: {self.norms_str(spec_info)}')
+
+    # =========================================================== спецификация
+    def set_spec(self, spec_info):
+        """Смена спецификации (в т.ч. ВО ВРЕМЯ замера).
+
+        Номинал берётся из спецификации; точность настройки 25°C
+        и выбросы уже сохранённых измерений пересчитываются
+        по новым нормам.
+        """
+        if spec_info is None:
+            return
+        self.spec_info = spec_info
+        if spec_info.nominal_khz:
+            self.current_mcu_nominal_khz = spec_info.nominal_khz
+        self.recompute_after_spec_change()
+        self.on_mcu_labels(self.current_mcu, self.current_mcu_nominal_khz)
+        self.on_summary_updated()
+        self.on_plot_refresh()
+        self.log(f'Спецификация: {spec_info.name} '
+                 f'(тип {spec_info.type}), номинал '
+                 f'{self.current_mcu_nominal_khz:.6f} кГц; '
+                 f'нормы, ppm: {self.norms_str(spec_info)}')
+
+    def recompute_after_spec_change(self):
+        """Пересчёт метрик, зависящих от спецификации."""
+        nominal_hz = (self.current_mcu_nominal_khz or 0) * 1e3
+        thr = self.outlier_threshold_ppm()
+        for m in self.measurements:
+            m['nominal_khz'] = self.current_mcu_nominal_khz
+            if not m.get('f'):
+                continue
+            freqs = np.asarray(m['f'], dtype=float)
+            ref = m.get('ref_hz') or (float(freqs[-1])
+                                     if len(freqs) else 0.0)
+            m['max_outlier_ppm'] = calc_outliers(
+                freqs, ref, threshold_ppm=thr)
+            if m.get('cycle') == self.CYCLE_ACCURACY_25 \
+                    and nominal_hz > 0:
+                w = int(self.meas_cfg.get('epsilon_window', 15))
+                tail = freqs[-w:] if len(freqs) >= w else freqs
+                m['accuracy_25_ppm'] = to_ppm(float(np.mean(tail)),
+                                              nominal_hz)
+
+    @staticmethod
+    def norms_str(spec_info):
+        """Человекочитаемые нормы разбраковки спецификации."""
+        if spec_info is None or not spec_info.norms:
+            return '—'
+        parts = []
+        labels = {'accuracy_25': 'точность 25°C',
+                  'fmax': 'Fmax', 'fmin': 'Fmin',
+                  'mono': 'монотонность'}
+        for key, (lo, hi) in spec_info.norms.items():
+            fmt = (lambda v: ('—' if abs(v) >= 1e11 else f'{v:g}'))
+            parts.append(f"{labels.get(key, key)} {fmt(lo)}…{fmt(hi)}")
+        return '; '.join(parts)
+
+    def outlier_threshold_ppm(self):
+        """Порог выбросов (скачков) — норма монотонности из
+        спецификации; без спецификации — резервное значение."""
+        if self.spec_info:
+            mono = self.spec_info.norms.get('mono')
+            if mono:
+                return float(mono[1])
+        return float(self.accept_cfg.get('outlier_threshold_ppm', 20.0))
+
+    # ---------- БД: спецификации и МСК (обёртки для GUI) ----------
+    def load_spec_types(self):
+        try:
+            return specs.list_resonator_types()
+        except Exception as e:
+            self.log(f'БД (типы резонаторов): {e}')
+            return []
+
+    def load_spec_names(self, resonator_type):
+        try:
+            return specs.list_spec_names(resonator_type)
+        except Exception as e:
+            self.log(f'БД (спецификации): {e}')
+            return []
+
+    def load_spec_info(self, spec_name):
+        try:
+            return specs.load_spec(spec_name)
+        except Exception as e:
+            self.log(f'БД (спецификация {spec_name}): {e}')
+            return None
+
+    def search_msk(self, partial):
+        try:
+            return specs.search_msk_by_partial(partial)
+        except Exception as e:
+            self.log(f'БД (поиск МСК): {e}')
+            return []
+
+    def resolve_barcode(self, code):
+        """Штрих-код (ID) МСК → {'msk', 'spec_names'} или None."""
+        try:
+            rec = specs.find_msk_by_barcode(code)
+            if rec is None:
+                self.log(f'МСК со штрих-кодом {code} не найдена')
+                return None
+            spec_names = specs.suggest_specs_for_msk(
+                rec['name'], barcode=rec['barcode'])
+            return {'msk': rec['name'], 'spec_names': spec_names}
+        except Exception as e:
+            self.log(f'БД (штрих-код): {e}')
+            return None
+
+    def suggest_specs_for_msk(self, msk_name):
+        """Автоподбор спецификаций по номеру МСК."""
+        try:
+            return specs.suggest_specs_for_msk(msk_name)
+        except Exception as e:
+            self.log(f'БД (подбор спецификации): {e}')
+            return []
 
     # =========================================================== resonator
     def request_resonator(self):
@@ -183,7 +322,18 @@ class MeasurementController:
         mono_ppm = calc_monotonicity_ppm(freqs, ref_hz)
         max_outlier_ppm = calc_outliers(
             freqs, ref_hz,
-            threshold_ppm=self.accept_cfg.get('outlier_threshold_ppm', 20.0))
+            threshold_ppm=self.outlier_threshold_ppm())
+
+        # Точность настройки при 25°C: отклонение стабильного значения
+        # от НОМИНАЛА МСК. Усредняем хвост измерения (окно epsilon) —
+        # измерение и так останавливается по критерию стабильности.
+        accuracy_25_ppm = None
+        if self.current_cycle == self.CYCLE_ACCURACY_25 \
+                and nominal_hz > 0:
+            w = int(self.meas_cfg.get('epsilon_window', 15))
+            tail = freqs[-w:] if len(freqs) >= w else freqs
+            f25 = float(np.mean(tail))
+            accuracy_25_ppm = to_ppm(f25, nominal_hz)
 
         m = {
             'mcu': self.current_mcu,
@@ -198,6 +348,7 @@ class MeasurementController:
             'max_ppm': max_ppm, 'min_ppm': min_ppm,
             'mono_ppm': mono_ppm,
             'max_outlier_ppm': max_outlier_ppm,
+            'accuracy_25_ppm': accuracy_25_ppm,
             'start': datetime.datetime.fromtimestamp(self.cur_start),
             'end': datetime.datetime.now(),
             'reason': reason,
@@ -275,13 +426,43 @@ class MeasurementController:
 
     # =========================================================== summary
     def calc_status(self, row):
-        ac = self.accept_cfg
-        if row['max_ppm'] is None or row['min_ppm'] is None:
-            return '-'
-        ok = (row['max_ppm'] < ac.get('max_ppm', 1e9) and
-              row['min_ppm'] > ac.get('min_ppm', -1e9) and
-              row['monotonicity_ppm'] < ac.get('max_monotonicity_ppm', 1e9) and
-              row.get('max_outlier_ppm', 0.0) == 0.0)
+        """Разбраковка по нормам СПЕЦИФИКАЦИИ (ppm).
+
+        Точность настройки при 25°C — по норме точности настройки;
+        макс./мин. частота в интервале температур — по нормам
+        Fmax/Fmin; монотонность и скачки (выбросы) — по норме
+        монотонности. Без выбранной спецификации статус не
+        определяется (нормы из настроек убраны).
+        """
+        spec = self.spec_info
+        if spec is None or not spec.norms:
+            return '—'
+        ok = True
+
+        n = spec.norms.get('accuracy_25')
+        acc = row.get('accuracy_25_ppm')
+        if n and acc is not None:
+            ok = ok and (n[0] <= acc <= n[1])
+
+        n = spec.norms.get('fmax')
+        if n and row['max_ppm'] is not None:
+            ok = ok and (n[0] <= row['max_ppm'] <= n[1])
+
+        n = spec.norms.get('fmin')
+        if n and row['min_ppm'] is not None:
+            ok = ok and (n[0] <= row['min_ppm'] <= n[1])
+
+        n = spec.norms.get('mono')
+        if n:
+            # Монотонность и СКАЧКИ — по норме монотонности
+            mono = row['monotonicity_ppm']
+            if mono is not None:
+                ok = ok and (mono <= n[1])
+                if n[0] > 0:
+                    ok = ok and (mono >= n[0])
+            mo = row.get('max_outlier_ppm', 0.0) or 0.0
+            ok = ok and (mo <= n[1])
+
         return 'Годен' if ok else 'Брак'
 
     def build_summary_rows(self):
@@ -297,7 +478,14 @@ class MeasurementController:
                 'mono_ppm': [],
                 'max_outlier_ppm': 0.0,
                 'cycles_count': 0,
+                'accuracy_25': [],
             })
+            if m.get('cycle') == self.CYCLE_ACCURACY_25:
+                # Цикл «точность настройки 25°C»: в макс/мин и
+                # монотонность не идёт — только в отдельную колонку.
+                if m.get('accuracy_25_ppm') is not None:
+                    g['accuracy_25'].append(m['accuracy_25_ppm'])
+                continue
             if g['max_ppm'] is None or (m['max_ppm'] or 0) > g['max_ppm']:
                 g['max_ppm'] = m['max_ppm'] or 0.0
             if g['min_ppm'] is None or (m['min_ppm'] or 0) < g['min_ppm']:
@@ -319,6 +507,8 @@ class MeasurementController:
                                      if g['mono_ppm'] else 0.0),
                 'max_outlier_ppm': g['max_outlier_ppm'],
                 'cycles_count': g['cycles_count'],
+                'accuracy_25_ppm': (float(np.mean(g['accuracy_25']))
+                                    if g['accuracy_25'] else None),
             }
             row['status'] = self.calc_status(row)
             rows.append(row)
@@ -336,6 +526,56 @@ class MeasurementController:
         self.on_summary_updated()
         self.on_plot_refresh()
         return True
+
+    def delete_resonator(self, resonator, delete_from_db=True):
+        """Удаляет все измерения резонатора из памяти (и из БД).
+
+        Во время активного измерения удаляемый резонатор удалить
+        нельзя — сначала дождитесь завершения или пропустите его.
+        """
+        if not resonator:
+            return False
+        if self.state == self.ST_MEASURING \
+                and resonator == self.current_resonator:
+            self.log('Идёт измерение — удаление текущего резонатора '
+                     'заблокировано')
+            return False
+
+        before = len(self.measurements)
+        self.measurements = [
+            m for m in self.measurements
+            if not (m['mcu'] == self.current_mcu
+                    and m['resonator'] == resonator)]
+        deleted = before - len(self.measurements)
+
+        db_deleted = 0
+        if deleted and delete_from_db and self.current_mcu:
+            try:
+                session = self.ensure_db()
+                try:
+                    recs = (session.query(Measurement)
+                            .filter_by(mcu_number=self.current_mcu,
+                                       resonator_number=resonator).all())
+                    db_deleted = len(recs)
+                    for rec in recs:
+                        session.delete(rec)   # точки удалятся каскадом
+                    (session.query(Summary)
+                     .filter_by(mcu_number=self.current_mcu,
+                                resonator_number=resonator)
+                     .delete(synchronize_session=False))
+                    session.commit()
+                finally:
+                    session.close()
+            except Exception as e:
+                self.log(f'Ошибка удаления из БД: {e}')
+
+        if self.selected_resonator == resonator:
+            self.selected_resonator = None
+        self.on_summary_updated()
+        self.on_plot_refresh()
+        self.log(f'Резонатор {resonator}: удалено измерений {deleted}'
+                 + (f', записей в БД: {db_deleted}' if db_deleted else ''))
+        return deleted > 0
 
     # =========================================================== DB
     def ensure_db(self):
@@ -403,8 +643,7 @@ class MeasurementController:
                     mono_ppm = calc_monotonicity_ppm(freqs_np, ref_hz)
                     max_outlier_ppm = calc_outliers(
                         freqs_np, ref_hz,
-                        threshold_ppm=self.accept_cfg.get(
-                            'outlier_threshold_ppm', 20.0))
+                        threshold_ppm=self.outlier_threshold_ppm())
                     max_f = float(np.max(freqs_np))
                     min_f = float(np.min(freqs_np))
                 else:
@@ -432,6 +671,9 @@ class MeasurementController:
                     'min_ppm': min_ppm,
                     'mono_ppm': mono_ppm,
                     'max_outlier_ppm': max_outlier_ppm,
+                    'accuracy_25_ppm': (getattr(rec, 'accuracy_25_ppm', None)
+                                        if rec.cycle_type ==
+                                        self.CYCLE_ACCURACY_25 else None),
                     'start': rec.start_time,
                     'end': rec.end_time,
                     'reason': 'loaded_from_db',
@@ -488,6 +730,7 @@ class MeasurementController:
                         min_ppm=m['min_ppm'],
                         monotonicity_ppm=m['mono_ppm'],
                         max_outlier_ppm=m.get('max_outlier_ppm', 0.0),
+                        accuracy_25_ppm=m.get('accuracy_25_ppm'),
                         epsilon=epsilon_value,
                         points_count=len(m['t']),
                     )
@@ -509,6 +752,7 @@ class MeasurementController:
                     existing.min_ppm = m['min_ppm']
                     existing.monotonicity_ppm = m['mono_ppm']
                     existing.max_outlier_ppm = m.get('max_outlier_ppm', 0.0)
+                    existing.accuracy_25_ppm = m.get('accuracy_25_ppm')
                     existing.points_count = len(m['t'])
 
                     (session.query(MeasurementPoint)
@@ -538,6 +782,7 @@ class MeasurementController:
                 s_rec.cycles_count = r['cycles_count']
                 s_rec.updated_at = datetime.datetime.utcnow()
                 s_rec.max_outlier_ppm = r.get('max_outlier_ppm', 0.0)
+                s_rec.accuracy_25_ppm = r.get('accuracy_25_ppm')
 
             session.commit()
             session.close()
@@ -561,7 +806,8 @@ class MeasurementController:
                            self.current_mcu or '-',
                            self.current_mcu_nominal_khz or 0.0,
                            rows,
-                           self.cfg['pdf'].get('font_path', ''))
+                           self.cfg['pdf'].get('font_path', ''),
+                           spec_info=self.spec_info)
         self.log(f'PDF сохранён: {path}')
         self.on_pdf_created(path)
 

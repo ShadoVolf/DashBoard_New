@@ -44,10 +44,14 @@ def _styled_table(data, col_widths):
     return t
 
 
-def export_summary_pdf(path, mcu_number, nominal_khz, summary_rows, font_path):
+def export_summary_pdf(path, mcu_number, nominal_khz, summary_rows,
+                       font_path, spec_info=None):
     """
     summary_rows: список словарей с полями
-      {'mcu','resonator','max_ppm','min_ppm','monotonicity_ppm','cycles_count'}
+      {'mcu','resonator','max_ppm','min_ppm','monotonicity_ppm',
+       'cycles_count','accuracy_25_ppm'}
+    spec_info: спецификация (specs.SpecInfo) — номинал и нормы
+      разбраковки в шапку протокола.
     """
     _register_font(font_path)
     doc = SimpleDocTemplate(path, pagesize=landscape(A4),
@@ -58,6 +62,8 @@ def export_summary_pdf(path, mcu_number, nominal_khz, summary_rows, font_path):
                                  fontName='RusFont', fontSize=16)
     h_style = ParagraphStyle('h', parent=styles['Normal'],
                              fontName='RusFont', fontSize=11)
+    n_style = ParagraphStyle('n', parent=styles['Normal'],
+                             fontName='RusFont', fontSize=9)
 
     story = [
         Paragraph("Протокол измерений частоты кварцевых резонаторов",
@@ -65,29 +71,49 @@ def export_summary_pdf(path, mcu_number, nominal_khz, summary_rows, font_path):
         Spacer(1, 6*mm),
         Paragraph(f"МСК: <b>{mcu_number}</b>", h_style),
         Paragraph(f"Номинал: <b>{nominal_khz:.6f} кГц</b>", h_style),
-        Paragraph(f"Дата: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}",
-                  h_style),
-        Spacer(1, 6*mm),
     ]
+    if spec_info is not None:
+        story.append(Paragraph(
+            f"Спецификация: <b>{spec_info.name}</b>"
+            + (f" (тип {spec_info.type})" if spec_info.type else ''),
+            h_style))
+        if spec_info.norms:
+            parts = []
+            labels = {'accuracy_25': 'точность настройки 25°C',
+                      'fmax': 'Fmax в интервале',
+                      'fmin': 'Fmin в интервале',
+                      'mono': 'монотонность'}
+            for key, (lo, hi) in spec_info.norms.items():
+                fmt = (lambda v: '—' if abs(v) >= 1e11 else f'{v:g}')
+                parts.append(f"{labels.get(key, key)}: "
+                             f"{fmt(lo)}…{fmt(hi)} ppm")
+            story.append(Paragraph(
+                "Нормы разбраковки, ppm: " + "; ".join(parts), n_style))
+    story.append(Paragraph(
+        f"Дата: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}", h_style))
+    story.append(Spacer(1, 6*mm))
 
-    header = ['No', 'МСК', 'No резонатора',
+    header = ['№', 'МСК', '№ резонатора',
               'Макс, ppm', 'Мин, ppm', 'Монот., ppm',
-              'Выброс, ppm', 'Статус']
+              'Выброс, ppm', '25°C, ppm', 'Статус']
     data = [header]
     for i, row in enumerate(summary_rows, 1):
         mo = row.get('max_outlier_ppm', 0.0) or 0.0
-        out_txt = f"{mo:.3f}" if mo > 0 else '-'
+        out_txt = f"{mo:.3f}" if mo > 0 else '—'
+        acc = row.get('accuracy_25_ppm')
         data.append([
             str(i),
             row['mcu'],
             row['resonator'],
-            f"{row['max_ppm']:+.3f}" if row['max_ppm'] is not None else '-',
-            f"{row['min_ppm']:+.3f}" if row['min_ppm'] is not None else '-',
-            f"{row['monotonicity_ppm']:.3f}" if row['monotonicity_ppm'] is not None else '-',
+            f"{row['max_ppm']:+.3f}" if row['max_ppm'] is not None else '—',
+            f"{row['min_ppm']:+.3f}" if row['min_ppm'] is not None else '—',
+            f"{row['monotonicity_ppm']:.3f}" if row['monotonicity_ppm'] is not None else '—',
             out_txt,
-            row.get('status', '-'),
+            f"{acc:+.3f}" if acc is not None else '—',
+            row.get('status', '—'),
         ])
-    col_w = [12*mm, 28*mm, 32*mm, 32*mm, 32*mm, 34*mm, 34*mm, 24*mm]
+    col_w = [10 * mm, 26 * mm, 28 * mm, 26 * mm, 26 * mm, 26 * mm,
+             26 * mm, 26 * mm, 22 * mm]
     story.append(_styled_table(data, col_w))
     doc.build(story)
     return path

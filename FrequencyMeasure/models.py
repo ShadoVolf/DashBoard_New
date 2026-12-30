@@ -11,12 +11,16 @@ from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 _MIGRATIONS = {
     'ch3_measurements': [
         ('max_outlier_ppm', 'FLOAT'),
+        # Точность настройки при 25°C (ppm от номинала МСК по
+        # спецификации). Заполняется только для цикла ACCURACY_25.
+        ('accuracy_25_ppm', 'FLOAT'),
     ],
     'ch3_measurement_points': [
         ('ppm', 'FLOAT'),
     ],
     'ch3_summary': [
         ('max_outlier_ppm', 'FLOAT'),
+        ('accuracy_25_ppm', 'FLOAT'),
     ],
 }
 
@@ -58,6 +62,8 @@ class Measurement(Base):
     min_ppm = Column(Float)
     monotonicity_ppm = Column(Float)
     max_outlier_ppm = Column(Float)
+    # Точность настройки при 25°C, ppm от номинала (цикл ACCURACY_25)
+    accuracy_25_ppm = Column(Float)
     epsilon = Column(Float)
     points_count = Column(Integer)
 
@@ -93,6 +99,8 @@ class Summary(Base):
     monotonicity_ppm = Column(Float)
     cycles_count = Column(Integer)
     max_outlier_ppm = Column(Float)
+    # Точность настройки при 25°C, ppm от номинала (цикл ACCURACY_25)
+    accuracy_25_ppm = Column(Float)
     updated_at = Column(DateTime,
                         default=datetime.datetime.utcnow,
                         onupdate=datetime.datetime.utcnow)
